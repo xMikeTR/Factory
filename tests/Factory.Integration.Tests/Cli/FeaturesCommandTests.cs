@@ -91,12 +91,7 @@ public class FeaturesCommandTests(ITestOutputHelper output) : IDisposable
         foreach (var d in Directory.GetDirectories(from)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
     }
 
-    private static int FreePort()
-    {
-        using var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        return ((IPEndPoint)l.LocalEndpoint).Port;
-    }
+    private static int FreePort() => Factory.Integration.Tests.Support.TestPorts.Next();
 
     private async Task<(int Exit, string Out, string Err)> RunAsync(string designc, int port, string start, params string[] extra)
     {

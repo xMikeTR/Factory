@@ -11,12 +11,7 @@ public class AppLauncherTests : IDisposable
     private readonly string _logs = Directory.CreateTempSubdirectory("launcher-logs").FullName;
     public void Dispose() => Directory.Delete(_logs, true);
 
-    private static int FreePort()
-    {
-        using var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        return ((IPEndPoint)l.LocalEndpoint).Port;
-    }
+    private static int FreePort() => Factory.Integration.Tests.Support.TestPorts.Next();
 
     private static string Server(int port) =>
         $"node -e \"require('http').createServer((q,r)=>r.end('hi')).listen({port},'127.0.0.1')\"";
