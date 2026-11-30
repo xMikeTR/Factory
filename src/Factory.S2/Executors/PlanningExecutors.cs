@@ -47,6 +47,9 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             return;
         }
 
+        // Baseline probe (FACTORY_PROBE=1): which elements the base branch already satisfies, before anything is planned.
+        await BaselineProbe.RunAsync(svc, msg.RunId, handover, msg.HandoverPath, cancellationToken);
+
         // Regeneration: start from the previous run's plan, stamped with this freeze. The validator
         // still decides; if the plan no longer fits the handover, the planner redrafts as usual.
         if (msg.Since is { } since && !File.Exists(svc.Settings.PlanPath(msg.RunId)))
@@ -95,6 +98,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         // Only when something was generated: otherwise the brief is byte-identical to what it always was.
         if (CodegenPhase.BriefSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) is { } generated)
             brief += "\n\n" + generated.TrimEnd();
+        if (BaselineProbe.Brief(svc.Settings, runId) is { } probe)
+            brief += "\n\n" + probe.TrimEnd();
         if (errors is not null)
             brief += $"""
 
@@ -141,6 +146,9 @@ internal sealed class PlanValidatorExecutor(FactoryServices svc) : Executor("Pla
         var validation = File.Exists(path)
             ? Core.ValidatePlan(svc.LoadHandover(msg.RunId), await File.ReadAllTextAsync(path, cancellationToken), svc.Settings.RepoNames)
             : new PlanValidation(null!, ["No plan was submitted: call submit_plan with the whole plan."]);
+        // The probe's rule joins the validator's: a task only on satisfied elements needs a stated reason.
+        if (validation.IsValid && BaselineProbe.PlanErrors(svc.Settings, msg.RunId, await File.ReadAllTextAsync(path, cancellationToken)) is { Length: > 0 } probeErrors)
+            validation = new PlanValidation(null!, probeErrors);
 
         await svc.LogAsync(msg.RunId, "plan_validate", LedgerKinds.Plan,
             outcome: validation.IsValid ? "accepted" : "rejected",

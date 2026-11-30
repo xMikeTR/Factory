@@ -48,6 +48,7 @@
     <Compile Include="Learning.fs" />
     <Compile Include="Trace.fs" />
     <Compile Include="TestPlan.fs" />
+    <Compile Include="Probe.fs" />
     <Compile Include="UiSpec.fs" />
     <Compile Include="UiFeedback.fs" />
     <Compile Include="UiMutants.fs" />

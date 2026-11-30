@@ -882,6 +882,7 @@ let tests: (string * (unit -> unit)) list =
     @ Factory.Core.Tests.UiPolicyFactsTests.tests
     @ Factory.Core.Tests.TestPlanTests.tests
     @ Factory.Core.Tests.TestPlanTests.affectedTests
+    @ Factory.Core.Tests.ProbeTests.tests
 
 [<EntryPoint>]
 let main _ =
