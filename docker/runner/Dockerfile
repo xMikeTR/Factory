@@ -79,16 +79,18 @@ RUN cd /opt/factory/stylelint && npm install --no-save --ignore-scripts stylelin
 RUN printf '%s\n' 'registry=https://registry.npmjs.org/' 'ignore-scripts=true' 'audit=false' 'fund=false' > /etc/factory/npmrc \
  && chmod a+r /etc/factory/npmrc
 
-# Registry decision checks that read the model through designc's parser (`python3 checks/model.py ...`).
+# Registry python checks and designc's Python-side commands (`record`, `work`, `verify-ledger`).
 # designc's python package comes in as the `designc-python` build context (build.sh); python3 on PATH is a
 # venv holding it and PyYAML, so a check never needs the registry's own .venv, whose python is the host's.
+# The model parser now lives in Node (designc-core), which is NOT in this image, so registry checks that
+# need the parsed model cannot run here.
 COPY --from=designc-python pyproject.toml /tmp/designc-src/pyproject.toml
 COPY --from=designc-python designc /tmp/designc-src/designc
 RUN python3 -m venv /opt/designc \
  && /opt/designc/bin/pip install --no-cache-dir /tmp/designc-src \
  && rm -rf /tmp/designc-src \
  && chmod -R a+rX /opt/designc \
- && /opt/designc/bin/python3 -c "import yaml; from designc import dsl"
+ && /opt/designc/bin/python3 -c "import yaml; from designc import registry, ledger"
 ENV PATH="/opt/designc/bin:${PATH}"
 
 COPY --from=pobserve /PObserve.jar /opt/pobserve/PObserve.jar
