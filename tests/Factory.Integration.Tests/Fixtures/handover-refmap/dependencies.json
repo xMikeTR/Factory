@@ -1,0 +1,12 @@
+{
+  "schema": "designc.handover.dependencies/1",
+  "elements": [
+    {
+      "element": "Bookings/Booking API",
+      "code": [
+        "api/**"
+      ],
+      "allows": []
+    }
+  ]
+}

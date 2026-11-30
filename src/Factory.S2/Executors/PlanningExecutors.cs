@@ -33,6 +33,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         if (!File.Exists(handoverCopy)) File.Copy(msg.HandoverPath, handoverCopy);
         var handover = svc.LoadHandover(msg.RunId); // fail fast on a malformed package
         HandoverInput.CopyUiPreviewsToRun(handover, msg.HandoverPath, runDir);
+        HandoverInput.CopyReferenceMapsToRun(handover, msg.HandoverPath, runDir);
         // A resume is a new attempt, and names the procedures it runs with: each trace says which prompts and policies ran it.
         await svc.LogAsync(msg.RunId, "start", LedgerKinds.RunStarted,
             payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath)), ct: cancellationToken);
@@ -100,6 +101,9 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             brief += "\n\n" + generated.TrimEnd();
         if (BaselineProbe.Brief(svc.Settings, runId) is { } probe)
             brief += "\n\n" + probe.TrimEnd();
+        var mapSource = new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList());
+        if (ReferenceMaps.BriefSection(mapSource) is { } refMaps)
+            brief += "\n\n" + refMaps.TrimEnd();
         if (errors is not null)
             brief += $"""
 
@@ -115,7 +119,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
                 """);
 
         var signals = new TurnSignals();
-        var ws = new ScopedWorkspace(svc.Settings.RepoPath, [], [], [], signals);
+        var ws = new ScopedWorkspace(svc.Settings.RepoPath, [], [], [], signals, referenceMaps: mapSource);
         var agent = svc.Agents.Create(new AgentScope(runId, Roles.Planner), ModelTier.Frontier, Briefs.Prompt("planner"),
             ws.PlannerTools(schema.RootElement, plan => Core.ValidatePlan(handover, plan, svc.Settings.RepoNames).Errors), TurnBudget.ForPlanning("submit_plan"));
         var response = await agent.RunAsync(brief, cancellationToken: ct);

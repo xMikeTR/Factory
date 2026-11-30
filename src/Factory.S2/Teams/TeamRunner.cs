@@ -900,7 +900,8 @@ internal sealed class TaskLoop(
             : $"These changes were outside your writes and were reverted: {_reverted}\n\n{_lastFailures}".TrimEnd();
         if (_repair is not null) failures = $"{_repair}\n\n{failures}".TrimEnd();
         if (_handoff is not null) failures = $"{_handoff}\n\n{failures}".TrimEnd();
-        return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) with { Images = _repairImages };
+        return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId)),
+            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId))) with { Images = _repairImages };
     }
 
     private bool InScope(string path, IEnumerable<PathPattern> writable) =>
@@ -950,7 +951,7 @@ internal sealed class TaskLoop(
     private ScopedWorkspace Workspace(TurnSignals signals, Factory.Harness.Sandbox.ICommandSandbox? sandbox, IReadOnlyList<PathPattern> writable) =>
         new(worktree, writable.ToList(), handover.ProtectedPaths.ToList(), svc.Settings.CommandAllowList, signals, sandbox,
             svc.Settings.QualityPolicy is { Mode: not QualityMode.Off } or { Ui: not null } ? ct => FastFindingsAsync(writable, ct) : null,
-            svc.Settings.References);
+            svc.Settings.References, referenceMaps: new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList()));
 
     /// What `check_quality` shows the Implementer: the same ratchet verify applies (and the UI guard's findings), so nothing surprises it there,
     /// plus the paths changed outside the writable ones (which verify would revert). The parts run side by side under one 3 s budget; a part

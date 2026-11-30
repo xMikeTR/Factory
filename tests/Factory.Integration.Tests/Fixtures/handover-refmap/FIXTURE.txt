@@ -1,0 +1,1 @@
+Produced by designc commit 1cb376c (designc PR #37) with Core.handoverPlan and RefMap.summary on neutral sample data. Do not edit by hand: a changed file fails its frozen hash.

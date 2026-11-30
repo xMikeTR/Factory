@@ -80,7 +80,8 @@ type AcceptanceCriterion = { Id: string; Element: string; Text: string }
 
 /// A read-only reference (handover.yaml `references`): the legacy app being replaced. The handover names it by key
 /// and kind only; the path comes from whoever runs the build, so the handover is machine-independent.
-type Reference = { Key: string; Kind: string }
+/// `Map` is the frozen code-map file inside the handover (designc >= 1cb376c), when designc extracted one.
+type Reference = { Key: string; Kind: string; Map: string option }
 
 /// A compiled agent contract (handover.yaml `contracts.agents`): the design agent it governs, the frozen policy
 /// file inside the handover and that file's hash16. The policy is whatever the team's compiler produced; S2 does not read it here.
