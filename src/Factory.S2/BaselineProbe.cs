@@ -28,28 +28,33 @@ public static class BaselineProbe
         if (!On) return null;
         var path = PathOf(svc.Settings, runId);
         if (File.Exists(path)) return await File.ReadAllTextAsync(path, ct);
-        if (svc.IsSplit)
-        {
-            await svc.LogAsync(runId, "probe", LedgerKinds.Probe, outcome: "skipped",
-                payload: JsonSerializer.Serialize(new { reason = "split repos: the probe runs on a single repo only for now" }), ct: ct);
-            return null;
-        }
 
+        // One workspace per repo: a split run's named repos, else the one repo, keyed ".".
+        var workspaces = svc.IsSplit
+            ? svc.RepoGits.OrderBy(r => r.Key, StringComparer.Ordinal).ToDictionary(r => r.Key, r => r.Value)
+            : new Dictionary<string, Factory.S2.Git.GitWorkspace> { ["."] = svc.Git };
         var checks = Core.ProbeChecks(handover);
         var outcomes = new List<VerifyOutcome>();
-        string commit;
-        await using (var checkout = await svc.Git.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch))
+        var commits = new Dictionary<string, string>();
+        var unrouted = new List<string>();
+        var routed = checks.SelectMany(p => p.Item2)
+            .Select(c => (Check: c, Route: Core.ProbeRoute(workspaces.Keys, c)))
+            .ToList();
+        unrouted.AddRange(routed.Where(r => r.Route.Item1 is null).Select(r => r.Route.Item2));
+        foreach (var (repo, git) in workspaces)
         {
-            commit = await svc.Git.HeadAsync(checkout.Path, ct);
-            foreach (var pair in checks)
-                foreach (var check in pair.Item2)
-                {
-                    Seed(handoverPath, checkout.Path, check.Path);
-                    outcomes.Add(await svc.Verify.RunCommandAsync(runId, check.Name, check.Command, checkout.Path, Timeout, ct, stage: "probe"));
-                }
+            await using var checkout = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
+            commits[repo] = await git.HeadAsync(checkout.Path, ct);
+            foreach (var (check, route) in routed.Where(r => r.Route.Item1 == repo))
+            {
+                Seed(handoverPath, checkout.Path, check.Path);
+                outcomes.Add(await svc.Verify.RunCommandAsync(runId, check.Name, check.Command, checkout.Path, Timeout, ct, stage: "probe"));
+            }
         }
+        if (unrouted.Count > 0)
+            await svc.LogAsync(runId, "probe", LedgerKinds.Probe, outcome: "unrouted", payload: JsonSerializer.Serialize(new { reasons = unrouted }), ct: ct);
 
-        var json = Core.JudgeProbe(handover, commit, checks, outcomes);
+        var json = Core.JudgeProbe(handover, commits, checks, outcomes);
         await File.WriteAllTextAsync(path, json, ct);
         await svc.LogAsync(runId, "probe", LedgerKinds.Probe, outcome: "judged", payload: json, ct: ct);
         return json;

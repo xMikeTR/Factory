@@ -43,6 +43,16 @@ type Core =
     static member JudgeProbe(handover: Handover, commit: string, checks: (string * ProbeCheck list) list, outcomes: VerifyOutcome seq) : string =
         Probe.judge checks (List.ofSeq outcomes) |> Probe.report handover.Id commit |> Probe.toJson
 
+    /// Same, for a split run: the base-branch commit per repo.
+    static member JudgeProbe(handover: Handover, commits: System.Collections.Generic.IReadOnlyDictionary<string, string>, checks: (string * ProbeCheck list) list, outcomes: VerifyOutcome seq) : string =
+        Probe.judge checks (List.ofSeq outcomes) |> Probe.reportOf handover.Id (commits |> Seq.map (fun kv -> kv.Key, kv.Value) |> List.ofSeq) |> Probe.toJson
+
+    /// Where a probe check runs: (repo, null), or (null, why it is not run). `repos` is ["."] for a single-repo run.
+    static member ProbeRoute(repos: string seq, check: ProbeCheck) : System.Tuple<string, string> =
+        match Probe.route (List.ofSeq repos) check with
+        | Ok r -> System.Tuple.Create(r, null)
+        | Error why -> System.Tuple.Create(null, why)
+
     /// The planner brief's "## Baseline probe" section from probe.json's text; null when there is nothing to say.
     static member ProbeBrief(probeJson: string) : string =
         match Probe.ofJson probeJson with
