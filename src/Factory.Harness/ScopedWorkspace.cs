@@ -81,7 +81,8 @@ public sealed class ScopedWorkspace(
     ICommandSandbox? sandbox = null,
     Func<CancellationToken, Task<string>>? qualityCheck = null,
     IReadOnlyDictionary<string, string>? references = null,
-    TimeSpan? commandCap = null)
+    TimeSpan? commandCap = null,
+    Factory.Harness.Registry.ReferenceMapSource? referenceMaps = null)
 {
     private readonly string _root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
     private const int MaxReadChars = 200_000;
@@ -93,6 +94,7 @@ public sealed class ScopedWorkspace(
         AIFunctionFactory.Create(ReadFile, "read_file"),
         AIFunctionFactory.Create(ListFiles, "list_files"),
         new SubmitPlanFunction(planSchema, validate, signals),
+        .. ReferenceMapTools(),
     ];
 
     public IList<AITool> ReadOnlyTools() =>
@@ -221,9 +223,12 @@ public sealed class ScopedWorkspace(
     ];
 
     /// Read-only references (a legacy app being replaced): offered only when the run has some. No tool writes through them.
-    private AITool[] ReferenceTools() => references is { Count: > 0 }
+    private AITool[] ReferenceTools() => (references is { Count: > 0 }
         ? [AIFunctionFactory.Create(ReadReference, "read_reference"), AIFunctionFactory.Create(ListReference, "list_reference")]
-        : [];
+        : (AITool[])[]).Concat(ReferenceMapTools()).ToArray();
+
+    /// The frozen code maps of the handover's references: offered only when some reference has one. Read-only.
+    private AITool[] ReferenceMapTools() => referenceMaps is { Any: true } ? [AIFunctionFactory.Create(GetReferenceMap, "get_reference_map")] : [];
 
     /// The repro agent's tools: read the repo, drive a browser, submit the steps that reproduce the escape.
     /// It writes no file: the failing spec reaches `tests/acceptance/**` only through intake.
@@ -452,6 +457,13 @@ public sealed class ScopedWorkspace(
         if (!TryResolveReference(key, path, out var full, out var error)) return error;
         if (!File.Exists(full)) return $"ERROR: {path} does not exist in reference {key}";
         var text = File.ReadAllText(full);
+        return text.Length <= MaxReadChars ? text : text[..MaxReadChars] + "\n…(truncated)";
+    }
+
+    [Description("Read the frozen code map of a read-only reference (named in the brief) as JSON: its elements, dependencies and endpoints. Evidence of the legacy structure, not the design. You can never write there.")]
+    public string GetReferenceMap([Description("the reference key from the brief")] string key)
+    {
+        if (!Factory.Harness.Registry.ReferenceMaps.TryRead(referenceMaps, key, out var text)) return text;
         return text.Length <= MaxReadChars ? text : text[..MaxReadChars] + "\n…(truncated)";
     }
 

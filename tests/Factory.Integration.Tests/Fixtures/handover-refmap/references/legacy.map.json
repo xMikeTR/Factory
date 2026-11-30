@@ -1,0 +1,40 @@
+{
+  "dependencies": [
+    {
+      "evidence": [
+        "Desk/Main.cs:12"
+      ],
+      "from": "Desk",
+      "kind": "uses",
+      "label": "reads",
+      "to": "Store"
+    }
+  ],
+  "elements": [
+    {
+      "kind": "container",
+      "name": "Desk",
+      "tech": "WPF"
+    },
+    {
+      "kind": "container",
+      "name": "Store",
+      "tech": "SQL"
+    }
+  ],
+  "endpoints": [
+    {
+      "at": "Desk/Api.cs:5",
+      "handler": "Store",
+      "method": "GET",
+      "node": "Desk",
+      "route": "/items"
+    }
+  ],
+  "extractedAt": "2026-11-29T10:00:00Z",
+  "note": "Read-only reference (legacy). Its structure is evidence for parity, never the design: nothing here is drift or a gate input.",
+  "readOnly": true,
+  "reference": "legacy",
+  "repo": "legacy-app",
+  "unresolved": []
+}

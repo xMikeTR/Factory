@@ -73,7 +73,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var tokens = Tokens(manifest, files, errors);
         var criteria = Criteria(manifest, files, errors);
         var loopSpecs = LoopSpecs(manifest, errors);
-        var references = References(manifest, errors);
+        var references = References(manifest, files, errors);
         var (contracts, uncovered) = Contracts(manifest, files, errors);
         var ui = UiScreens(manifest, files, errors);
         var tests = Tests(manifest, files, errors);
@@ -364,8 +364,9 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         return (contracts, uncovered);
     }
 
-    /// `references`: `[{key, kind}]`, no paths. A key is a plain name and appears once.
-    private static List<Reference> References(Dictionary<string, object?> manifest, List<string> errors)
+    /// `references`: `[{key, kind}]` or `[{key, kind, map}]`, no machine paths. A key is a plain name and appears once.
+    /// `map` (designc 1cb376c) names the reference's frozen code map: a relative path without `..` that is one of the frozen files (so it was hash-checked above).
+    private static List<Reference> References(Dictionary<string, object?> manifest, Dictionary<string, string> files, List<string> errors)
     {
         var refs = new List<Reference>();
         foreach (var entry in List(manifest, "references").OfType<Dictionary<object, object?>>())
@@ -374,7 +375,14 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             var kind = entry.GetValueOrDefault("kind")?.ToString();
             if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(kind)) { errors.Add("handover.yaml: every reference needs key and kind"); continue; }
             if (refs.Any(r => r.Key == key)) { errors.Add($"handover.yaml: reference '{key}' is listed twice"); continue; }
-            refs.Add(new Reference(key, kind));
+            var map = entry.GetValueOrDefault("map")?.ToString();
+            if (map is not null)
+            {
+                var plain = !Path.IsPathRooted(map) && !map.Contains('\\') && !map.Split('/').Contains("..");
+                if (!plain) { errors.Add($"handover.yaml: reference '{key}' map '{map}' must be a relative path without '..'"); continue; }
+                if (!files.ContainsKey(map)) { errors.Add($"handover.yaml: reference '{key}' map '{map}' is not among the frozen files"); continue; }
+            }
+            refs.Add(new Reference(key, kind, map is null ? FSharpOption<string>.None : FSharpOption<string>.Some(map)));
         }
         return refs;
     }

@@ -11,11 +11,11 @@ public abstract class ToolPolicyContract
     protected abstract IToolPolicy Policy { get; }
 
     private static readonly string[] Tools =
-        ["read_file", "list_files", "write_file", "delete_file", "run_command", "declare_done", "raise_needs_decision", "read_reference", "list_reference", "return_to_test_author"];
+        ["read_file", "list_files", "write_file", "delete_file", "run_command", "declare_done", "raise_needs_decision", "read_reference", "list_reference", "get_reference_map", "return_to_test_author"];
 
     private static readonly Dictionary<string, string[]> MayCall = new()
     {
-        [Roles.Planner] = ["read_file", "list_files", "submit_plan"],
+        [Roles.Planner] = ["read_file", "list_files", "get_reference_map", "submit_plan"],
         [Roles.TaskPlanner] = ["read_file", "list_files", "raise_needs_decision", "submit_approach"],
         [Roles.Reviewer] = ["read_file", "list_files", "submit_review"],
         [Roles.TestAuthor] = Tools[..^1],
@@ -244,7 +244,7 @@ public class AcsToolPolicyTests
 
     private static readonly string[] EveryTool =
     [
-        "read_file", "list_files", "write_file", "delete_file", "run_command", "declare_done", "raise_needs_decision", "read_reference", "list_reference",
+        "read_file", "list_files", "write_file", "delete_file", "run_command", "declare_done", "raise_needs_decision", "read_reference", "list_reference", "get_reference_map",
         "return_to_test_author", "declare_equivalent", "check_quality", "playwright_cli", "submit_plan", "submit_approach", "submit_review", "confirm_equivalents",
         "submit_qa_tests", "submit_reproduction", "submit_diagnosis", "submit_ux_scores",
     ];

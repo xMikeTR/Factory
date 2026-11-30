@@ -1,0 +1,21 @@
+id: 20261130-7ddc270b
+revision: r-a63b6aa8
+created: "2026-11-30T10:00:00Z"
+by: "dev"
+model: "model/workspace.dsl"
+elements: "elements.json"
+dependencies: "dependencies.json"
+build: "BUILD.md"
+tests: "tests.json"
+requirements: []
+decisions: []
+evals: {}
+scenarios: []
+references: [{"key":"legacy","kind":"legacy","map":"references/legacy.map.json"}]
+files:
+  - { path: "BUILD.md", hash: 496016ed76bb7439 }
+  - { path: "dependencies.json", hash: 9d0b02b266ae7ce6 }
+  - { path: "elements.json", hash: 1ddc23dbd9558b1f }
+  - { path: "model/workspace.dsl", hash: a63b6aa8e21e4e24 }
+  - { path: "references/legacy.map.json", hash: 2d54c1b7c9c04893 }
+  - { path: "tests.json", hash: 410765265eccdd7a }
