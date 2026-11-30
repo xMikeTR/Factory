@@ -1,0 +1,17 @@
+{
+  "schema": "designc.handover.tests/1",
+  "facts": null,
+  "elements": [
+    {
+      "element": "Bookings/Booking API",
+      "fail_to_pass": [],
+      "pass_to_pass": []
+    }
+  ],
+  "unmapped": [
+    {
+      "element": "Bookings/Booking API",
+      "reason": "no as-built facts: run Extract"
+    }
+  ]
+}

@@ -170,7 +170,7 @@ module Json =
               References =
                 collect (arr "$" o "references") (fun p n ->
                     let ro = obj p n
-                    { Key = str p ro "key"; Kind = str p ro "kind" })
+                    { Key = str p ro "key"; Kind = str p ro "kind"; Map = optStr ro "map" })
               Contracts =
                 collect (arr "$" o "contracts") (fun p n ->
                     let co = obj p n
@@ -370,7 +370,7 @@ module Json =
                        JsonArray(h.AcceptanceCriteria |> List.map (fun c -> node [ "id", JsonValue.Create c.Id; "element", JsonValue.Create c.Element; "text", JsonValue.Create c.Text ]) |> Array.ofList)
                    if not h.LoopSpecs.IsEmpty then "loopSpecs", strArr h.LoopSpecs
                    if not h.References.IsEmpty then
-                       "references", JsonArray(h.References |> List.map (fun r -> node [ "key", JsonValue.Create r.Key; "kind", JsonValue.Create r.Kind ]) |> Array.ofList)
+                       "references", JsonArray(h.References |> List.map (fun r -> node [ "key", JsonValue.Create r.Key; "kind", JsonValue.Create r.Kind; if r.Map.IsSome then "map", JsonValue.Create r.Map.Value ]) |> Array.ofList)
                    if not h.Contracts.IsEmpty then
                        "contracts", JsonArray(h.Contracts |> List.map (fun c -> node [ "agent", JsonValue.Create c.Agent; "policy", JsonValue.Create c.Policy; "hash", JsonValue.Create c.Hash ]) |> Array.ofList)
                    if not h.Uncovered.IsEmpty then "uncovered", strArr h.Uncovered

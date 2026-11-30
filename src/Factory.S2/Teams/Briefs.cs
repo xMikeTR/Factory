@@ -22,7 +22,8 @@ public static class Briefs
         Handover handover, PlannedTask task, IEnumerable<PathPattern> writable,
         string? approachNote, string? lastFailures, string? resolvedDecision,
         IReadOnlyList<PackFile>? context = null, ContextBundle? bundle = null,
-        IReadOnlyList<(string Repo, string Path, string Source)>? generated = null)
+        IReadOnlyList<(string Repo, string Path, string Source)>? generated = null,
+        string? referenceMapsFolder = null)
     {
         var elements = handover.Elements.Where(e => task.Elements.Contains(e.Id)).ToList();
         var decisions = handover.Decisions
@@ -79,6 +80,10 @@ public static class Briefs
             sb.AppendLine("These folders exist for parity only. Roles that build read them with `read_reference` (key, path) and `list_reference` (key, directory); you never write them, and nothing outside them is reachable that way:");
             foreach (var r in handover.References) sb.AppendLine($"- `{r.Key}` ({r.Kind})");
         }
+
+        // Only when a reference has a map: otherwise the brief is byte-identical to what it always was.
+        if (referenceMapsFolder is not null && ReferenceMaps.BriefSection(new ReferenceMapSource(referenceMapsFolder, handover.References)) is { } maps)
+            sb.AppendLine().Append(maps);
 
         sb.AppendLine().AppendLine("## How this task is verified (fixed; you cannot change these)");
         foreach (var v in task.Verify)

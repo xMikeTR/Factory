@@ -27,6 +27,10 @@ rules:
     condition: "tool_name == 'list_files'"
     action: allow
     priority: 10
+  - name: allow-get-reference-map
+    condition: "tool_name == 'get_reference_map'"
+    action: allow
+    priority: 10
   - name: allow-submit-plan
     condition: "tool_name == 'submit_plan'"
     action: allow

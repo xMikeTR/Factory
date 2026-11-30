@@ -96,6 +96,24 @@ let tests: (string * (unit -> unit)) list =
           | Ok back -> equal [ false ] (back.Elements |> List.truncate 1 |> List.map (fun x -> x.InScope)) "kept"
           | Error es -> failwithf "%A" es
           check (handover.Elements |> List.forall (fun x -> x.InScope)) "example handover has no inScope: in scope"
+      "json: a reference map path round-trips and is written only when present", fun () ->
+          let out = { handover with References = [ { Key = "wpf"; Kind = "legacy"; Map = Some "references/wpf.map.json" }; { Key = "old"; Kind = "legacy"; Map = None } ] }
+          let text = Json.writeHandover out
+          match Json.parseHandover text with
+          | Ok back -> equal out.References back.References "kept"
+          | Error es -> failwithf "%A" es
+          let node = System.Text.Json.Nodes.JsonNode.Parse text
+          let refs = node["references"].AsArray()
+          check (refs[0].AsObject().ContainsKey "map") "mapped reference carries map"
+          check (not (refs[1].AsObject().ContainsKey "map")) "unmapped reference has no map key"
+      "json: a reference without map (an older handover) parses with Map = None, and writes the same bytes", fun () ->
+          let withRef = { handover with References = [ { Key = "wpf"; Kind = "legacy"; Map = None } ] }
+          match Json.parseHandover (Json.writeHandover withRef) with
+          | Ok back -> equal [ None ] (back.References |> List.map (fun r -> r.Map)) "no map"
+          | Error es -> failwithf "%A" es
+          let root = System.Text.Json.Nodes.JsonNode.Parse(Json.writeHandover withRef)
+          let written = (root.["references"].AsArray()).[0].AsObject()
+          equal [ "key"; "kind" ] (written |> Seq.map (fun kv -> kv.Key) |> List.ofSeq) "old shape unchanged"
       "validator: every bound decision covered", fun () ->
           let es = errorsOf (withTask "T-001" (fun t -> { t with Covers = [] }))
           check (List.contains (UncoveredDecision(DecisionId "D-0042")) es) $"%A{es}"
