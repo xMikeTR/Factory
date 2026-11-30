@@ -1,11 +1,13 @@
 namespace Factory.Core
 
 open System
+open System.Collections.Generic
 open System.Text.Json.Nodes
 
 /// One requirement-level check the probe runs on the base branch before planning: an element's `fail_to_pass` test from the
 /// handover's test map (designc `tests.json`) that names a command. Its `Name` is unique per element and test path.
-type ProbeCheck = { Element: string; Path: string; Command: string; Name: string }
+/// `Repo` is the repo the check belongs to in a split run: the test map's element repo, else the handover element's, else "".
+type ProbeCheck = { Element: string; Repo: string; Path: string; Command: string; Name: string }
 
 /// What the base branch shows for one in-scope element, before any task runs.
 [<RequireQualifiedAccess>]
@@ -23,7 +25,8 @@ type ProbeVerdict =
 
 type ElementProbe = { Element: string; Verdict: ProbeVerdict; Passed: string list; Failed: string list }
 
-type ProbeReport = { HandoverId: string; Commit: string; Elements: ElementProbe list }
+/// `Commits` is the base-branch commit probed, per repo. A single-repo run has one entry keyed ".".
+type ProbeReport = { HandoverId: string; Commits: Map<string, string>; Elements: ElementProbe list }
 
 /// The baseline probe: is a requirement already met by the code as it stands? Pure: the Factory runs the commands on a
 /// baseline checkout and hands the outcomes in. The probe never decides that work is done; it tells the planner, and the
@@ -55,18 +58,30 @@ module Probe =
     let checks (h: Handover) : (string * ProbeCheck list) list =
         let byElement =
             h.Tests
-            |> Option.map (fun m -> m.Elements |> List.map (fun e -> e.Element, e.FailToPass) |> Map.ofList)
+            |> Option.map (fun m -> m.Elements |> List.map (fun e -> e.Element, e) |> Map.ofList)
             |> Option.defaultValue Map.empty
         h.Elements
         |> List.filter (fun e -> e.InScope)
         |> List.map (fun e ->
             let id = e.Id.Value
-            let tests = byElement |> Map.tryFind id |> Option.defaultValue []
+            let mapped = byElement |> Map.tryFind id
+            let tests = mapped |> Option.map (fun m -> m.FailToPass) |> Option.defaultValue []
+            let repo = mapped |> Option.bind (fun m -> m.Repo) |> Option.orElse e.Repo |> Option.defaultValue ""
             id,
             tests
             |> List.choose (fun t ->
-                t.Command |> Option.map (fun c -> { Element = id; Path = t.Path; Command = c; Name = nameOf id t.Path }))
+                t.Command |> Option.map (fun c -> { Element = id; Repo = repo; Path = t.Path; Command = c; Name = nameOf id t.Path }))
             |> List.distinctBy (fun c -> c.Path))
+
+    /// Where a check runs. A single-repo run (`repos` = ["."]) runs every check on its one checkout. In a split run the check's
+    /// repo must be one of the run's repos: Ok repo, or Error with the reason the check is not run (so it is never satisfied).
+    let route (repos: string list) (c: ProbeCheck) : Result<string, string> =
+        let all = String.concat ", " repos
+        match repos with
+        | [ "." ] -> Ok "."
+        | _ when List.contains c.Repo repos -> Ok c.Repo
+        | _ when c.Repo = "" -> Error $"{c.Name}: no repo named by the test map or the handover element, so it was not run"
+        | _ -> Error $"{c.Name}: repo {c.Repo} is not a repo of this run ({all}), so it was not run"
 
     let private environmental (o: VerifyOutcome) =
         match IntegrationRun.classify [ o ] with
@@ -91,8 +106,18 @@ module Probe =
                 else ProbeVerdict.Partly
             { Element = element; Verdict = verdict; Passed = passed; Failed = failedRan @ notRun })
 
+    let reportOf (handoverId: string) (commits: (string * string) list) (elements: ElementProbe list) : ProbeReport =
+        { HandoverId = handoverId; Commits = Map.ofList commits; Elements = elements }
+
+    /// A single-repo run's report: one commit, keyed ".".
     let report (handoverId: string) (commit: string) (elements: ElementProbe list) : ProbeReport =
-        { HandoverId = handoverId; Commit = commit; Elements = elements }
+        reportOf handoverId [ ".", commit ] elements
+
+    /// The commit(s) for prose: a bare sha for one unnamed repo, else "repo sha, repo sha".
+    let private commitText (r: ProbeReport) =
+        match Map.toList r.Commits with
+        | [ ".", sha ] -> sha
+        | cs -> cs |> List.map (fun (repo, sha) -> $"{repo} {sha}") |> String.concat ", "
 
     let satisfied (r: ProbeReport) =
         r.Elements |> List.filter (fun e -> e.Verdict = ProbeVerdict.Satisfied) |> List.map (fun e -> e.Element) |> Set.ofList
@@ -110,7 +135,7 @@ module Probe =
         else
             let lines = ResizeArray<string>()
             lines.Add "## Baseline probe"
-            lines.Add $"The handover's frozen tests were run on the base branch ({r.Commit}) before any change."
+            lines.Add $"The handover's frozen tests were run on the base branch ({commitText r}) before any change."
             for e in r.Elements do
                 match e.Verdict with
                 | ProbeVerdict.Satisfied ->
@@ -135,7 +160,7 @@ module Probe =
             && not (t.Instructions.TrimStart().StartsWith("SATISFIED:", StringComparison.Ordinal)))
         |> List.map (fun t ->
             let els = t.Elements |> List.map (fun e -> e.Value) |> String.concat ", "
-            $"Task {t.Id.Value} only touches {els}, which the baseline probe found already satisfied (every frozen test passes on {r.Commit}). Drop the task, or start its instructions with \"SATISFIED:\" and say what still has to change.")
+            $"Task {t.Id.Value} only touches {els}, which the baseline probe found already satisfied (every frozen test passes on {commitText r}). Drop the task, or start its instructions with \"SATISFIED:\" and say what still has to change.")
 
     // ---- probe.json (the run directory's record; the ledger row carries the same payload) ----
 
@@ -151,16 +176,17 @@ module Probe =
                            "failed", strs e.Failed :> JsonNode ]) :> JsonNode)
         let o =
             JsonObject(
-                dict [ "schema", JsonValue.Create "factory.probe/1" :> JsonNode
+                dict [ "schema", JsonValue.Create "factory.probe/2" :> JsonNode
                        "handover", JsonValue.Create r.HandoverId :> JsonNode
-                       "commit", JsonValue.Create r.Commit :> JsonNode
+                       "commits", JsonObject(r.Commits |> Map.toSeq |> Seq.map (fun (k, v) -> KeyValuePair<string, JsonNode>(k, JsonValue.Create v :> JsonNode))) :> JsonNode
                        "elements", JsonArray(Array.ofList els) :> JsonNode ])
         o.ToJsonString()
 
     let ofJson (text: string) : Result<ProbeReport, string> =
         try
             let o = JsonNode.Parse(text).AsObject()
-            if o.["schema"].GetValue<string>() <> "factory.probe/1" then Error "probe.json: schema is not factory.probe/1"
+            let schema = o.["schema"].GetValue<string>()
+            if schema <> "factory.probe/1" && schema <> "factory.probe/2" then Error "probe.json: schema is not factory.probe/2 (or the older /1)"
             else
                 let strs (n: JsonNode) = n.AsArray() |> Seq.map (fun x -> x.GetValue<string>()) |> List.ofSeq
                 let els =
@@ -175,6 +201,10 @@ module Probe =
                 match els |> List.tryPick (function Error m -> Some m | Ok _ -> None) with
                 | Some m -> Error m
                 | None ->
-                    Ok { HandoverId = o.["handover"].GetValue<string>(); Commit = o.["commit"].GetValue<string>()
+                    // /1 had one commit for the one repo: it reads as the single entry ".".
+                    let commits =
+                        if schema = "factory.probe/1" then Map [ ".", o.["commit"].GetValue<string>() ]
+                        else o.["commits"].AsObject() |> Seq.map (fun kv -> kv.Key, kv.Value.GetValue<string>()) |> Map.ofSeq
+                    Ok { HandoverId = o.["handover"].GetValue<string>(); Commits = commits
                          Elements = els |> List.choose (function Ok e -> Some e | Error _ -> None) }
         with ex -> Error $"probe.json does not parse: {ex.Message}"

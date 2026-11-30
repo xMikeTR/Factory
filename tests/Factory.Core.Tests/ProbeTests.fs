@@ -96,4 +96,40 @@ let tests: (string * (unit -> unit)) list =
           let json = Core.JudgeProbe(h, "abc123", Core.ProbeChecks h, [ pass "Api" "tests/acceptance/api/AC-1.spec.ts"; pass "Api" "tests/acceptance/api/AC-2.spec.ts" ])
           check (Core.ProbeBrief(json).Contains "Api: already satisfied") "brief"
           equal [||] (Core.ProbePlanErrors(json, "{")) "unparsable plan is the validator's to report"
-          equal 1 (Core.ProbePlanErrors("{", "{")).Length "unparsable probe is an error" ]
+          equal 1 (Core.ProbePlanErrors("{", "{")).Length "unparsable probe is an error"
+
+      "probe: a check goes to its test-map element's repo, which beats the handover element's repo", fun () ->
+          let h =
+              { handover (Some { map with Elements = [ { (map.Elements.[0]) with Repo = Some "Api" }; { (map.Elements.[1]) with Repo = None } ] }) with
+                  Elements = [ { elem "Api" true with Repo = Some "Ui" }; { elem "Portal" true with Repo = Some "Ui" } ] }
+          let cs = Probe.checks h |> List.collect snd
+          check (cs |> List.filter (fun c -> c.Element = "Api") |> List.forall (fun c -> c.Repo = "Api")) "test map repo beats handover repo"
+          equal [ "Ui" ] (cs |> List.filter (fun c -> c.Element = "Portal") |> List.map (fun c -> c.Repo)) "handover repo is the fallback"
+          equal [ "." ] (Probe.checks (handover (Some map)) |> List.collect snd |> List.map (fun _ -> Probe.route [ "." ] { cs.Head with Repo = "" }) |> List.choose (function Ok r -> Some r | Error _ -> None) |> List.distinct) "single repo routes everything to its checkout"
+          equal (Ok "Api") (Probe.route [ "Api"; "Ui" ] cs.Head) "split routes by repo"
+
+      "probe: a check whose repo is unknown is not run, so its element is never satisfied", fun () ->
+          let c = { Element = "Api"; Repo = "Nope"; Path = "a.spec"; Command = "x"; Name = Probe.nameOf "Api" "a.spec" }
+          check (Result.isError (Probe.route [ "Api"; "Ui" ] c)) "unknown repo"
+          check (Result.isError (Probe.route [ "Api"; "Ui" ] { c with Repo = "" })) "no repo"
+          check ((match Probe.route [ "Api"; "Ui" ] c with Error m -> m | _ -> "").Contains "Nope") "reason names the repo"
+          let ps = Probe.judge [ "Api", [ c ] ] []
+          check (verdictOf "Api" ps <> ProbeVerdict.Satisfied) "never satisfied"
+
+      "probe: a factory.probe/1 file still reads, as one commit under \".\"; /2 round-trips commits", fun () ->
+          let old = """{"schema":"factory.probe/1","handover":"H","commit":"c1","elements":[{"element":"A","verdict":"satisfied","passed":["p"],"failed":[]}]}"""
+          let r = (match Probe.ofJson old with Ok r -> r | Error m -> failwith m)
+          equal (Map [ ".", "c1" ]) r.Commits "mapped"
+          let two = Probe.reportOf "H" [ "Api", "a1"; "Ui", "u1" ] r.Elements
+          let json = Probe.toJson two
+          check (json.Contains "factory.probe/2") "writes /2"
+          check (not (json.Contains "factory.probe/1")) "never /1"
+          equal (Ok two) (Probe.ofJson json) "round trip"
+
+      "probe: the brief names the repo of each commit; a single repo reads as before", fun () ->
+          let cs = Probe.checks (handover (Some map))
+          let els = Probe.judge cs [ pass "Api" "tests/acceptance/api/AC-1.spec.ts"; pass "Api" "tests/acceptance/api/AC-2.spec.ts" ]
+          let b = (Probe.briefSection (Probe.reportOf "H-1" [ "Api", "a1"; "Ui", "u1" ] els)).Value
+          check (b.Contains "base branch (Api a1, Ui u1) before any change") "names repos"
+          let one = (Probe.briefSection (Probe.report "H-1" "abc123" els)).Value
+          check (one.Contains "base branch (abc123) before any change") "single repo unchanged" ]
