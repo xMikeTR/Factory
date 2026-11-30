@@ -42,5 +42,7 @@ Rules the plan is checked against (a plan that breaks any of them is rejected):
     `LOGS=$(mktemp -d) && FARES_EVENT_LOG_DIR="$LOGS" dotnet test tests/X.Tests && pobserve-check db/pmodel/PSpec NoLostUpdate "$LOGS"`.
   - A check that the spec rejects a bad log uses `pobserve-check --expect-violation ...`, never `! pobserve-check`.
 
+If the brief has a "Baseline probe" section, an element it calls already satisfied needs no task unless a bound decision needs a change there; a task that only touches such elements must start its `instructions` with "SATISFIED:" and say what still has to change.
+
 If the package is missing something you need (an element's code area, a limit, an owner), do not
 invent it: plan what you can and state the gap in that task's `instructions`, starting "GAP:".

@@ -36,6 +36,27 @@ type Core =
             | Ok vp -> PlanValidation(vp, [||])
             | Error es -> PlanValidation(null, es |> List.map PlanError.describe |> Array.ofList)
 
+    /// The baseline probe's checks: (element, checks) pairs, every in-scope element listed (see Probe.checks).
+    static member ProbeChecks(handover: Handover) : (string * ProbeCheck list) list = Probe.checks handover
+
+    /// Judges the probe's outcomes and returns probe.json's text.
+    static member JudgeProbe(handover: Handover, commit: string, checks: (string * ProbeCheck list) list, outcomes: VerifyOutcome seq) : string =
+        Probe.judge checks (List.ofSeq outcomes) |> Probe.report handover.Id commit |> Probe.toJson
+
+    /// The planner brief's "## Baseline probe" section from probe.json's text; null when there is nothing to say.
+    static member ProbeBrief(probeJson: string) : string =
+        match Probe.ofJson probeJson with
+        | Ok r -> Probe.briefSection r |> Option.toObj
+        | Error _ -> null
+
+    /// Plan errors from the probe (tasks that only touch satisfied elements, with no stated reason). A plan that does not
+    /// parse gives none here: the validator already reports it. A probe.json that does not parse is itself the error.
+    static member ProbePlanErrors(probeJson: string, planJson: string) : string[] =
+        match Probe.ofJson probeJson, Json.parsePlan planJson with
+        | Error e, _ -> [| e |]
+        | Ok r, Ok plan -> Probe.planErrors r plan |> Array.ofList
+        | Ok _, Error _ -> [||]
+
     static member Dispatch(plan: ValidatedPlan) : DispatchPlan = Dispatcher.dispatch plan
 
     /// Which of the plan's tasks a re-frozen handover re-runs (see Regeneration.between).
