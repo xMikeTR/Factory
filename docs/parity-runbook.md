@@ -76,7 +76,7 @@ factory-s2 features --registry <registry> --repo <app repo> --designc <designc a
 
 - **Only an app it started.** `--start` (repeatable) runs with the repo as working directory; if anything already answers
   at `--base-url` the Factory refuses (exit 3, no row). The app is stopped afterwards, also on error and Ctrl+C.
-- **`--registry`, not `--handover`.** Handovers do not carry features yet, so the features are read from the registry.
+- **`--handover <dir>`** (designc >= f7ca6d0) runs the journeys a frozen handover carries (hashes checked, a tampered file is refused, exit 2). `--registry` still supplies `designc.json` (ready) and is where results are recorded; with `--handover` alone nothing is recorded and journeys are `could_not_run` (exit 3).
 - **Ready is designc's.** "Up" only means the port answers; designc runs `verify.ready` before each journey run. A failed
   ready check is `could_not_run`, never `fail`.
 - **Effect read-back.** After a passed run, `proves.effect` is read once with a GET/HEAD (never a body, never a write);

@@ -21,7 +21,33 @@ public static class HandoverInput
         var json = Path.Combine(dir, Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(handoverPath))) + ".json");
         await File.WriteAllTextAsync(json, Core.HandoverJson(handover), ct);
         if (!handover.Ui.IsEmpty) await CopyUiPreviewsAsync(handover, handoverPath, PreviewsFolder(json), ct);
+        CopyReferenceMaps(handover, handoverPath, MapsFolder(json));
         return json;
+    }
+
+    /// The frozen reference code maps of a handover JSON live beside it (`<name>.refs/<map path>`), copied from the handover directory
+    /// (already hash-checked by the reader), because the directory is gone once the run starts.
+    public static string MapsFolder(string handoverJson) => Path.ChangeExtension(handoverJson, null) + ".refs";
+
+    /// Where a run keeps the maps its agents read: `{runDir}/refmaps/<map path>`.
+    public static string RunMapsFolder(string runDir) => Path.Combine(runDir, "refmaps");
+
+    private static void CopyReferenceMaps(Handover handover, string handoverDir, string target)
+    {
+        foreach (var map in handover.References.Select(r => r.Map).Where(m => m is not null).Select(m => m!.Value))
+        {
+            var to = Path.Combine(target, map);
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(Path.Combine(handoverDir, map), to, overwrite: true);
+        }
+    }
+
+    /// `run` start: puts the maps beside the run's handover.json, if the frozen JSON has them. A JSON without its `.refs` folder
+    /// leaves the run without maps: the brief then says "map unreadable" and the tool says the map is not available.
+    public static void CopyReferenceMapsToRun(Handover handover, string handoverJson, string runDir)
+    {
+        if (handover.References.All(r => r.Map is null) || !Directory.Exists(MapsFolder(handoverJson))) return;
+        CopyTree(MapsFolder(handoverJson), RunMapsFolder(runDir));
     }
 
     /// The approved preview pictures of a frozen handover JSON live beside it: `<name>.json` has `<name>.ui/previews/<screen>/**`.

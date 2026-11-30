@@ -55,6 +55,10 @@ rules:
     condition: "tool_name == 'list_reference'"
     action: allow
     priority: 10
+  - name: allow-get-reference-map
+    condition: "tool_name == 'get_reference_map'"
+    action: allow
+    priority: 10
   - name: allow-write-file
     condition: "tool_name == 'write_file'"
     action: allow

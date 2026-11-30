@@ -1,0 +1,21 @@
+{
+  "schema": "designc.handover.elements/1",
+  "elements": [
+    {
+      "id": "Bookings",
+      "name": "Bookings",
+      "kind": "softwareSystem"
+    },
+    {
+      "id": "Bookings/Booking API",
+      "name": "Booking API",
+      "kind": "container",
+      "code": [
+        "api/**"
+      ],
+      "risk": "low"
+    }
+  ],
+  "relationships": [],
+  "events": []
+}

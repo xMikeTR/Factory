@@ -18,7 +18,7 @@ public sealed class ReferenceBindingsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    private static Reference Wpf => new("wpf", "legacy");
+    private static Reference Wpf => new("wpf", "legacy", Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     [Fact]
     public void Flags_are_key_equals_path_and_a_malformed_one_is_refused()

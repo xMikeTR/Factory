@@ -1,0 +1,12 @@
+{
+  "schema": "designc.handover.dependencies/1",
+  "elements": [
+    {
+      "element": "Shop/Api",
+      "code": [
+        "src/Api/**"
+      ],
+      "allows": []
+    }
+  ]
+}
