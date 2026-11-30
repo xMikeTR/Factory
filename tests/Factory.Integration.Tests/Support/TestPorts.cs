@@ -29,12 +29,16 @@ public static class TestPorts
         throw new InvalidOperationException($"no bindable port in {Low}-{Low + Count - 1}");
     }
 
+    /// Binds without listening. A listening probe socket is copied into any child a parallel Process.Start forks in that
+    /// instant and stays a live listener until the child execs, so a test that connected right after the probe closed was
+    /// answered: "something is already serving" on a port nobody serves. A bound socket that only lingers refuses connects.
     private static bool Bindable(int port)
     {
         try
         {
-            using var l = new TcpListener(IPAddress.Loopback, port);
-            l.Start();
+            using var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            s.Bind(new IPEndPoint(IPAddress.Loopback, port));
             return true;
         }
         catch (SocketException) { return false; }
