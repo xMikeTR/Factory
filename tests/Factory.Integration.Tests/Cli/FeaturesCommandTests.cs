@@ -209,3 +209,145 @@ public class FeaturesCommandTests(ITestOutputHelper output) : IDisposable
         Assert.Empty(Rows());
     }
 }
+
+/// `features --handover`: journeys come from a frozen handover (real designc output under Fixtures/features-handover). Designc-dependent
+/// tests need a designc checkout at or after f7ca6d0 (FACTORY_DESIGNC_DIR) with node and python, and otherwise return at once.
+public class FeaturesHandoverTests(ITestOutputHelper output) : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("features-handover").FullName;
+    private static string Fx => Path.Combine(AppContext.BaseDirectory, "Fixtures", "features-handover");
+    private string Repo => Path.Combine(_root, "app");
+    private string Handover => Path.Combine(_root, "handover");
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private const string AppJs = "require('http').createServer((q, r) => r.end('ok')).listen(Number(process.argv[2]), '127.0.0.1');";
+
+    private static readonly string[] Base = ["--repo", "r", "--designc", "d", "--start", "s", "--base-url", "http://x:1"];
+
+    [Fact]
+    public void Handover_alone_is_accepted_neither_is_the_old_error_and_item_needs_the_registry()
+    {
+        var o = FeaturesCommand.Parse(["--handover", "h", .. Base], null);
+        Assert.Equal(("h", null), (o.Handover, o.Registry));
+        Assert.Equal(("h", "r"), (FeaturesCommand.Parse(["--handover", "h", "--registry", "r", .. Base], null) is { } both ? (both.Handover, both.Registry) : default));
+        Assert.Equal("--registry is required", Assert.Throws<ArgumentException>(() => FeaturesCommand.Parse(Base, null)).Message);
+        Assert.Contains("--item needs --registry", Assert.Throws<ArgumentException>(() => FeaturesCommand.Parse(["--handover", "h", "--item", "W-1", .. Base], null)).Message);
+        Assert.Null(FeaturesCommand.Parse(["--registry", "r", .. Base], null).Handover);
+    }
+
+    private string? Designc()
+    {
+        var d = UiPreviewFixture.DesigncDir();
+        if (d is null || !File.Exists(Path.Combine(d, "scripts", "feature-run.js")))
+        {
+            output.WriteLine("SKIPPED: no designc checkout with scripts/feature-run.js (set FACTORY_DESIGNC_DIR).");
+            return null;
+        }
+        return d;
+    }
+
+    private async Task SetUpAsync(params string[] registries)
+    {
+        Directory.CreateDirectory(Repo);
+        File.WriteAllText(Path.Combine(Repo, "app.js"), AppJs);
+        await UiPreviewFixture.Git(Repo, "init", "-q", "-b", "main");
+        await UiPreviewFixture.Git(Repo, "config", "user.name", "factory-test");
+        await UiPreviewFixture.Git(Repo, "config", "user.email", "factory-test@localhost");
+        await UiPreviewFixture.Git(Repo, "add", "-A");
+        await UiPreviewFixture.Git(Repo, "commit", "-qm", "app");
+        Copy(Path.Combine(Fx, "handover"), Handover);
+        File.Copy(Path.Combine(Fx, "app.json"), Path.Combine(_root, "app.json"));
+        foreach (var r in registries) Copy(Path.Combine(Fx, "registry"), Path.Combine(_root, r));
+    }
+
+    private static void Copy(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)));
+        foreach (var d in Directory.GetDirectories(from)) Copy(d, Path.Combine(to, Path.GetFileName(d)));
+    }
+
+    private async Task<(int Exit, string Out, string Err)> RunAsync(string designc, params string[] extra)
+    {
+        var port = Factory.Integration.Tests.Support.TestPorts.Next();
+        var args = new List<string> { "--repo", Repo, "--designc", designc, "--start", $"node app.js {port}", "--base-url", $"http://127.0.0.1:{port}",
+            "--adapter", $"fixture:{Path.Combine(_root, "app.json")}", "--out", Path.Combine(_root, "out") };
+        args.AddRange(extra);
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exit = await FeaturesCommand.RunAsync(FeaturesCommand.Parse(args.ToArray(), null), stdout, stderr, CancellationToken.None);
+        return (exit, stdout.ToString(), stderr.ToString());
+    }
+
+    /// The rows a registry's ledger holds, without ts and event_id (the only things that differ between two runs at one commit).
+    private string[] Rows(string registry)
+    {
+        var f = Path.Combine(_root, registry, "ledger", "pipeline.jsonl");
+        if (!File.Exists(f)) return [];
+        return File.ReadAllLines(f).Where(l => l.Trim().Length > 0).Select(l =>
+        {
+            var d = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(l)!;
+            d.Remove("ts"); d.Remove("event_id");
+            return JsonSerializer.Serialize(d);
+        }).ToArray();
+    }
+
+    [Fact]
+    public async Task A_handover_and_a_registry_give_the_same_rows_as_the_registry_alone()
+    {
+        if (Designc() is not { } designc) return;
+        await SetUpAsync("alone", "both");
+
+        var alone = await RunAsync(designc, "--registry", Path.Combine(_root, "alone"));
+        var both = await RunAsync(designc, "--registry", Path.Combine(_root, "both"), "--handover", Handover);
+
+        Assert.True(alone.Exit == 0, alone.Out + alone.Err);
+        Assert.True(both.Exit == 0, both.Out + both.Err);
+        Assert.Equal(Assert.Single(Rows("alone")), Assert.Single(Rows("both")));
+        Assert.Contains("orders-export: pass (2 runs, 0 failed)", both.Out);
+        Assert.Equal(alone.Out.Replace(Path.Combine(_root, "out"), ""), both.Out.Replace(Path.Combine(_root, "out"), ""));
+        Assert.Empty(Directory.GetFiles(Handover, "designc.json", SearchOption.AllDirectories)); // the view is built under --out, never in the handover
+    }
+
+    [Fact]
+    public async Task A_handover_without_a_registry_records_nothing_and_says_so_with_the_runners_exit()
+    {
+        if (Designc() is not { } designc) return;
+        await SetUpAsync("alone");
+
+        var r = await RunAsync(designc, "--handover", Handover);
+
+        Assert.Equal(3, r.Exit); // feature-run cannot judge without designc.json (verify.ready): could_not_run, as today
+        Assert.Contains("orders-export: could_not_run", r.Out);
+        Assert.Contains("nothing recorded (no --registry)", r.Out);
+        Assert.Empty(Rows("alone"));
+        Assert.False(Directory.Exists(Path.Combine(_root, "alone", "ledger")));
+    }
+
+    [Fact]
+    public async Task A_tampered_frozen_feature_is_refused_exit_2_and_nothing_starts()
+    {
+        if (Designc() is not { } designc) return;
+        await SetUpAsync("alone");
+        File.AppendAllText(Path.Combine(Handover, "features", "orders-export.yaml"), "# edited\n");
+
+        var r = await RunAsync(designc, "--registry", Path.Combine(_root, "alone"), "--handover", Handover);
+
+        Assert.Equal(2, r.Exit);
+        Assert.Contains("features/orders-export.yaml does not match its frozen hash", r.Err);
+        Assert.Empty(Rows("alone"));
+    }
+
+    [Fact]
+    public async Task A_feature_file_the_manifest_does_not_list_is_refused_without_needing_designc()
+    {
+        await SetUpAsync();
+        File.WriteAllText(Path.Combine(Handover, "features", "extra.yaml"), "id: extra\n");
+
+        var problems = await FeaturesCommand.CheckHandoverAsync(Handover, CancellationToken.None);
+
+        Assert.Equal(["features/extra.yaml is not one of the features handover.yaml lists"], problems);
+        File.Delete(Path.Combine(Handover, "handover.yaml"));
+        Assert.Equal(["handover.yaml is missing"], await FeaturesCommand.CheckHandoverAsync(Handover, CancellationToken.None));
+    }
+}

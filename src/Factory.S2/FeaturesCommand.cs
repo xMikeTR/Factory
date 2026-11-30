@@ -5,15 +5,18 @@ using Factory.S2.Git;
 
 namespace Factory.S2;
 
-public sealed record FeaturesOptions(string Registry, string Repo, string Designc, IReadOnlyList<string> Starts, string BaseUrl, int StartTimeoutSeconds,
-    string Feature, string? Journey, string? Item, string Adapter, IReadOnlyList<(string Name, string Value)> Params, string? Out);
+public sealed record FeaturesOptions(string? Registry, string Repo, string Designc, IReadOnlyList<string> Starts, string BaseUrl, int StartTimeoutSeconds,
+    string Feature, string? Journey, string? Item, string Adapter, IReadOnlyList<(string Name, string Value)> Params, string? Out, string? Handover = null);
 
 /// `factory-s2 features`: starts the app itself, runs each journey through designc's feature executor, reads back each journey's
 /// effect, and records one `feature_result` per feature at the repo's HEAD through `designc record`. Never writes `ledger/` or
-/// `features/` itself. Exit: 0 every recorded feature passed, 1 any failed, 3 could not run (or the app did not come up), 2 an error (nothing recorded).
+/// `features/` itself. Exit: 0 every recorded feature passed, 1 any failed, 3 could not run (or the app did not come up), 2 an error or a usage error (nothing recorded).
+/// `--handover <dir>` reads the journeys from a frozen handover's `features/` (its hashes are checked first) instead of the registry's; `--registry` is
+/// still where `designc.json` (verify.ready) comes from and where results are recorded. With `--handover` alone the journeys are judged as far as designc
+/// can without a registry's `designc.json` (normally `could_not_run`), nothing is recorded, and that alone does not change the exit code.
 public static class FeaturesCommand
 {
-    private static readonly string[] Valued = ["registry", "repo", "designc", "start", "base-url", "start-timeout", "feature", "journey", "item", "adapter", "param", "out"];
+    private static readonly string[] Valued = ["registry", "handover", "repo", "designc", "start", "base-url", "start-timeout", "feature", "journey", "item", "adapter", "param", "out"];
 
     /// `args` are the flags after the command word. `--start` and `--param` repeat.
     public static FeaturesOptions Parse(string[] args, string? designcFromEnv)
@@ -42,29 +45,40 @@ public static class FeaturesCommand
         if (starts.Count == 0) throw new ArgumentException("--start \"<command>\" is required (the Factory starts the app itself)");
         var timeout = 60;
         if (single.TryGetValue("start-timeout", out var t) && !int.TryParse(t, out timeout)) throw new ArgumentException("--start-timeout needs whole seconds");
-        return new FeaturesOptions(Need("registry"), Need("repo"), designc, starts, Need("base-url"), timeout, single.GetValueOrDefault("feature") ?? "all",
-            single.GetValueOrDefault("journey"), single.GetValueOrDefault("item"), single.GetValueOrDefault("adapter") ?? "web", parms, single.GetValueOrDefault("out"));
+        var handover = single.GetValueOrDefault("handover");
+        var registry = handover is null ? Need("registry") : single.GetValueOrDefault("registry");
+        if (registry is null && single.ContainsKey("item")) throw new ArgumentException("--item needs --registry (the item is recorded on the registry's ledger)");
+        return new FeaturesOptions(registry, Need("repo"), designc, starts, Need("base-url"), timeout, single.GetValueOrDefault("feature") ?? "all",
+            single.GetValueOrDefault("journey"), single.GetValueOrDefault("item"), single.GetValueOrDefault("adapter") ?? "web", parms, single.GetValueOrDefault("out"), handover);
     }
 
     public static async Task<int> RunAsync(FeaturesOptions o, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
-        var registry = Path.GetFullPath(o.Registry);
+        var registry = o.Registry is null ? null : Path.GetFullPath(o.Registry);
+        var handover = o.Handover is null ? null : Path.GetFullPath(o.Handover);
+        if (registry is null && handover is null) { stderr.WriteLine("--registry is required"); return 2; }
         var repo = Path.GetFullPath(o.Repo);
         var designc = Path.GetFullPath(o.Designc);
         var outDir = Path.GetFullPath(o.Out ?? Path.Combine(Path.GetTempPath(), $"factory-features-{DateTime.UtcNow:yyyyMMddTHHmmssZ}"));
         if (!Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var baseUri) || baseUri.Scheme is not ("http" or "https"))
         { stderr.WriteLine($"--base-url must be an http(s) URL, not '{o.BaseUrl}'"); return 2; }
-        if (!Directory.Exists(registry)) { stderr.WriteLine($"no folder {registry}"); return 2; }
+        foreach (var dir in new[] { registry, handover }.OfType<string>())
+            if (!Directory.Exists(dir)) { stderr.WriteLine($"no folder {dir}"); return 2; }
         if (!File.Exists(Path.Combine(designc, "scripts", "feature-run.js"))) { stderr.WriteLine($"{designc} is not a designc app folder (no scripts/feature-run.js)"); return 2; }
-        foreach (var (what, dir) in new[] { ("the repo", repo), ("the registry", registry) })
-            if (Inside(dir, outDir)) { stderr.WriteLine($"--out {outDir} is inside {what}; evidence is kept outside it"); return 2; }
+        foreach (var (what, dir) in new[] { ("the repo", repo), ("the registry", registry), ("the handover", handover) })
+            if (dir is not null && Inside(dir, outDir)) { stderr.WriteLine($"--out {outDir} is inside {what}; evidence is kept outside it"); return 2; }
 
         var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
         if ((await git.ChangedPathsAsync(repo, ct)).Count > 0)
         { stderr.WriteLine("the repo has uncommitted changes: features are recorded against a commit, so commit first"); return 2; }
         var commit = await git.HeadAsync(repo, ct);
 
-        var reg = await WorkRegistryReader.ReadAsync(registry, ct);
+        if (handover is not null)
+        {
+            var broken = await CheckHandoverAsync(handover, ct);
+            if (broken.Count > 0) { foreach (var b in broken) stderr.WriteLine($"handover {b}"); return 2; }
+        }
+        var reg = await WorkRegistryReader.ReadAsync(handover ?? registry!, ct);
         var (picked, pickError) = FeatureRunner.Pick(reg.Features, o.Feature, o.Journey);
         var featureProblems = reg.Problems.Where(p => p.StartsWith("features/") && (o.Feature == "all" || p.StartsWith($"features/{o.Feature}."))).ToList();
         if (pickError is not null || featureProblems.Count > 0)
@@ -86,7 +100,8 @@ public static class FeaturesCommand
         {
             var launched = await launcher.StartAsync(cancelled.Token);
             if (!launched.Up) { stderr.WriteLine(launched.Reason); return 3; }
-            return await JudgeAndRecordAsync(o, picked!, parms, registry, designc, commit, outDir, stdout, stderr, cancelled.Token);
+            var runFrom = handover is null ? registry! : ComposeView(Path.Combine(outDir, "view"), handover, registry);
+            return await JudgeAndRecordAsync(o, picked!, parms, runFrom, registry, designc, commit, outDir, stdout, stderr, cancelled.Token);
         }
         catch (OperationCanceledException) { stderr.WriteLine("cancelled; nothing recorded"); return 2; }
         finally
@@ -98,7 +113,7 @@ public static class FeaturesCommand
     }
 
     private static async Task<int> JudgeAndRecordAsync(FeaturesOptions o, IReadOnlyList<FeatureFile> picked, Dictionary<string, string> parms,
-        string registry, string designc, string commit, string outDir, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+        string runFrom, string? registry, string designc, string commit, string outDir, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
         using var http = new HttpClient();
         var results = new List<(string Feature, IReadOnlyList<JourneyRun> Runs)>();
@@ -107,7 +122,7 @@ public static class FeaturesCommand
             var runs = new List<JourneyRun>();
             foreach (var journey in feature.Journeys.Where(j => o.Journey is null || j.Id == o.Journey))
             {
-                var call = new JourneyCall(registry, feature.Id, journey.Id, o.Adapter, o.BaseUrl, o.Params, Path.Combine(outDir, "evidence"));
+                var call = new JourneyCall(runFrom, feature.Id, journey.Id, o.Adapter, o.BaseUrl, o.Params, Path.Combine(outDir, "evidence"));
                 var (exit, outText, errText) = await FeatureRunner.RunAsync(designc, call, ct);
                 var (parsed, error) = FeatureRunner.Interpret(exit, outText, errText);
                 if (parsed is null) { stderr.WriteLine($"{feature.Id}/{journey.Id}: {error}"); stderr.WriteLine("nothing recorded"); return 2; }
@@ -126,15 +141,68 @@ public static class FeaturesCommand
         }
         if (results.Count == 0) { stderr.WriteLine("no journey ran; nothing recorded"); return 2; }
 
-        var rows = results.Select(r => FeatureResultRow.Build(r.Feature, commit, r.Runs, o.Item)).ToList();
-        var (recorded, recordError) = await RecordAsync(designc, registry, rows, ct);
-        if (!recorded) { stderr.WriteLine(recordError); stderr.WriteLine("nothing recorded"); return 2; }
+        if (registry is not null)
+        {
+            var rows = results.Select(r => FeatureResultRow.Build(r.Feature, commit, r.Runs, o.Item)).ToList();
+            var (recorded, recordError) = await RecordAsync(designc, registry, rows, ct);
+            if (!recorded) { stderr.WriteLine(recordError); stderr.WriteLine("nothing recorded"); return 2; }
+        }
 
         foreach (var (feature, runs) in results)
             stdout.WriteLine($"{feature}: {FeatureRunner.OutcomeOf(runs)} ({runs.Count} runs, {runs.Count(r => r.Outcome == "fail")} failed)");
+        if (registry is null) stdout.WriteLine("nothing recorded (no --registry): add --registry to record these results and to supply designc.json (verify.ready)");
         stdout.WriteLine($"evidence: {outDir}");
         var outcomes = results.Select(r => FeatureRunner.OutcomeOf(r.Runs)).ToList();
         return outcomes.Contains("fail") ? 1 : outcomes.Contains("could_not_run") ? 3 : 0;
+    }
+
+    /// A handover is trusted only while every file handover.yaml lists still hashes to what designc froze (the same check as DesigncHandoverReader),
+    /// and every `features:` entry is listed; a feature file the manifest does not name is refused too. Cheap: no repo, no elements.json.
+    public static async Task<IReadOnlyList<string>> CheckHandoverAsync(string handover, CancellationToken ct)
+    {
+        var manifestPath = Path.Combine(handover, "handover.yaml");
+        if (!File.Exists(manifestPath)) return ["handover.yaml is missing"];
+        Dictionary<string, object?> manifest;
+        try { manifest = new YamlDotNet.Serialization.DeserializerBuilder().Build().Deserialize<Dictionary<string, object?>>(await File.ReadAllTextAsync(manifestPath, ct)) ?? []; }
+        catch (YamlDotNet.Core.YamlException e) { return [$"handover.yaml is not readable: {e.Message}"]; }
+        var problems = new List<string>();
+        var listed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in (manifest.GetValueOrDefault("files") as List<object?> ?? []).OfType<Dictionary<object, object?>>())
+        {
+            var rel = entry.GetValueOrDefault("path") as string;
+            var hash = entry.GetValueOrDefault("hash")?.ToString();
+            if (rel is null || hash is null) { problems.Add("handover.yaml: every file needs path and hash"); continue; }
+            listed[rel] = hash;
+            var full = Path.Combine(handover, rel);
+            if (!File.Exists(full)) problems.Add($"{rel} is listed in handover.yaml but missing");
+            else if (Factory.Harness.Registry.DesigncHandoverReader.Hash16(await File.ReadAllTextAsync(full, ct)) != hash)
+                problems.Add($"{rel} does not match its frozen hash (changed after the handover was frozen)");
+        }
+        var named = (manifest.GetValueOrDefault("features") as List<object?> ?? []).Select(x => x?.ToString()).OfType<string>().ToHashSet();
+        foreach (var f in named.Where(f => !listed.ContainsKey(f))) problems.Add($"{f} is named under features but not listed with a hash");
+        var dir = Path.Combine(handover, "features");
+        if (Directory.Exists(dir))
+            foreach (var file in Directory.GetFiles(dir).Select(f => $"features/{Path.GetFileName(f)}").Where(f => !named.Contains(f)))
+                problems.Add($"{file} is not one of the features handover.yaml lists");
+        return problems;
+    }
+
+    /// What feature-run reads as its "registry" when journeys come from a handover: the handover's frozen `features/` and `ui/specs/`,
+    /// plus `designc.json` from the registry when there is one (designc's ready probe needs verify.ready, and a handover does not carry it).
+    /// Built under --out, so nothing is written into the repo, registry or handover.
+    private static string ComposeView(string view, string handover, string? registry)
+    {
+        if (Directory.Exists(view)) Directory.Delete(view, true);
+        foreach (var sub in new[] { "features", Path.Combine("ui", "specs") })
+        {
+            var from = Path.Combine(handover, sub);
+            if (!Directory.Exists(from)) continue;
+            Directory.CreateDirectory(Path.Combine(view, sub));
+            foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(view, sub, Path.GetFileName(f)));
+        }
+        Directory.CreateDirectory(view);
+        if (registry is not null && File.Exists(Path.Combine(registry, "designc.json"))) File.Copy(Path.Combine(registry, "designc.json"), Path.Combine(view, "designc.json"));
+        return view;
     }
 
     private static async Task SaveEffectAsync(string outDir, string feature, string journey, string body, CancellationToken ct)

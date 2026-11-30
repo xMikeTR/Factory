@@ -1,0 +1,22 @@
+id: 20261130-b0e4da77
+revision: r-77d202ac
+created: "2026-11-30T00:00:00Z"
+by: "fixture"
+model: "model/workspace.dsl"
+elements: "elements.json"
+dependencies: "dependencies.json"
+build: "BUILD.md"
+tests: "tests.json"
+requirements: []
+decisions: []
+evals: {}
+scenarios: []
+features: ["features/orders-export.yaml"]
+files:
+  - { path: "BUILD.md", hash: 37b08d70accb8b94 }
+  - { path: "dependencies.json", hash: 7667e8fe06bfd372 }
+  - { path: "elements.json", hash: 0894a6035b887a0f }
+  - { path: "features/orders-export.yaml", hash: 1b5af12e9625a6f2 }
+  - { path: "model/workspace.dsl", hash: 77d202ac6fbc7818 }
+  - { path: "tests.json", hash: 39d11294662ff3c8 }
+  - { path: "ui/specs/orders.json", hash: fc5e48eb7e9fa4d7 }
