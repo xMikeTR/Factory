@@ -1,0 +1,5 @@
+Frozen with designc f7ca6d0 (designc PR #38): renderer/core.js handoverPlan with one feature and one ui spec.
+handover/   the frozen handover folder (real handoverPlan output, written file by file).
+registry/   the sample registry it was frozen from (feature file is a byte copy; designc.json is run config a handover does not carry).
+app.json    designc's fixture adapter app for the same feature.
+Neutral sample data only. Regenerate with a throwaway script that calls Core.handoverPlan; do not edit handover/ by hand (hashes).

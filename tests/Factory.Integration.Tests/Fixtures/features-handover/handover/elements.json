@@ -1,0 +1,20 @@
+{
+  "schema": "designc.handover.elements/1",
+  "elements": [
+    {
+      "id": "Shop",
+      "name": "Shop",
+      "kind": "softwareSystem"
+    },
+    {
+      "id": "Shop/Api",
+      "name": "Api",
+      "kind": "container",
+      "code": [
+        "src/Api/**"
+      ]
+    }
+  ],
+  "relationships": [],
+  "events": []
+}

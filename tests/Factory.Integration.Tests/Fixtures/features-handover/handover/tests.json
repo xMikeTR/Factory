@@ -1,0 +1,17 @@
+{
+  "schema": "designc.handover.tests/1",
+  "facts": null,
+  "elements": [
+    {
+      "element": "Shop/Api",
+      "fail_to_pass": [],
+      "pass_to_pass": []
+    }
+  ],
+  "unmapped": [
+    {
+      "element": "Shop/Api",
+      "reason": "no as-built facts: run Extract"
+    }
+  ]
+}
