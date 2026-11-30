@@ -159,10 +159,5 @@ public class ConfiguratorTests
         finally { proc.Kill(); }
     }
 
-    private static int FreePort()
-    {
-        using var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        return ((IPEndPoint)l.LocalEndpoint).Port;
-    }
+    private static int FreePort() => Factory.Integration.Tests.Support.TestPorts.Next();
 }
