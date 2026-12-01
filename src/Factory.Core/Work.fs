@@ -19,8 +19,9 @@ type NonEmptyList<'a> =
     member this.ToList = this.Head :: this.Tail
 
 type Target =
-    /// Code, via designc -> S2: the requirement, the design elements it changes, the repo (if the registry has several).
-    | Repo of requirement: string * elements: ElementId list * repo: string option
+    /// Code, via designc -> S2: the requirement (none for a bug or other change no requirement asks for; designc then
+    /// requires a reason or evidence in the file), the design elements it changes, the repo (if the registry has several).
+    | Repo of requirement: string option * elements: ElementId list * repo: string option
     | Document of string
     | Jira of string
     | Investigation of string
@@ -117,8 +118,11 @@ module WorkItem =
         let target, targetErr =
             match hasReq, d.Target with
             | true, None ->
-                (if d.Elements.IsEmpty then None else Some(Repo(d.Requirement.Value, d.Elements |> List.map ElementId, d.Repo))),
+                (if d.Elements.IsEmpty then None else Some(Repo(Some d.Requirement.Value, d.Elements |> List.map ElementId, d.Repo))),
                 (if d.Elements.IsEmpty then [ RepoWithoutElements ] else [])
+            // No requirement and no target: a repo item for a bug, a performance fix, a debugging finding. designc checks that it gives
+            // a reason or evidence (fields this draft does not carry); here it needs elements like any repo item.
+            | false, None when not d.Elements.IsEmpty -> Some(Repo(None, d.Elements |> List.map ElementId, d.Repo)), []
             | false, Some(kind, v) ->
                 let make =
                     match kind with
@@ -156,17 +160,19 @@ module WorkItem =
                 (fun (ok, bad) r -> match r with Ok c -> ok @ [ c ], bad | Error e -> ok, bad @ [ e ])
                 ([], [])
 
+        // A repo item is one with no target (with or without a requirement), as in designc's Work.validate.
+        let repo = d.Target.IsNone
         let isJudge = function Judge _ -> true | _ -> false
         let isGate = function Gate _ -> true | _ -> false
         let isParity = function Parity _ -> true | _ -> false
         let doneErr =
             if d.DoneWhen.IsEmpty then [ EmptyDoneWhen ]
             elif checkErr.IsEmpty && checks |> List.forall isJudge then [ JudgeOnly ]
-            elif checkErr.IsEmpty && hasReq && not (List.exists isGate checks) then [ RepoWithoutGate ]
+            elif checkErr.IsEmpty && repo && not (List.exists isGate checks) then [ RepoWithoutGate ]
             else []
-        let parityErr = if not hasReq && List.exists isParity checks then [ ParityWithoutRepo ] else []
+        let parityErr = if not repo && List.exists isParity checks then [ ParityWithoutRepo ] else []
         let featureErr =
-            if hasReq || not checkErr.IsEmpty then []
+            if repo || not checkErr.IsEmpty then []
             else checks |> List.mapi (fun i c -> match c with Feature _ -> Some(FeatureWithoutRepo(i + 1)) | _ -> None) |> List.choose id
 
         match idErr @ targetErr @ writeErr @ checkErr @ doneErr @ parityErr @ featureErr, target, checks with

@@ -22,7 +22,7 @@ module JiraMirror =
     let key (item: WorkItem) : string option =
         match item.Target with
         | Target.Jira k -> Some k
-        | Target.Repo(req, _, _) when jiraKey.IsMatch req -> Some req
+        | Target.Repo(Some req, _, _) when jiraKey.IsMatch req -> Some req
         | _ -> None
 
     /// The Jira status a work state implies. Only three: the mirror does not invent workflow steps.
