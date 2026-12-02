@@ -39,11 +39,16 @@ let featureMsg item runs =
 let tests: (string * (unit -> unit)) list =
     [ "work: a repo item and a non-repo item are valid", fun () ->
           equal (WorkItemId "W-1") repoItem.Id "id"
-          check (match repoItem.Target with Repo("REQ-031", [ e ], None) -> e.Value = "Fares/Booking Form" | _ -> false) $"%A{repoItem.Target}"
+          check (match repoItem.Target with Repo(Some "REQ-031", [ e ], None) -> e.Value = "Fares/Booking Form" | _ -> false) $"%A{repoItem.Target}"
           check (match docItem.Target with Document "Q3 fares write-up" -> true | _ -> false) $"%A{docItem.Target}"
       "work: name a requirement or a target, never both and never neither", fun () ->
           check (List.contains NeedsRequirementOrTarget (errorsOf { draft with Target = Some("document", "x") })) "both"
-          check (List.contains NeedsRequirementOrTarget (errorsOf { draft with Requirement = None })) "neither"
+          check (List.contains NeedsRequirementOrTarget (errorsOf { draft with Requirement = None; Elements = [] })) "neither"
+      "work: a repo item with no requirement (a bug, a performance fix) is a repo item when it names elements; designc checks its reason", fun () ->
+          match WorkItem.create { draft with Requirement = None } with
+          | Ok i -> check (match i.Target with Repo(None, [ e ], None) -> e.Value = "Fares/Booking Form" | _ -> false) $"%A{i.Target}"; check (WorkItem.isRepo i) "repo"
+          | Error es -> failwith $"%A{es}"
+          check (List.contains RepoWithoutGate (errorsOf { draft with Requirement = None; DoneWhen = [ "checklist", "c" ] })) "still needs a gate"
       "work: a repo item needs elements and a gate", fun () ->
           check (List.contains RepoWithoutElements (errorsOf { draft with Elements = [] })) "elements"
           check (List.contains RepoWithoutGate (errorsOf { draft with DoneWhen = [ "checklist", "c" ] })) "gate"
