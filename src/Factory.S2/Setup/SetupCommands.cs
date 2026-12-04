@@ -26,10 +26,13 @@ public static class SetupCommands
 
     private static int Config(string[] rest, SetupContext ctx, TextWriter stdout, TextWriter stderr)
     {
-        var usage = "usage: factory-s2 config show | config set <NAME> <value> | config unset <NAME>";
+        var usage = "usage: factory-s2 config show [--profile <name>] | config set <NAME> <value> | config unset <NAME>";
         switch (rest.FirstOrDefault())
         {
-            case "show":
+            case "show" when rest.Length == 3 && rest[1] == "--profile":
+                foreach (var line in FeaturesProfile.Load(ctx.ConfigPath, rest[2]).Lines()) stdout.WriteLine(line);
+                return 0;
+            case "show" when rest.Length == 1:
                 Show(ctx, stdout);
                 return 0;
             case "set" when rest.Length == 3:

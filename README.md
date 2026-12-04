@@ -83,6 +83,22 @@ factory-s2 doctor                            # exit 0 all fine, 1 problems; neve
 configuration, and checks Application Default Credentials, `FACTORY_DESIGNC_DIR` (has `scripts/feature-run.js`), `node` on the PATH and
 the container engine the sandbox needs.
 
+### Run profiles for `features`
+
+`features` needs the same eight options every run. Save them once per app:
+
+```bash
+factory-s2 setup profile portal        # registry, repo, designc dir, start commands, base URL, API base URL, auth file, API scope, extra --param
+factory-s2 config show --profile portal
+factory-s2 features --profile portal [--feature id] [--item W-1]
+```
+
+The profile fills in every option you do not give; the command line wins, and `--param`s merge per name (the command line wins).
+The auth file (an absolute path, which must exist) and the scope are forwarded as `--param auth=` and `--param apiScope=`.
+With both set and `FACTORY_FEATURES_TOKEN` unset, the Factory runs `node <designc>/scripts/auth-save.js token --base-url <base> --file <auth> --api-scope <scope>`
+just before the run and keeps its output in memory only: no token to export by hand. If that fails the run is `could_not_run` (exit 3) with auth-save's reason.
+A profile holds paths and URLs only; a `--param` whose name looks like a secret is refused.
+
 Scripts and CI skip the questions with flags: `factory-s2 setup --provider vertex --project <p> [--region global] [--gateway-url <u>] [--model-frontier m] [--model-standard m] [--model-small m] [--reviewer-model <gemini id> | --reviewer-same-family] --yes`.
 `scripts/setup-wizard.sh` is the older helper for the other settings (sandbox, Langfuse); it writes a separate env file.
 
@@ -377,7 +393,7 @@ Per-command flags are the header comment of `src/Factory.S2/Program.cs`.
 
 | Command | What it does |
 |---|---|
-| `setup`, `config show\|set\|unset`, `doctor` | The wizard, the config file and the check; see [Set up](#set-up) |
+| `setup`, `setup profile <name>`, `config show [--profile n]\|set\|unset`, `doctor` | The wizard, the config file and the check; see [Set up](#set-up) |
 | `validate`, `dispatch` `--handover h.json --plan plan.json` | Deterministic checks and the wave layout. No agents |
 | `run` `--handover <h\|dir> --repo . [--registry r] [--base main] [--run-id id] [--github \| --azdo] [--since <run>] [--repair <integration_failed run> [--diagnose]]` | A real run; `--since` regenerates, `--repair` fixes a failed integration |
 | `rerun` `--handover h --plan p.json --task T-001 [--k 3] --repo .` | k fresh attempts at one task, nothing merged |
@@ -390,7 +406,7 @@ Per-command flags are the header comment of `src/Factory.S2/Program.cs`.
 | `budget` `--repo . [--registry r] [--no-report]` | Item budget; exit 2 when exceeded, then `run` exits 4 |
 | `budget-import`, `router-stats` | Prices and spend in; what the router learned out |
 | `parity` `--registry r --item W-1 [--repo .] [--base-url u]` | Designc recorder at HEAD (work VM); see `docs/parity-runbook.md` |
-| `features` `--registry r [--handover h] --repo . --designc d --start "cmd" --base-url u [--api-base-url a] [--feature id] [--journey id] [--item W-1] [--param n=v]` | Starts the app itself in dev (refuses a URL already served), runs each feature journey through designc with `--allow-writes` (safe because the Factory started the app), reads back its effect, records one `feature_result` per feature at HEAD via `designc record`; exit 0 / 1 / 3 / 2 as parity; see `docs/parity-runbook.md`. Signed-in apps: `export FACTORY_FEATURES_TOKEN=$(node <designc>/scripts/auth-save.js token --base-url u --file f --api-scope s)` just before the run (tokens last ~1 h; sent only to the origin the effect is read from, `--api-base-url` when set else `--base-url`; never logged) and `--param auth=<absolute path> --param apiScope=<scope>` (absolute: the Factory launches designc node from its own cwd); two-port app (UI :5174, API :5000): `--start "<api cmd>" --start "<ui cmd>" --base-url http://localhost:5174 --api-base-url http://localhost:5000 --param auth=<abs path> --param apiScope=<scope>` (the effect is read from the API and `--param apiBaseUrl=<a>` is forwarded to designc unless you pass one); an unexpected 401/403 on the effect is `could_not_run` |
+| `features` `[--profile name]` `--registry r [--handover h] --repo . --designc d --start "cmd" --base-url u [--api-base-url a] [--feature id] [--journey id] [--item W-1] [--param n=v]` | Starts the app itself in dev (refuses a URL already served), runs each feature journey through designc with `--allow-writes` (safe because the Factory started the app), reads back its effect, records one `feature_result` per feature at HEAD via `designc record`; exit 0 / 1 / 3 / 2 as parity; see `docs/parity-runbook.md`. Signed-in apps: `--profile` with an auth file and scope fetches the token itself; by hand, `export FACTORY_FEATURES_TOKEN=$(node <designc>/scripts/auth-save.js token --base-url u --file f --api-scope s)` just before the run (tokens last ~1 h; sent only to the origin the effect is read from, `--api-base-url` when set else `--base-url`; never logged) and `--param auth=<absolute path> --param apiScope=<scope>` (absolute: the Factory launches designc node from its own cwd); two-port app (UI :5174, API :5000): `--start "<api cmd>" --start "<ui cmd>" --base-url http://localhost:5174 --api-base-url http://localhost:5000 --param auth=<abs path> --param apiScope=<scope>` (the effect is read from the API and `--param apiBaseUrl=<a>` is forwarded to designc unless you pass one); an unexpected 401/403 on the effect is `could_not_run` |
 | `preview` `--registry r --screen s --repo app [--designc d]` | Renders a screen's spec with the app's library in the runner image (scratch worktree at HEAD; `FACTORY_UI_PREVIEW_CMD`) into `ui/previews/<screen>/` and appends `ui_preview_rendered`; exit 0 / 3 could not run / 2; see `docs/ui-contract-verify.md` §1 |
 | `replay` `--registry r --scenario id [--repo app]` | Renders the scenario's screen in the runner image against `parity/har/<id>-legacy.har` served as MSW handlers (scratch worktree at HEAD, `FACTORY_UI_CMD`, no ledger row); exit 0 served from the HAR / 1 the page asked for a request the HAR lacks / 3 could not run / 2 error; see `docs/ui-contract-verify.md` §7 |
 | `parity-decisions` `--registry r` | A needs_decision per failed parity scenario; exit 2 when raised |

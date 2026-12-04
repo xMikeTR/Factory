@@ -2,11 +2,12 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Factory.Harness.Registry;
 using Factory.S2.Git;
+using Factory.S2.Setup;
 
 namespace Factory.S2;
 
 public sealed record FeaturesOptions(string? Registry, string Repo, string Designc, IReadOnlyList<string> Starts, string BaseUrl, int StartTimeoutSeconds,
-    string Feature, string? Journey, string? Item, string Adapter, IReadOnlyList<(string Name, string Value)> Params, string? Out, string? Handover = null, string? ApiBaseUrl = null);
+    string Feature, string? Journey, string? Item, string Adapter, IReadOnlyList<(string Name, string Value)> Params, string? Out, string? Handover = null, string? ApiBaseUrl = null, bool TokenFromAuth = false);
 
 /// `factory-s2 features`: starts the app itself, runs each journey through designc's feature executor, reads back each journey's
 /// effect, and records one `feature_result` per feature at the repo's HEAD through `designc record`. Never writes `ledger/` or
@@ -18,12 +19,18 @@ public static class FeaturesCommand
 {
     private static readonly string[] Valued = ["registry", "handover", "repo", "designc", "start", "base-url", "start-timeout", "feature", "journey", "item", "adapter", "param", "out", "api-base-url"];
 
-    /// `args` are the flags after the command word. `--start` and `--param` repeat.
-    public static FeaturesOptions Parse(string[] args, string? designcFromEnv)
+    /// `args` are the flags after the command word. `--start` and `--param` repeat. A saved `--profile` fills in every option not given
+    /// (the command line wins; `--param`s merge per name, the command line winning); its auth file and scope are forwarded as `--param auth` and `--param apiScope`.
+    public static FeaturesOptions Parse(string[] args, string? designcFromEnv, FeaturesProfile? profile = null)
     {
         var single = new Dictionary<string, string>();
         var starts = new List<string>();
         var parms = new List<(string, string)>();
+        if (profile is not null)
+        {
+            foreach (var (key, value) in new[] { ("registry", profile.Registry), ("repo", profile.Repo), ("designc", profile.Designc), ("base-url", profile.BaseUrl), ("api-base-url", profile.ApiBaseUrl) })
+                if (value is not null) single[key] = value;
+        }
         for (var i = 0; i < args.Length; i++)
         {
             if (!args[i].StartsWith("--")) throw new ArgumentException($"unexpected argument '{args[i]}'");
@@ -40,6 +47,14 @@ public static class FeaturesCommand
             }
             else single[key] = value;
         }
+        if (profile is not null)
+        {
+            if (starts.Count == 0) starts.AddRange(profile.Start);
+            var given = parms.Select(p => p.Item1).ToHashSet();
+            var fromProfile = profile.Params.Concat(profile.Auth is null ? [] : [("auth", profile.Auth)]).Concat(profile.ApiScope is null ? [] : [("apiScope", profile.ApiScope)])
+                .Where(p => !given.Contains(p.Item1)).DistinctBy(p => p.Item1);
+            parms = [.. fromProfile, .. parms];
+        }
         string Need(string k) => single.GetValueOrDefault(k) ?? throw new ArgumentException($"--{k} is required");
         var designc = single.GetValueOrDefault("designc") ?? designcFromEnv ?? throw new ArgumentException("--designc <designc app dir> (or FACTORY_DESIGNC_DIR) is required");
         if (starts.Count == 0) throw new ArgumentException("--start \"<command>\" is required (the Factory starts the app itself)");
@@ -52,7 +67,43 @@ public static class FeaturesCommand
         if (api is not null && (!Uri.TryCreate(api, UriKind.Absolute, out var apiUri) || apiUri.Scheme is not ("http" or "https")))
             throw new ArgumentException($"--api-base-url must be an absolute http(s) URL, not '{api}'");
         return new FeaturesOptions(registry, Need("repo"), designc, starts, Need("base-url"), timeout, single.GetValueOrDefault("feature") ?? "all",
-            single.GetValueOrDefault("journey"), single.GetValueOrDefault("item"), single.GetValueOrDefault("adapter") ?? "web", parms, single.GetValueOrDefault("out"), handover, api);
+            single.GetValueOrDefault("journey"), single.GetValueOrDefault("item"), single.GetValueOrDefault("adapter") ?? "web", parms, single.GetValueOrDefault("out"), handover, api,
+            profile?.HasAuthAndScope == true);
+    }
+
+    /// The bearer for the effect read-back: an exported FACTORY_FEATURES_TOKEN wins; else, when the profile has an auth file and scope, the stdout of
+    /// `node <designc>/scripts/auth-save.js token --base-url <base-url> --file <auth> --api-scope <scope>`; else none. The token is returned, never printed;
+    /// a failure is a reason taken from auth-save's stderr (with the token scrubbed if it appears there).
+    public static async Task<(string? Token, string? Reason)> ResolveTokenAsync(FeaturesOptions o, string? envToken, string node, CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(envToken)) return (envToken, null);
+        if (!o.TokenFromAuth) return (null, null);
+        var auth = o.Params.LastOrDefault(p => p.Name == "auth").Value;
+        var scope = o.Params.LastOrDefault(p => p.Name == "apiScope").Value;
+        if (auth is null || scope is null) return (null, null);
+        var designc = Path.GetFullPath(o.Designc);
+        var psi = new ProcessStartInfo(node) { WorkingDirectory = Directory.Exists(designc) ? designc : null, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        foreach (var a in new[] { Path.Combine(designc, "scripts", "auth-save.js"), "token", "--base-url", o.BaseUrl, "--file", auth, "--api-scope", scope }) psi.ArgumentList.Add(a);
+        try
+        {
+            using var p = Process.Start(psi) ?? throw new InvalidOperationException("node did not start");
+            p.StandardInput.Close();
+            var stdout = p.StandardOutput.ReadToEndAsync(ct);
+            var stderr = p.StandardError.ReadToEndAsync(ct);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(60));
+            await p.WaitForExitAsync(limit.Token);
+            var token = (await stdout).Trim();
+            if (p.ExitCode == 0 && token.Length > 0) return (token, null);
+            var why = (await stderr).Trim();
+            if (token.Length > 0) why = why.Replace(token, "[token]");
+            why = why.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "";
+            return (null, p.ExitCode == 0 ? "auth-save printed no token" : why.Length > 0 ? why : $"auth-save exited {p.ExitCode}");
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        { return (null, $"{node} did not start ({e.Message}); is Node.js on the PATH?"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { return (null, "auth-save did not answer within 60 seconds"); }
     }
 
     /// Where the effect read-back goes, and so the only origin the bearer is sent to: the API's when `--api-base-url` is set, else the app's.
@@ -62,7 +113,8 @@ public static class FeaturesCommand
     public static IReadOnlyList<(string Name, string Value)> ForwardedParams(FeaturesOptions o) =>
         o.ApiBaseUrl is null || o.Params.Any(p => p.Name == "apiBaseUrl") ? o.Params : [.. o.Params, ("apiBaseUrl", o.ApiBaseUrl)];
 
-    public static async Task<int> RunAsync(FeaturesOptions o, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+    /// `node` is the executable that runs designc's scripts for the token (a test stands in for it).
+    public static async Task<int> RunAsync(FeaturesOptions o, TextWriter stdout, TextWriter stderr, CancellationToken ct, string node = "node")
     {
         var registry = o.Registry is null ? null : Path.GetFullPath(o.Registry);
         var handover = o.Handover is null ? null : Path.GetFullPath(o.Handover);
@@ -77,6 +129,10 @@ public static class FeaturesCommand
         if (!File.Exists(Path.Combine(designc, "scripts", "feature-run.js"))) { stderr.WriteLine($"{designc} is not a designc app folder (no scripts/feature-run.js)"); return 2; }
         foreach (var (what, dir) in new[] { ("the repo", repo), ("the registry", registry), ("the handover", handover) })
             if (dir is not null && Inside(dir, outDir)) { stderr.WriteLine($"--out {outDir} is inside {what}; evidence is kept outside it"); return 2; }
+
+        // A profile with an auth file and scope: the bearer comes from designc's auth-save, in memory only, so nothing is exported by hand.
+        var (token, tokenReason) = await ResolveTokenAsync(o, Environment.GetEnvironmentVariable("FACTORY_FEATURES_TOKEN"), node, ct);
+        if (tokenReason is not null) { stderr.WriteLine($"could not get a token from auth-save: {tokenReason}"); stderr.WriteLine("nothing recorded"); return 3; }
 
         var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
         if ((await git.ChangedPathsAsync(repo, ct)).Count > 0)
@@ -111,7 +167,7 @@ public static class FeaturesCommand
             var launched = await launcher.StartAsync(cancelled.Token);
             if (!launched.Up) { stderr.WriteLine(launched.Reason); return 3; }
             var runFrom = handover is null ? registry! : ComposeView(Path.Combine(outDir, "view"), handover, registry);
-            return await JudgeAndRecordAsync(o, picked!, parms, runFrom, registry, designc, commit, outDir, stdout, stderr, cancelled.Token);
+            return await JudgeAndRecordAsync(o, picked!, parms, runFrom, registry, designc, commit, outDir, token, stdout, stderr, cancelled.Token);
         }
         catch (OperationCanceledException) { stderr.WriteLine("cancelled; nothing recorded"); return 2; }
         finally
@@ -123,11 +179,10 @@ public static class FeaturesCommand
     }
 
     private static async Task<int> JudgeAndRecordAsync(FeaturesOptions o, IReadOnlyList<FeatureFile> picked, Dictionary<string, string> parms,
-        string runFrom, string? registry, string designc, string commit, string outDir, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+        string runFrom, string? registry, string designc, string commit, string outDir, string? token, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
         using var http = new HttpClient();
         // Sent per request and only to the read-back origin, ReadBackBase(o) (see EffectReadBack.AttachBearer); the value is never printed.
-        var token = Environment.GetEnvironmentVariable("FACTORY_FEATURES_TOKEN");
         var results = new List<(string Feature, IReadOnlyList<JourneyRun> Runs)>();
         foreach (var feature in picked)
         {
