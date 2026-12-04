@@ -1,3 +1,4 @@
+#pragma warning disable CA1416 // file modes: these tests run on Linux/macOS
 using System.Diagnostics;
 using Xunit;
 

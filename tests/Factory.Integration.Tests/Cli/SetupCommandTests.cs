@@ -205,9 +205,32 @@ public class DoctorTests : SetupTestBase
         Assert.Contains("fix: factory-s2 config set FACTORY_DESIGNC_DIR <designc app dir>", o);
         Assert.Contains("node is not on the PATH", o);
 
-        Env.Remove("FACTORY_PROVIDER");
+        Env["FACTORY_PROVIDER"] = "openai";
         var (_, o2, _) = await Run("doctor", "");
         Assert.Contains("fix: export FACTORY_GATEWAY_KEY=", o2);
+    }
+
+    [Fact]
+    public async Task No_config_file_and_no_provider_says_run_setup_first_and_skips_the_model_checks()
+    {
+        var (exit, o, _) = await Run("doctor", "");
+        Assert.Equal(1, exit);
+        Assert.StartsWith("PROBLEM  no Factory config yet\n  fix: factory-s2 setup\n", o.Replace("\r\n", "\n"));
+        Assert.DoesNotContain("gateway key", o);
+        Assert.DoesNotContain("model settings", o);
+        Assert.DoesNotContain("Application Default Credentials", o);
+        Assert.Contains("FACTORY_DESIGNC_DIR is not set", o); // the other checks still run
+    }
+
+    [Fact]
+    public async Task A_provider_in_the_environment_keeps_the_model_checks_even_without_a_file()
+    {
+        Env["FACTORY_PROVIDER"] = "anthropic";
+        var (exit, o, _) = await Run("doctor", "");
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain("no Factory config yet", o);
+        Assert.Contains("PROBLEM  no gateway key", o);
+        Assert.Contains("fix: export ANTHROPIC_API_KEY=", o);
     }
 
     [Fact]
