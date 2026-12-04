@@ -64,8 +64,9 @@ public sealed record ModelGateways(GatewayOptions Implementer, GatewayOptions Re
     private static string? FamilyOf(IReadOnlyDictionary<string, string> env, string name, GatewayOptions gateway) =>
         env.TryGetValue(name, out var v) && v.Length > 0 ? v
         : gateway.Provider is ModelProvider.Anthropic or ModelProvider.ClaudeCode ? "anthropic"
-        // on Vertex the family follows the model: Claude is anthropic; a Gemini reviewer must declare its family
-        : gateway.Provider == ModelProvider.Vertex && VertexAuthPolicy.IsClaude(gateway.StandardModel) ? "anthropic" : null;
+        // on Vertex the family follows the model id: claude* is anthropic, gemini* or google/* is google; a declared family still wins
+        : gateway.Provider == ModelProvider.Vertex && VertexAuthPolicy.IsClaude(gateway.StandardModel) ? "anthropic"
+        : gateway.Provider == ModelProvider.Vertex && VertexAuthPolicy.IsGoogle(gateway.StandardModel) ? "google" : null;
 
     /// The client for one catalog row (FACTORY_ROUTING=catalog), by its protocol, on the Vertex project and region from
     /// the environment. Catalog routing is Vertex-only (decision D1: no gateway); another provider is refused.

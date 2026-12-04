@@ -7,11 +7,15 @@ using Factory.Harness.Telemetry;
 using Factory.S2;
 using Factory.S2.Git;
 using Factory.S2.Quality;
+using Factory.S2.Setup;
 using Factory.S2.Teams;
 using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
 using static Factory.S2.ServiceWiring;
 
+// factory-s2 setup [--provider p --project x --region r --gateway-url u --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]   the setup wizard: writes ~/.config/factory/factory.json (FACTORY_CONFIG), never a secret, no model call unless you answer yes to the test
+// factory-s2 config show | set <NAME> <value> | unset <NAME>   the config file's FACTORY_* values, with their source (env / file / default)
+// factory-s2 doctor   checks the effective configuration and the tools a run needs; one line per problem with its fix; exit 0 fine, 1 problems; no model call
 // factory-s2 validate --handover h.json --plan plan.json      deterministic, no agents, no git
 // factory-s2 dispatch --handover h.json --plan plan.json      prints teams and waves
 // factory-s2 run --handover <h.json | designc handover dir> --repo . [--registry ../registry] [--base main] [--run-id id] [--github | --azdo] [--since <previous run id>] [--repair <integration_failed run id> [--diagnose]]
@@ -44,6 +48,12 @@ if (repoMap.Primary is not null) opts["repo"] = repoMap.Primary;
 
 try
 {
+    // The user-level config file (factory-s2 setup) fills in FACTORY_* variables that are unset, before anything reads the environment.
+    // setup, config and doctor read the file themselves, so they can say where each value comes from.
+    if (cmd is not ("setup" or "config" or "doctor" or "help"))
+        FactoryConfigFile.ApplyToProcess(SetupContext.ConfigPathFrom(
+            Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
     switch (cmd)
     {
         case "validate":
@@ -391,6 +401,11 @@ try
             return recorded switch { Factory.Harness.Registry.ParityRecording.Pass => 0, Factory.Harness.Registry.ParityRecording.Fail => 1, _ => 3 };
         }
 
+        case "setup":
+        case "config":
+        case "doctor":
+            return await SetupCommands.RunAsync(cmd, args.Skip(1).ToArray(), SetupContext.FromProcess(), Console.In, Console.Out, Console.Error, CancellationToken.None);
+
         case "features":
             return await FeaturesCommand.RunAsync(FeaturesCommand.Parse(args.Skip(1).ToArray(), Environment.GetEnvironmentVariable("FACTORY_DESIGNC_DIR")),
                 Console.Out, Console.Error, CancellationToken.None);
@@ -643,7 +658,7 @@ try
         }
 
         default:
-            Console.WriteLine("usage: factory-s2 validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
+            Console.WriteLine("usage: factory-s2 setup|config|doctor|validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
             return 2;
     }
 }

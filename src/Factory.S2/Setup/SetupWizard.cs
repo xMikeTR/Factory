@@ -1,0 +1,200 @@
+using static Factory.S2.CliOptions;
+
+namespace Factory.S2.Setup;
+
+/// `factory-s2 setup [--provider p --project x --region r --gateway-url u --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
+/// One question at a time, each with a detected default (Enter accepts it); a flag answers its question. It shows the change as a diff against the
+/// current file and asks before writing. It writes only FACTORY_* values that are not secrets, and makes no model call unless asked to test.
+/// `setup profile <name>` saves a run profile for `features` (SetupProfile).
+public static class SetupWizard
+{
+    private static readonly string[] Providers = ["vertex", "anthropic", "claude-code", "openai"];
+    private const string DefaultGemini = "google/gemini-2.5-pro";
+
+    /// The values this wizard owns. Anything else in the file is left alone.
+    private static readonly string[] Managed =
+    [
+        "FACTORY_PROVIDER", "FACTORY_VERTEX_PROJECT", "FACTORY_VERTEX_REGION", "FACTORY_GATEWAY_URL",
+        "FACTORY_MODEL_FRONTIER", "FACTORY_MODEL_STANDARD", "FACTORY_MODEL_SMALL",
+        "FACTORY_REVIEWER_MODEL_FRONTIER", "FACTORY_REVIEWER_MODEL_STANDARD", "FACTORY_REVIEWER_MODEL_SMALL", "FACTORY_REVIEWER_SAME_FAMILY",
+    ];
+
+    public static async Task<int> RunAsync(string[] rest, SetupContext ctx, TextReader stdin, TextWriter o, TextWriter err, CancellationToken ct)
+    {
+        if (rest.FirstOrDefault() == "profile") return await SetupProfile.RunAsync(rest.Skip(1).ToArray(), ctx, stdin, o, err);
+
+        var flags = ParseOptions(rest);
+        var yes = flags.ContainsKey("yes");
+        var ask = new Prompter(stdin, o, echo: Console.IsInputRedirected || stdin is StringReader);
+        var file = FactoryConfigFile.Load(ctx.ConfigPath);
+        var effective = ctx.Effective(file);
+        string Cur(string name) => effective.GetValueOrDefault(name) ?? "";
+
+        // flag, else (--yes) the default, else ask
+        string Answer(string flag, string question, string def, Func<string, string?>? check = null)
+        {
+            if (flags.TryGetValue(flag, out var given))
+            {
+                if (check?.Invoke(given) is { } why) throw new ArgumentException($"--{flag}: {why}");
+                return given;
+            }
+            return yes ? def : ask.Ask(question, def, check);
+        }
+
+        o.WriteLine($"factory-s2 setup: writes {ctx.ConfigPath} (no secrets, no model call). Enter accepts the [default].");
+        var adc = ctx.AdcFound();
+        var providerDefault = Cur("FACTORY_PROVIDER") is { Length: > 0 } cp ? cp : adc ? "vertex" : "openai";
+        var provider = Answer("provider", $"Provider ({string.Join(" | ", Providers)})", providerDefault,
+            v => Providers.Contains(v) ? null : $"'{v}' is not {string.Join("|", Providers)}");
+
+        var want = new Dictionary<string, string?>();
+        want["FACTORY_PROVIDER"] = provider;
+        var secretHints = new List<string>();
+        if (provider == "vertex")
+        {
+            if (adc) o.WriteLine("Application Default Credentials found.");
+            else o.WriteLine("No Application Default Credentials found. Run: gcloud auth application-default login");
+            var projectDefault = Cur("FACTORY_VERTEX_PROJECT") is { Length: > 0 } p ? p
+                : Cur("GOOGLE_CLOUD_PROJECT") is { Length: > 0 } g ? g : ctx.GcloudProject() ?? "";
+            want["FACTORY_VERTEX_PROJECT"] = Answer("project", "Vertex project", projectDefault, v => v.Length > 0 ? null : "a project is required");
+            want["FACTORY_VERTEX_REGION"] = Answer("region", "Vertex region", Cur("FACTORY_VERTEX_REGION") is { Length: > 0 } r ? r : "global");
+        }
+        else
+        {
+            want["FACTORY_VERTEX_PROJECT"] = null;
+            want["FACTORY_VERTEX_REGION"] = null;
+        }
+        if (provider == "openai")
+        {
+            want["FACTORY_GATEWAY_URL"] = Answer("gateway-url", "Gateway URL", Cur("FACTORY_GATEWAY_URL") is { Length: > 0 } u ? u : "http://localhost:4000/v1",
+                v => Uri.TryCreate(v, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? null : "must be an http(s) URL");
+            secretHints.Add("export FACTORY_GATEWAY_KEY=<your gateway key>");
+        }
+        else
+        {
+            want["FACTORY_GATEWAY_URL"] = Cur("FACTORY_GATEWAY_URL") is { Length: > 0 } gu && provider == "anthropic" && file.Env.ContainsKey("FACTORY_GATEWAY_URL") ? gu : null;
+        }
+        if (provider == "anthropic") secretHints.Add("export ANTHROPIC_API_KEY=<your key>");
+        if (provider == "claude-code") o.WriteLine("Claude subscription: run `claude login` once; no key is needed.");
+
+        var builtin = Defaults.ModelsFor(provider);
+        string Tier(string flag, string label, string name, string def) =>
+            Answer(flag, $"Model for the {label} tier", Cur(name) is { Length: > 0 } c ? c : def);
+        var frontier = Tier("model-frontier", "frontier", "FACTORY_MODEL_FRONTIER", builtin.Frontier);
+        var standard = Tier("model-standard", "standard", "FACTORY_MODEL_STANDARD", builtin.Standard);
+        var small = Tier("model-small", "small", "FACTORY_MODEL_SMALL", builtin.Small);
+        // a built-in default is not pinned: switching provider later then picks up the new provider's defaults
+        want["FACTORY_MODEL_FRONTIER"] = frontier == builtin.Frontier ? null : frontier;
+        want["FACTORY_MODEL_STANDARD"] = standard == builtin.Standard ? null : standard;
+        want["FACTORY_MODEL_SMALL"] = small == builtin.Small ? null : small;
+
+        string[] reviewerKeys = ["FACTORY_REVIEWER_MODEL_FRONTIER", "FACTORY_REVIEWER_MODEL_STANDARD", "FACTORY_REVIEWER_MODEL_SMALL"];
+        var reviewerConfigured = reviewerKeys.Any(k => Cur(k).Length > 0);
+        if (flags.ContainsKey("reviewer-same-family") && flags.ContainsKey("reviewer-model"))
+            throw new ArgumentException("--reviewer-same-family and --reviewer-model are exclusive");
+        var anotherFamily = provider == "vertex";
+        string choice;
+        if (flags.ContainsKey("reviewer-same-family")) choice = "same";
+        else if (flags.ContainsKey("reviewer-model"))
+            choice = anotherFamily ? "another" : throw new ArgumentException("--reviewer-model needs --provider vertex (other providers: factory-s2 config set FACTORY_REVIEWER_PROVIDER ...)");
+        else
+        {
+            var def = anotherFamily ? (Cur("FACTORY_REVIEWER_SAME_FAMILY") == "allow" && !reviewerConfigured ? "same" : "another") : reviewerConfigured ? "keep" : "same";
+            var options = anotherFamily ? "another | same" : "keep | same";
+            choice = yes ? def : ask.Ask($"Reviewer ({options}); another = a different model family, same = dry-run merges only", def,
+                v => (anotherFamily ? v is "another" or "same" : v is "keep" or "same") ? null : $"answer {options}");
+        }
+        foreach (var k in reviewerKeys) want[k] = null;
+        want["FACTORY_REVIEWER_SAME_FAMILY"] = null;
+        if (choice == "same")
+        {
+            want["FACTORY_REVIEWER_SAME_FAMILY"] = "allow";
+            o.WriteLine("Same-family reviews are stamped as such and work only with dry-run merges (no --github or --azdo).");
+        }
+        else if (choice == "another")
+        {
+            var model = Answer("reviewer-model", "Reviewer model (a Gemini id; the family is inferred)", Cur("FACTORY_REVIEWER_MODEL_STANDARD") is { Length: > 0 } rm ? rm : DefaultGemini);
+            foreach (var k in reviewerKeys) want[k] = model;
+        }
+        else foreach (var k in reviewerKeys) want[k] = Cur(k).Length > 0 ? Cur(k) : null; // keep
+
+        // the change, as a diff against the current file
+        var after = new FactoryConfigFile();
+        foreach (var (k, v) in file.Env) after.Env[k] = v;
+        foreach (var k in Managed)
+            if (want.TryGetValue(k, out var v) && v is not null) after.Env[k] = v;
+            else after.Env.Remove(k);
+        var diff = Diff(file.Env, after.Env);
+        if (diff.Count == 0) o.WriteLine("No changes: the file already says this.");
+        else
+        {
+            o.WriteLine($"Changes to {ctx.ConfigPath}:");
+            foreach (var d in diff) o.WriteLine("  " + d);
+        }
+        foreach (var (k, v) in after.Env.Where(e => Managed.Contains(e.Key)))
+            if (ctx.Env.TryGetValue(k, out var real) && real.Length > 0 && real != v)
+                o.WriteLine($"note: {k} is set in your environment ({real}), which wins over the file");
+
+        if (diff.Count > 0)
+        {
+            if (!yes && !ask.Confirm($"Write {ctx.ConfigPath}?", true)) { o.WriteLine("nothing written"); return 0; }
+            after.Profiles.Clear();
+            foreach (var (k, v) in file.Profiles) after.Profiles[k] = v?.DeepClone();
+            after.Save(ctx.ConfigPath);
+            o.WriteLine($"wrote {ctx.ConfigPath} (mode 600)");
+        }
+        foreach (var h in secretHints.Where(h => !ctx.Env.ContainsKey(h.Split(' ')[1].Split('=')[0])))
+            o.WriteLine($"Secrets are never stored. Add to ~/.profile: {h}");
+
+        if (!yes && ask.Confirm("Test the connection now? (makes one small paid call)", false))
+        {
+            try { o.WriteLine($"connection ok (the model replied: {await ctx.TestConnection(after.Overlay(ctx.Env), ct)})"); }
+            catch (Exception e) when (e is not OperationCanceledException) { o.WriteLine($"connection failed: {e.GetType().Name}: {e.Message.Split('\n')[0]}"); return 1; }
+        }
+        o.WriteLine("Next: factory-s2 doctor");
+        return 0;
+    }
+
+    public static List<string> Diff(IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> after)
+    {
+        var lines = new List<string>();
+        foreach (var k in before.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
+        {
+            var had = before.TryGetValue(k, out var b);
+            var has = after.TryGetValue(k, out var a);
+            if (!had && has) lines.Add($"+ {k}={a}");
+            else if (had && !has) lines.Add($"- {k}={b}");
+            else if (b != a) lines.Add($"~ {k}: {b} -> {a}");
+        }
+        return lines;
+    }
+}
+
+/// Line-at-a-time questions. A blank answer takes the default; the end of input ends the wizard (nothing is written).
+public sealed class Prompter(TextReader input, TextWriter output, bool echo)
+{
+    public string Ask(string question, string def, Func<string, string?>? check = null)
+    {
+        while (true)
+        {
+            output.Write($"{question}{(def.Length > 0 ? $" [{def}]" : "")}: ");
+            var line = input.ReadLine() ?? throw new InputEnded();
+            var answer = line.Trim().Length == 0 ? def : line.Trim();
+            if (echo) output.WriteLine(answer);
+            if (check?.Invoke(answer) is { } why) { output.WriteLine($"  {why}"); continue; }
+            return answer;
+        }
+    }
+
+    public bool Confirm(string question, bool def)
+    {
+        while (true)
+        {
+            var a = Ask($"{question} ({(def ? "Y/n" : "y/N")})", "").ToLowerInvariant();
+            if (a.Length == 0) return def;
+            if (a is "y" or "yes") return true;
+            if (a is "n" or "no") return false;
+            output.WriteLine("  answer y or n");
+        }
+    }
+}
