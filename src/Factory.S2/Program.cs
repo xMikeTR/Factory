@@ -7,11 +7,15 @@ using Factory.Harness.Telemetry;
 using Factory.S2;
 using Factory.S2.Git;
 using Factory.S2.Quality;
+using Factory.S2.Setup;
 using Factory.S2.Teams;
 using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
 using static Factory.S2.ServiceWiring;
 
+// factory-s2 setup [--provider p --project x --region r --gateway-url u --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]   the setup wizard: writes ~/.config/factory/factory.json (FACTORY_CONFIG), never a secret, no model call unless you answer yes to the test
+// factory-s2 config show | set <NAME> <value> | unset <NAME>   the config file's FACTORY_* values, with their source (env / file / default)
+// factory-s2 doctor   checks the effective configuration and the tools a run needs; one line per problem with its fix; exit 0 fine, 1 problems; no model call
 // factory-s2 validate --handover h.json --plan plan.json      deterministic, no agents, no git
 // factory-s2 dispatch --handover h.json --plan plan.json      prints teams and waves
 // factory-s2 run --handover <h.json | designc handover dir> --repo . [--registry ../registry] [--base main] [--run-id id] [--github | --azdo] [--since <previous run id>] [--repair <integration_failed run id> [--diagnose]]
@@ -24,7 +28,7 @@ using static Factory.S2.ServiceWiring;
 // factory-s2 budget-import --repo . [--prices <file>] [--spend <file>]   vendor-neutral import (CSV or JSON, schemas/budget-import.schema.json): effective-dated prices replace catalog placeholders, spend feeds budget.userMonthlyCost
 // factory-s2 router-stats --repo . [--role implementer] [--json]   what the run ledgers have taught the model router: successes, failures, mean tokens and cost per success (catalog prices) per model, role and size
 // factory-s2 parity --registry ../registry --item W-1 [--repo .] [--designc <dir>|FACTORY_DESIGNC_DIR] [--base-url <new app>] [--adapter web|fixture:<file>]   designc's recorder on the next side at the clean HEAD (appends parity_result), then parity-decisions; exit 0 pass, 1 fail, 3 could not run, 2 error
-// factory-s2 features --registry <dir> [--handover <dir>] --repo <dir> --designc <dir>|FACTORY_DESIGNC_DIR --start "<command>" [--start ...] --base-url <url> [--api-base-url <url>] [--start-timeout 60] [--feature <id>|all] [--journey <id>] [--item W-1] [--adapter web|fixture:<file>] [--param name=value]... [--out <dir>]   starts the app itself (refuses a URL already served), runs each feature journey through designc's feature-run, reads back its effect and records one feature_result per feature at the clean HEAD via designc record; --handover reads the journeys from a frozen handover (hashes checked; with no --registry nothing is recorded); --item needs --registry; exit 0 pass, 1 fail, 3 could not run, 2 error (nothing recorded)
+// factory-s2 features [--profile <name>: a saved run profile, see `setup profile`; options given here win] --registry <dir> [--handover <dir>] --repo <dir> --designc <dir>|FACTORY_DESIGNC_DIR --start "<command>" [--start ...] --base-url <url> [--api-base-url <url>] [--start-timeout 60] [--feature <id>|all] [--journey <id>] [--item W-1] [--adapter web|fixture:<file>] [--param name=value]... [--out <dir>]   starts the app itself (refuses a URL already served), runs each feature journey through designc's feature-run, reads back its effect and records one feature_result per feature at the clean HEAD via designc record; --handover reads the journeys from a frozen handover (hashes checked; with no --registry nothing is recorded); --item needs --registry; exit 0 pass, 1 fail, 3 could not run, 2 error (nothing recorded)
 // factory-s2 preview --registry <dir> --screen <screen> --repo <app> [--designc <dir>|FACTORY_DESIGNC_DIR]   renders the screen's spec with the app's library in the runner image (scratch worktree at HEAD, FACTORY_UI_PREVIEW_CMD) into <registry>/ui/previews/<screen>/ and appends ui_preview_rendered; exit 0 rendered, 3 could not run, 2 error
 // factory-s2 parity-decisions --registry ../registry   one open needs_decision (A build like legacy / B ask the PO) per scenario whose latest parity_result failed; exit 2 when any was raised
 // factory-s2 gate-shadow --cases cases.json [--repo .]   the QA gate's jira.transition policy against recorded kit decisions: logs what it would allow or deny (nothing enforced) and lists where it disagrees with the kit
@@ -44,6 +48,12 @@ if (repoMap.Primary is not null) opts["repo"] = repoMap.Primary;
 
 try
 {
+    // The user-level config file (factory-s2 setup) fills in FACTORY_* variables that are unset, before anything reads the environment.
+    // setup, config and doctor read the file themselves, so they can say where each value comes from.
+    if (cmd is not ("setup" or "config" or "doctor" or "help"))
+        FactoryConfigFile.ApplyToProcess(SetupContext.ConfigPathFrom(
+            Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
     switch (cmd)
     {
         case "validate":
@@ -391,9 +401,25 @@ try
             return recorded switch { Factory.Harness.Registry.ParityRecording.Pass => 0, Factory.Harness.Registry.ParityRecording.Fail => 1, _ => 3 };
         }
 
+        case "setup":
+        case "config":
+        case "doctor":
+            return await SetupCommands.RunAsync(cmd, args.Skip(1).ToArray(), SetupContext.FromProcess(), Console.In, Console.Out, Console.Error, CancellationToken.None);
+
         case "features":
-            return await FeaturesCommand.RunAsync(FeaturesCommand.Parse(args.Skip(1).ToArray(), Environment.GetEnvironmentVariable("FACTORY_DESIGNC_DIR")),
+        {
+            // --profile <name>: the saved run profile (factory-s2 setup profile <name>) fills in every option not given here
+            var featureArgs = args.Skip(1).ToList();
+            FeaturesProfile? profile = null;
+            if (featureArgs.IndexOf("--profile") is var at and >= 0)
+            {
+                if (at + 1 >= featureArgs.Count) throw new ArgumentException("--profile needs a name");
+                profile = FeaturesProfile.Load(SetupContext.FromProcess().ConfigPath, featureArgs[at + 1]);
+                featureArgs.RemoveRange(at, 2);
+            }
+            return await FeaturesCommand.RunAsync(FeaturesCommand.Parse(featureArgs.ToArray(), Environment.GetEnvironmentVariable("FACTORY_DESIGNC_DIR"), profile),
                 Console.Out, Console.Error, CancellationToken.None);
+        }
 
         case "preview":
         {
@@ -643,7 +669,7 @@ try
         }
 
         default:
-            Console.WriteLine("usage: factory-s2 validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
+            Console.WriteLine("usage: factory-s2 setup|config|doctor|validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
             return 2;
     }
 }

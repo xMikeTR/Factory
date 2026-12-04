@@ -1,0 +1,69 @@
+using System.Diagnostics;
+using Factory.Core;
+using Factory.Harness;
+using Microsoft.Extensions.AI;
+
+namespace Factory.S2.Setup;
+
+/// What the setup, config and doctor commands look at, injected so tests never touch the real home, PATH, gcloud or a model.
+public sealed record SetupContext(
+    IReadOnlyDictionary<string, string> Env,
+    string ConfigPath,
+    string Home,
+    Func<string?> GcloudProject,
+    Func<string, bool> OnPath,
+    Func<IReadOnlyDictionary<string, string>, CancellationToken, Task<string>> TestConnection)
+{
+    public static SetupContext FromProcess()
+    {
+        var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCli, ExecutableOnPath, TestConnectionForReal);
+    }
+
+    /// FACTORY_CONFIG, else $XDG_CONFIG_HOME/factory/factory.json (when absolute), else ~/.config/factory/factory.json.
+    public static string ConfigPathFrom(IReadOnlyDictionary<string, string> env, string home) =>
+        env.TryGetValue("FACTORY_CONFIG", out var p) && p.Length > 0 ? Path.GetFullPath(p)
+        : Path.Combine(env.TryGetValue("XDG_CONFIG_HOME", out var x) && Path.IsPathRooted(x) ? x : Path.Combine(home, ".config"), "factory", "factory.json");
+
+    /// Application Default Credentials: GOOGLE_APPLICATION_CREDENTIALS pointing at a file, or gcloud's default ADC file.
+    public bool AdcFound() =>
+        (Env.TryGetValue("GOOGLE_APPLICATION_CREDENTIALS", out var f) && f.Length > 0 && File.Exists(f))
+        || File.Exists(Path.Combine(Home, ".config", "gcloud", "application_default_credentials.json"));
+
+    public Dictionary<string, string> Effective(FactoryConfigFile file) => file.Overlay(Env);
+
+    private static bool ExecutableOnPath(string name) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Any(d => File.Exists(Path.Combine(d, name)));
+
+    /// `gcloud config get-value project`, only when gcloud is on the PATH, with a 5-second limit. Reads local config; no login, no network.
+    private static string? GcloudProjectFromCli()
+    {
+        if (!ExecutableOnPath("gcloud")) return null;
+        try
+        {
+            var psi = new ProcessStartInfo("gcloud") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+            foreach (var a in new[] { "config", "get-value", "project" }) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi);
+            if (p is null) return null;
+            p.StandardInput.Close();
+            var output = p.StandardOutput.ReadToEndAsync();
+            _ = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(5000)) { try { p.Kill(true); } catch (InvalidOperationException) { } return null; }
+            var value = output.GetAwaiter().GetResult().Trim();
+            return value.Length == 0 || value.Contains("(unset)") ? null : value;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
+    }
+
+    /// One small paid call on the small tier of the implementer; only ever called after an explicit yes.
+    private static async Task<string> TestConnectionForReal(IReadOnlyDictionary<string, string> env, CancellationToken ct)
+    {
+        var gateways = ModelGateways.FromEnvironment(env, mergesAreDryRun: true);
+        using var client = gateways.Implementer.ChatClientFor(ModelTier.Small);
+        var reply = await client.GetResponseAsync("Reply with the single word ok.", new() { MaxOutputTokens = 8 }, ct);
+        return reply.Text.Trim();
+    }
+}

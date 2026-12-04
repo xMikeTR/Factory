@@ -75,6 +75,11 @@ factory-s2 features --registry <registry> --repo <app repo> --designc <designc a
     --start "<command that starts the app>" --base-url <url the app will answer on> [--param name=value]...
 ```
 
+**Save the options once.** `factory-s2 setup profile <name>` asks for the registry, repo, designc dir, start commands, base URL,
+API base URL, auth file, API scope and extra params, and `factory-s2 features --profile <name> [--feature id] [--item W-1]`
+then runs with them. The command line still wins (and `--param`s merge per name), so `--profile portal --feature f1` is the
+normal day-to-day call. `factory-s2 config show --profile <name>` prints it. The examples below spell the options out.
+
 - **Journeys may write.** Every call to designc's `feature-run.js` carries `--allow-writes`, because the Factory started the
   app itself, in dev, and refuses a base URL that is already served. The effect read-back stays GET/HEAD only.
 - **Only an app it started.** `--start` (repeatable) runs with the repo as working directory; if anything already answers
@@ -86,7 +91,9 @@ factory-s2 features --registry <registry> --repo <app repo> --designc <designc a
   `:name` path segments come from `--param`. The shape check is structural (keys, kinds, first array element); formats
   are not compared and the row never holds a value. The response is kept in `<out>/effects/` (it may hold data).
 - **Signed-in apps.** Pass the auth file saved by designc's `scripts/auth-save.js` as `--param auth=<absolute path>
-  --param apiScope=<scope>` (absolute, because the Factory launches designc's node with its own working directory). For
+  --param apiScope=<scope>` (absolute, because the Factory launches designc's node with its own working directory). With a
+  profile that has an auth file and scope, the Factory fetches the bearer itself just before the run (the same command, its output kept in
+  memory; if it fails the run is `could_not_run`, exit 3, with auth-save's reason) unless `FACTORY_FEATURES_TOKEN` is already set. Without a profile, for
   the effect read-back export a bearer just before the run, because tokens last about an hour:
   `export FACTORY_FEATURES_TOKEN=$(node <designc>/scripts/auth-save.js token --base-url <url> --file <auth file> --api-scope <scope>)`.
   It is sent only on requests to the origin the effect is read from (`--base-url`, or `--api-base-url` when set) and never logged. A 401/403 the journey did not expect is `could_not_run`

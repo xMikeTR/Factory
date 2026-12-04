@@ -13,6 +13,10 @@ public sealed class VertexAuthPolicy : PipelinePolicy
     /// Claude has its own client; every other model id goes through the OpenAI-compatible endpoint.
     public static bool IsClaude(string model) => model.StartsWith("claude", StringComparison.OrdinalIgnoreCase);
 
+    /// Gemini models (`gemini-*`, or `google/gemini-*` on Vertex's OpenAI-compatible endpoint): the `google` family.
+    public static bool IsGoogle(string model) =>
+        model.StartsWith("gemini", StringComparison.OrdinalIgnoreCase) || model.StartsWith("google/", StringComparison.OrdinalIgnoreCase);
+
     public static Uri OpenAIEndpoint(string project, string region) =>
         new($"https://{(region == "global" ? "" : region + "-")}aiplatform.googleapis.com/v1/projects/{project}/locations/{region}/endpoints/openapi");
 

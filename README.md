@@ -10,7 +10,8 @@ New here? Open [docs/guide.html](docs/guide.html) for a walkthrough. [ARCHITECTU
 
 - [How a run works](#how-a-run-works)
 - [Quick start](#quick-start): see it work in two commands, no model needed
-- [Configure a real run](#configure-a-real-run): providers, routing, budget, contracts
+- [Set up](#set-up): the wizard, `config`, `doctor` (start here for a real run)
+- [Configure a real run](#configure-a-real-run): the reference tables for providers, routing, budget, contracts
 - [Run it](#run-it), then [what is left behind](#new-projects-and-run-results)
 - [Selfcheck](#selfcheck-local-ci): the checks CI would run, on a commit, locally
 - [Commands](#commands), [Jira mirror](#jira-mirror), [status](#status), [layout of the code](#layout)
@@ -50,9 +51,60 @@ dotnet run --project src/Factory.S2 -- dispatch --handover examples/fares-v3/han
 #   wave 1: team-T-002 [T-002], team-T-003 [T-003]   (parallel)
 ```
 
+## Set up
+
+For a real run, do not read the env tables first. Run the wizard, then the check:
+
+```bash
+factory-s2 setup     # one question at a time, Enter accepts the [default]
+factory-s2 doctor    # checks it; each problem is one line plus the exact fix
+```
+
+`setup` asks for the provider (`vertex` is the default when Application Default Credentials are found), the Vertex project
+(from `gcloud config get-value project` when gcloud is installed) and region, the three model tiers, and the reviewer
+(`another` family: a Gemini id, whose family the Factory infers on Vertex, or `same` family: `FACTORY_REVIEWER_SAME_FAMILY=allow`,
+dry-run merges only). It shows the change as a diff against the current file and asks before writing. It makes no model call
+unless you answer yes to "Test the connection now? (makes one small paid call)" (the default is no).
+
+| Where | What |
+|---|---|
+| `~/.config/factory/factory.json` (`FACTORY_CONFIG` moves it), mode 600 | `{ "kind": "factory.config/1", "env": { "FACTORY_PROVIDER": "vertex", ... }, "profiles": { ... } }` |
+| Precedence | a real environment variable, then the file, then the built-in default. The file only fills in FACTORY_* variables that are unset, at start-up |
+| Secrets | never in the file. `FACTORY_GATEWAY_KEY`, `FACTORY_REVIEWER_GATEWAY_KEY`, `ANTHROPIC_API_KEY`, `FACTORY_FEATURES_TOKEN` and any name with `KEY`, `TOKEN` or `SECRET` are refused by `config set`; the wizard prints the `export` line for `~/.profile` instead |
+
+```bash
+factory-s2 config show                       # every setting with a value and its source (env / file / default); secrets only as set / unset
+factory-s2 config set FACTORY_VERTEX_REGION europe-west1   # unknown names are refused with the closest match; enum values are checked
+factory-s2 config unset FACTORY_VERTEX_REGION
+factory-s2 doctor                            # exit 0 all fine, 1 problems; never makes a model call
+```
+
+`doctor` runs the Factory's own start-up validation (provider, Vertex project, key, reviewer independence) on the effective
+configuration, and checks Application Default Credentials, `FACTORY_DESIGNC_DIR` (has `scripts/feature-run.js`), `node` on the PATH and
+the container engine the sandbox needs.
+
+### Run profiles for `features`
+
+`features` needs the same eight options every run. Save them once per app:
+
+```bash
+factory-s2 setup profile portal        # registry, repo, designc dir, start commands, base URL, API base URL, auth file, API scope, extra --param
+factory-s2 config show --profile portal
+factory-s2 features --profile portal [--feature id] [--item W-1]
+```
+
+The profile fills in every option you do not give; the command line wins, and `--param`s merge per name (the command line wins).
+The auth file (an absolute path, which must exist) and the scope are forwarded as `--param auth=` and `--param apiScope=`.
+With both set and `FACTORY_FEATURES_TOKEN` unset, the Factory runs `node <designc>/scripts/auth-save.js token --base-url <base> --file <auth> --api-scope <scope>`
+just before the run and keeps its output in memory only: no token to export by hand. If that fails the run is `could_not_run` (exit 3) with auth-save's reason.
+A profile holds paths and URLs only; a `--param` whose name looks like a secret is refused.
+
+Scripts and CI skip the questions with flags: `factory-s2 setup --provider vertex --project <p> [--region global] [--gateway-url <u>] [--model-frontier m] [--model-standard m] [--model-small m] [--reviewer-model <gemini id> | --reviewer-same-family] --yes`.
+The same command also sets up the sandbox, the contracts check and Langfuse tracing (asked after the models; answer `y`). Re-run one part with `factory-s2 setup --section models|sandbox|contracts|langfuse` (flags: `--sandbox`, `--section sandbox` also offers docker as the container engine when podman is missing, `--contracts`, `--langfuse-host`, `--capture-content`). Langfuse keys are secrets: the wizard prints the `export` lines and never stores them. The config file is `$FACTORY_CONFIG`, else `$XDG_CONFIG_HOME/factory/factory.json`, else `~/.config/factory/factory.json`. The old `scripts/setup-wizard.sh` and its `~/.config/factory-s2/env` file are gone; nothing in the code read that file.
+
 ## Configure a real run
 
-A real run needs a model. Pick one provider:
+The reference for what `factory-s2 setup` writes. A real run needs a model. Pick one provider:
 
 | Provider | Set | Notes |
 |---|---|---|
@@ -61,7 +113,7 @@ A real run needs a model. Pick one provider:
 | Claude on Vertex AI | `FACTORY_PROVIDER=vertex`, `FACTORY_VERTEX_PROJECT`, optional `FACTORY_VERTEX_REGION` (default `global`) | gcloud Application Default Credentials: no key, no gateway. `claude-*` models use the Anthropic client; others (e.g. `google/gemini-2.5-pro`) use Vertex's OpenAI-compatible endpoint, so the reviewer can be a Gemini on the same login |
 | Claude subscription (local `claude` CLI) | `FACTORY_PROVIDER=claude-code`, then `claude login` once | No key, no gateway. Each model call is one `claude -p` process with its own tools off; the factory's tools are offered as text and parsed back from a JSON reply. `ANTHROPIC_API_KEY` is removed from the child so it cannot override the login. It is the same Claude family, so the reviewer needs `FACTORY_REVIEWER_SAME_FAMILY=allow` with dry-run merges |
 
-**Reviewer and QA run on a different model family.** Set `FACTORY_REVIEWER_PROVIDER` / `_GATEWAY_URL` / `_GATEWAY_KEY` / `_MODEL_*`, and declare `FACTORY_MODEL_FAMILY` and `FACTORY_REVIEWER_MODEL_FAMILY`; start-up refuses otherwise. With one provider only, set `FACTORY_REVIEWER_SAME_FAMILY=allow`: dry-run merges only (not `--github`), and those reviews are stamped same-family.
+**Reviewer and QA run on a different model family.** Set `FACTORY_REVIEWER_PROVIDER` / `_GATEWAY_URL` / `_GATEWAY_KEY` / `_MODEL_*`, and declare `FACTORY_MODEL_FAMILY` and `FACTORY_REVIEWER_MODEL_FAMILY` (on Vertex a `gemini*` or `google/*` model is family `google` and `claude*` is `anthropic` without declaring; a declared family wins); start-up refuses otherwise. With one provider only, set `FACTORY_REVIEWER_SAME_FAMILY=allow`: dry-run merges only (not `--github`), and those reviews are stamped same-family.
 
 ### Per-task model routing (Vertex and ADC only)
 
@@ -341,6 +393,7 @@ Per-command flags are the header comment of `src/Factory.S2/Program.cs`.
 
 | Command | What it does |
 |---|---|
+| `setup`, `setup profile <name>`, `config show [--profile n]\|set\|unset`, `doctor` | The wizard, the config file and the check; see [Set up](#set-up) |
 | `validate`, `dispatch` `--handover h.json --plan plan.json` | Deterministic checks and the wave layout. No agents |
 | `run` `--handover <h\|dir> --repo . [--registry r] [--base main] [--run-id id] [--github \| --azdo] [--since <run>] [--repair <integration_failed run> [--diagnose]]` | A real run; `--since` regenerates, `--repair` fixes a failed integration |
 | `rerun` `--handover h --plan p.json --task T-001 [--k 3] --repo .` | k fresh attempts at one task, nothing merged |
@@ -353,7 +406,7 @@ Per-command flags are the header comment of `src/Factory.S2/Program.cs`.
 | `budget` `--repo . [--registry r] [--no-report]` | Item budget; exit 2 when exceeded, then `run` exits 4 |
 | `budget-import`, `router-stats` | Prices and spend in; what the router learned out |
 | `parity` `--registry r --item W-1 [--repo .] [--base-url u]` | Designc recorder at HEAD (work VM); see `docs/parity-runbook.md` |
-| `features` `--registry r [--handover h] --repo . --designc d --start "cmd" --base-url u [--api-base-url a] [--feature id] [--journey id] [--item W-1] [--param n=v]` | Starts the app itself in dev (refuses a URL already served), runs each feature journey through designc with `--allow-writes` (safe because the Factory started the app), reads back its effect, records one `feature_result` per feature at HEAD via `designc record`; exit 0 / 1 / 3 / 2 as parity; see `docs/parity-runbook.md`. Signed-in apps: `export FACTORY_FEATURES_TOKEN=$(node <designc>/scripts/auth-save.js token --base-url u --file f --api-scope s)` just before the run (tokens last ~1 h; sent only to the origin the effect is read from, `--api-base-url` when set else `--base-url`; never logged) and `--param auth=<absolute path> --param apiScope=<scope>` (absolute: the Factory launches designc node from its own cwd); two-port app (UI :5174, API :5000): `--start "<api cmd>" --start "<ui cmd>" --base-url http://localhost:5174 --api-base-url http://localhost:5000 --param auth=<abs path> --param apiScope=<scope>` (the effect is read from the API and `--param apiBaseUrl=<a>` is forwarded to designc unless you pass one); an unexpected 401/403 on the effect is `could_not_run` |
+| `features` `[--profile name]` `--registry r [--handover h] --repo . --designc d --start "cmd" --base-url u [--api-base-url a] [--feature id] [--journey id] [--item W-1] [--param n=v]` | Starts the app itself in dev (refuses a URL already served), runs each feature journey through designc with `--allow-writes` (safe because the Factory started the app), reads back its effect, records one `feature_result` per feature at HEAD via `designc record`; exit 0 / 1 / 3 / 2 as parity; see `docs/parity-runbook.md`. Signed-in apps: `--profile` with an auth file and scope fetches the token itself; by hand, `export FACTORY_FEATURES_TOKEN=$(node <designc>/scripts/auth-save.js token --base-url u --file f --api-scope s)` just before the run (tokens last ~1 h; sent only to the origin the effect is read from, `--api-base-url` when set else `--base-url`; never logged) and `--param auth=<absolute path> --param apiScope=<scope>` (absolute: the Factory launches designc node from its own cwd); two-port app (UI :5174, API :5000): `--start "<api cmd>" --start "<ui cmd>" --base-url http://localhost:5174 --api-base-url http://localhost:5000 --param auth=<abs path> --param apiScope=<scope>` (the effect is read from the API and `--param apiBaseUrl=<a>` is forwarded to designc unless you pass one); an unexpected 401/403 on the effect is `could_not_run` |
 | `preview` `--registry r --screen s --repo app [--designc d]` | Renders a screen's spec with the app's library in the runner image (scratch worktree at HEAD; `FACTORY_UI_PREVIEW_CMD`) into `ui/previews/<screen>/` and appends `ui_preview_rendered`; exit 0 / 3 could not run / 2; see `docs/ui-contract-verify.md` §1 |
 | `replay` `--registry r --scenario id [--repo app]` | Renders the scenario's screen in the runner image against `parity/har/<id>-legacy.har` served as MSW handlers (scratch worktree at HEAD, `FACTORY_UI_CMD`, no ledger row); exit 0 served from the HAR / 1 the page asked for a request the HAR lacks / 3 could not run / 2 error; see `docs/ui-contract-verify.md` §7 |
 | `parity-decisions` `--registry r` | A needs_decision per failed parity scenario; exit 2 when raised |
