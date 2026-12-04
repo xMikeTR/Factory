@@ -14,6 +14,9 @@ public sealed record SetupContext(
     Func<string, bool> OnPath,
     Func<IReadOnlyDictionary<string, string>, CancellationToken, Task<string>> TestConnection)
 {
+    /// Injectable so the Windows paths are testable anywhere.
+    public bool IsWindows { get; init; } = OperatingSystem.IsWindows();
+
     public static SetupContext FromProcess()
     {
         var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
@@ -30,22 +33,26 @@ public sealed record SetupContext(
     /// Application Default Credentials: GOOGLE_APPLICATION_CREDENTIALS pointing at a file, or gcloud's default ADC file.
     public bool AdcFound() =>
         (Env.TryGetValue("GOOGLE_APPLICATION_CREDENTIALS", out var f) && f.Length > 0 && File.Exists(f))
-        || File.Exists(Path.Combine(Home, ".config", "gcloud", "application_default_credentials.json"));
+        || File.Exists(DefaultAdcPath());
+
+    /// gcloud's default ADC file: %APPDATA%\gcloud\... on Windows, ~/.config/gcloud/... elsewhere.
+    public string DefaultAdcPath() => IsWindows
+        ? Path.Combine(Env.TryGetValue("APPDATA", out var a) && a.Length > 0 ? a : Path.Combine(Home, "AppData", "Roaming"), "gcloud", "application_default_credentials.json")
+        : Path.Combine(Home, ".config", "gcloud", "application_default_credentials.json");
 
     public Dictionary<string, string> Effective(FactoryConfigFile file) => file.Overlay(Env);
 
-    private static bool ExecutableOnPath(string name) =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Any(d => File.Exists(Path.Combine(d, name)));
+    private static bool ExecutableOnPath(string name) => ExecutableLookup.FindOnProcessPath(name) is not null;
 
     /// `gcloud config get-value project`, only when gcloud is on the PATH, with a 5-second limit. Reads local config; no login, no network.
     private static string? GcloudProjectFromCli()
     {
-        if (!ExecutableOnPath("gcloud")) return null;
+        if (ExecutableLookup.FindOnProcessPath("gcloud") is not { } gcloud) return null;
         try
         {
-            var psi = new ProcessStartInfo("gcloud") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
-            foreach (var a in new[] { "config", "get-value", "project" }) psi.ArgumentList.Add(a);
+            var (file, args) = ExecutableLookup.Launch(gcloud, ["config", "get-value", "project"], OperatingSystem.IsWindows());
+            var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+            foreach (var a in args) psi.ArgumentList.Add(a);
             using var p = Process.Start(psi);
             if (p is null) return null;
             p.StandardInput.Close();

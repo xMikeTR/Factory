@@ -56,7 +56,7 @@ public static class Doctor
         if (vertex)
         {
             if (ctx.AdcFound()) Ok("Application Default Credentials found");
-            else Problem("no Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS or ~/.config/gcloud/application_default_credentials.json)",
+            else Problem($"no Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS or {(ctx.IsWindows ? @"%APPDATA%\gcloud\application_default_credentials.json" : "~/.config/gcloud/application_default_credentials.json")})",
                 "gcloud auth application-default login   (not needed on a GCP VM with a service account)");
         }
 
