@@ -128,7 +128,12 @@ public static class SetupWizard
                 Cur("FACTORY_SANDBOX") is { Length: > 0 } cs ? cs : "docker", v => SettingsCatalog.SandboxProblem(v));
             want["FACTORY_SANDBOX"] = sandbox == "docker" ? null : sandbox;
             var engine = Cur("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } ce ? ce : "podman";
-            if (sandbox.Contains("docker") && !ctx.OnPath(engine)) o.WriteLine($"note: the container engine {engine} is not on the PATH (FACTORY_CONTAINER_ENGINE=docker if you use docker)");
+            want["FACTORY_CONTAINER_ENGINE"] = Cur("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } ke ? ke : null;
+            if (sandbox.Contains("docker") && !ctx.OnPath(engine))
+            {
+                if (engine == "podman" && ctx.OnPath("docker") && (yes || ask.Confirm("Use docker as the container engine?", true))) want["FACTORY_CONTAINER_ENGINE"] = "docker";
+                else o.WriteLine($"note: the container engine {engine} is not on the PATH (install it, or factory-s2 config set FACTORY_CONTAINER_ENGINE docker)");
+            }
         }
         if (Wants("contracts", "agent contracts check", "contracts"))
         {
@@ -144,8 +149,14 @@ public static class SetupWizard
             if (flags.ContainsKey("capture-content")) captured = true;
             else if (!yes) captured = ask.Confirm("Also put prompts and replies on spans (FACTORY_OTEL_CAPTURE_CONTENT)?", captured);
             want["FACTORY_OTEL_CAPTURE_CONTENT"] = captured ? "1" : null;
-            secretHints.Add(("LANGFUSE_PUBLIC_KEY", "export LANGFUSE_PUBLIC_KEY=<pk-lf-...>"));
-            secretHints.Add(("LANGFUSE_SECRET_KEY", "export LANGFUSE_SECRET_KEY=<sk-lf-...>"));
+            secretHints.Add(("LANGFUSE_PUBLIC_KEY", "export LANGFUSE_PUBLIC_KEY=<value>"));
+            secretHints.Add(("LANGFUSE_SECRET_KEY", "export LANGFUSE_SECRET_KEY=<value>"));
+        }
+
+        void PrintSecretHints()
+        {
+            foreach (var h in secretHints.Where(h => !ctx.Env.TryGetValue(h.Name, out var set) || set.Length == 0))
+                o.WriteLine($"Secrets are never stored. Add to ~/.profile: {h.Line}");
         }
 
         // the change, as a diff against the current file
@@ -167,14 +178,13 @@ public static class SetupWizard
 
         if (diff.Count > 0)
         {
-            if (!yes && !ask.Confirm($"Write {ctx.ConfigPath}?", true)) { o.WriteLine("nothing written"); return 0; }
+            if (!yes && !ask.Confirm($"Write {ctx.ConfigPath}?", true)) { o.WriteLine("nothing written"); PrintSecretHints(); return 0; }
             after.Profiles.Clear();
             foreach (var (k, v) in file.Profiles) after.Profiles[k] = v?.DeepClone();
             after.Save(ctx.ConfigPath);
             o.WriteLine($"wrote {ctx.ConfigPath} (mode 600)");
         }
-        foreach (var h in secretHints.Where(h => !ctx.Env.TryGetValue(h.Name, out var set) || set.Length == 0))
-            o.WriteLine($"Secrets are never stored. Add to ~/.profile: {h.Line}");
+        PrintSecretHints();
 
         if (runModels && !yes && ask.Confirm("Test the connection now? (makes one small paid call)", false))
         {

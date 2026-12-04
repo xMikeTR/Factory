@@ -62,6 +62,7 @@ public static class SettingsCatalog
             return $"unknown setting {name}" + (ClosestName(name) is { } c ? $"; did you mean {c}?" : "");
         if (Enums.TryGetValue(name, out var allowed) && !allowed.Contains(value))
             return $"{name} must be {string.Join("|", allowed)}, not '{value}'";
+        if (name == "FACTORY_CONTAINER_ENGINE" && value is not ("podman" or "docker")) return "must be podman or docker";
         if (name == "FACTORY_SANDBOX" && SandboxProblem(value) is { } sandbox) return sandbox;
         if (value.Length == 0) return $"{name} needs a value (factory-s2 config unset {name} removes it)";
         return null;

@@ -100,7 +100,7 @@ just before the run and keeps its output in memory only: no token to export by h
 A profile holds paths and URLs only; a `--param` whose name looks like a secret is refused.
 
 Scripts and CI skip the questions with flags: `factory-s2 setup --provider vertex --project <p> [--region global] [--gateway-url <u>] [--model-frontier m] [--model-standard m] [--model-small m] [--reviewer-model <gemini id> | --reviewer-same-family] --yes`.
-The same command also sets up the sandbox, the contracts check and Langfuse tracing (asked after the models; answer `y`). Re-run one part with `factory-s2 setup --section models|sandbox|contracts|langfuse` (flags: `--sandbox`, `--contracts`, `--langfuse-host`, `--capture-content`). Langfuse keys are secrets: the wizard prints the `export` lines and never stores them. The config file is `$FACTORY_CONFIG`, else `$XDG_CONFIG_HOME/factory/factory.json`, else `~/.config/factory/factory.json`. The old `scripts/setup-wizard.sh` and its `~/.config/factory-s2/env` file are gone; nothing in the code read that file.
+The same command also sets up the sandbox, the contracts check and Langfuse tracing (asked after the models; answer `y`). Re-run one part with `factory-s2 setup --section models|sandbox|contracts|langfuse` (flags: `--sandbox`, `--section sandbox` also offers docker as the container engine when podman is missing, `--contracts`, `--langfuse-host`, `--capture-content`). Langfuse keys are secrets: the wizard prints the `export` lines and never stores them. The config file is `$FACTORY_CONFIG`, else `$XDG_CONFIG_HOME/factory/factory.json`, else `~/.config/factory/factory.json`. The old `scripts/setup-wizard.sh` and its `~/.config/factory-s2/env` file are gone; nothing in the code read that file.
 
 ## Configure a real run
 

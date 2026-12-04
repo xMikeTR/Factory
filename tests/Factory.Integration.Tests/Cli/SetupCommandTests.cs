@@ -420,6 +420,37 @@ public class SetupSectionTests : SetupTestBase
     }
 
     [Fact]
+    public async Task Unset_langfuse_keys_are_printed_before_next()
+    {
+        GiveAdc();
+        // provider..reviewer keep, sandbox n, contracts n, langfuse y, host, capture n, write? y
+        var (exit, o, _) = await Run("setup", "\n\n\n\n\n\n\n\nn\nn\ny\nhttps://lf.example\nn\ny\nn\n");
+        Assert.Equal(0, exit);
+        Assert.Contains("export LANGFUSE_PUBLIC_KEY=<value>", o);
+        Assert.Contains("export LANGFUSE_SECRET_KEY=<value>", o);
+        Assert.True(o.IndexOf("export LANGFUSE_SECRET_KEY") < o.IndexOf("Next: factory-s2 doctor"));
+        Env["LANGFUSE_PUBLIC_KEY"] = "pk";
+        var (_, o2, _) = await Run("setup", "", "--section", "langfuse", "--langfuse-host", "https://lf.example", "--yes");
+        Assert.DoesNotContain("export LANGFUSE_PUBLIC_KEY", o2);
+        Assert.Contains("export LANGFUSE_SECRET_KEY=<value>", o2);
+    }
+
+    [Fact]
+    public async Task Sandbox_offers_docker_as_the_engine_when_podman_is_missing()
+    {
+        OnPath.Remove("podman");
+        var (exit, o, _) = await Run("setup", "docker\n\n\n", "--section", "sandbox");
+        Assert.Equal(0, exit);
+        Assert.Contains("Use docker as the container engine? (Y/n)", o);
+        Assert.Equal("docker", Saved().Env["FACTORY_CONTAINER_ENGINE"]);
+        Assert.Equal(2, (await Run("config", "", "set", "FACTORY_CONTAINER_ENGINE", "lxc")).Exit);
+        OnPath.Add("podman");
+        File.Delete(Config);
+        var (_, o2, _) = await Run("setup", "docker\n\n", "--section", "sandbox");
+        Assert.DoesNotContain("container engine?", o2);
+    }
+
+    [Fact]
     public async Task The_new_names_are_validated_and_the_keys_are_secrets()
     {
         Assert.Equal(0, (await Run("config", "", "set", "FACTORY_SANDBOX", "docker,local")).Exit);
