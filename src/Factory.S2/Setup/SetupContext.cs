@@ -22,9 +22,10 @@ public sealed record SetupContext(
         return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCli, ExecutableOnPath, TestConnectionForReal);
     }
 
-    /// FACTORY_CONFIG, else ~/.config/factory/factory.json.
+    /// FACTORY_CONFIG, else $XDG_CONFIG_HOME/factory/factory.json (when absolute), else ~/.config/factory/factory.json.
     public static string ConfigPathFrom(IReadOnlyDictionary<string, string> env, string home) =>
-        env.TryGetValue("FACTORY_CONFIG", out var p) && p.Length > 0 ? Path.GetFullPath(p) : Path.Combine(home, ".config", "factory", "factory.json");
+        env.TryGetValue("FACTORY_CONFIG", out var p) && p.Length > 0 ? Path.GetFullPath(p)
+        : Path.Combine(env.TryGetValue("XDG_CONFIG_HOME", out var x) && Path.IsPathRooted(x) ? x : Path.Combine(home, ".config"), "factory", "factory.json");
 
     /// Application Default Credentials: GOOGLE_APPLICATION_CREDENTIALS pointing at a file, or gcloud's default ADC file.
     public bool AdcFound() =>

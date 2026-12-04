@@ -81,6 +81,18 @@ public static class Doctor
         }
         catch (ArgumentException e) { Problem(e.Message, "factory-s2 config set FACTORY_SANDBOX docker"); }
 
+        var contracts = Get("FACTORY_CONTRACTS");
+        if (contracts.Length > 0 && SettingsCatalog.Refusal("FACTORY_CONTRACTS", contracts) is { } contractsWhy)
+            Problem(contractsWhy, "factory-s2 config set FACTORY_CONTRACTS warn");
+
+        if (Get("LANGFUSE_HOST").Length > 0 && Get("OTEL_EXPORTER_OTLP_ENDPOINT").Length == 0)
+        {
+            var missing = new[] { "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY" }.Where(n => Get(n).Length == 0).ToArray();
+            if (missing.Length == 0) Ok("Langfuse tracing is configured");
+            else Problem($"LANGFUSE_HOST is set but {string.Join(" and ", missing)} {(missing.Length == 1 ? "is" : "are")} not, so tracing stays off",
+                missing.Select(n => $"export {n}=<value>   (in ~/.profile; keys are never stored in the config file)").ToArray());
+        }
+
         o.WriteLine(problems == 0 ? "all fine" : $"{problems} problem(s)");
         return problems == 0 ? 0 : 1;
     }

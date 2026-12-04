@@ -257,7 +257,7 @@ public class SetupWizardTests : SetupTestBase
     {
         GiveAdc();
         // provider, project, region, frontier, standard, small, reviewer choice, reviewer model, confirm, test connection
-        var (exit, o, e) = await Run("setup", "\n\n\n\n\n\n\n\n\n\n");
+        var (exit, o, e) = await Run("setup", "\n\n\n\n\n\n\n\n\n\n\n\n\n");
         Assert.Equal(0, exit);
         Assert.Equal("", e);
         Assert.Contains("[vertex]", o);
@@ -280,7 +280,7 @@ public class SetupWizardTests : SetupTestBase
     public async Task The_result_validates_with_the_factorys_own_start_up_checks()
     {
         GiveAdc();
-        await Run("setup", "\n\n\n\n\n\n\n\n\n\n");
+        await Run("setup", "\n\n\n\n\n\n\n\n\n\n\n\n\n");
         var effective = Saved().Overlay(new Dictionary<string, string>());
         var g = ModelGateways.FromEnvironment(effective, mergesAreDryRun: false);
         Assert.Equal(Independence.Independent, g.ReviewerIndependence);
@@ -289,7 +289,7 @@ public class SetupWizardTests : SetupTestBase
     [Fact]
     public async Task No_adc_defaults_to_openai_and_the_vertex_path_prints_the_login_command()
     {
-        var (_, o, _) = await Run("setup", "vertex\n\n\n\n\n\n\n\nn\n\n");
+        var (_, o, _) = await Run("setup", "vertex\n\n\n\n\n\n\n\n\n\n\nn\n\n");
         Assert.Contains("gcloud auth application-default login", o);
     }
 
@@ -297,7 +297,7 @@ public class SetupWizardTests : SetupTestBase
     public async Task Same_family_sets_the_allow_flag_and_says_it_is_dry_run_only()
     {
         GiveAdc();
-        var (exit, o, _) = await Run("setup", "\n\n\n\n\n\nsame\ny\n\n");
+        var (exit, o, _) = await Run("setup", "\n\n\n\n\n\nsame\n\n\n\ny\n\n");
         Assert.Equal(0, exit);
         Assert.Contains("dry-run", o);
         var env = Saved().Env;
@@ -309,10 +309,10 @@ public class SetupWizardTests : SetupTestBase
     public async Task A_second_run_shows_a_diff_and_declining_the_confirmation_writes_nothing()
     {
         GiveAdc();
-        await Run("setup", "\n\n\n\n\n\n\n\n\n\n");
+        await Run("setup", "\n\n\n\n\n\n\n\n\n\n\n\n\n");
         var before = File.ReadAllText(Config);
         // keep provider, change the project, keep the rest, decline
-        var (exit, o, _) = await Run("setup", "\nother-project\n\n\n\n\n\n\nn\n");
+        var (exit, o, _) = await Run("setup", "\nother-project\n\n\n\n\n\n\n\n\n\nn\n");
         Assert.Equal(0, exit);
         Assert.Contains("~ FACTORY_VERTEX_PROJECT: my-gcp-project -> other-project", o);
         Assert.Contains("nothing written", o);
@@ -321,7 +321,7 @@ public class SetupWizardTests : SetupTestBase
         var f = Saved();
         f.Env["FACTORY_MAX_TURNS"] = "9";
         f.Save(Config);
-        await Run("setup", "\nother-project\n\n\n\n\n\n\ny\n\n");
+        await Run("setup", "\nother-project\n\n\n\n\n\n\n\n\n\ny\n\n");
         Assert.Equal("other-project", Saved().Env["FACTORY_VERTEX_PROJECT"]);
         Assert.Equal("9", Saved().Env["FACTORY_MAX_TURNS"]);
     }
@@ -330,12 +330,12 @@ public class SetupWizardTests : SetupTestBase
     public async Task Secrets_are_never_written_and_the_export_line_is_printed()
     {
         // provider, tiers x3, reviewer choice, confirm, test
-        var (exit, o, e) = await Run("setup", "anthropic\n\n\n\n\n\n\n");
+        var (exit, o, e) = await Run("setup", "anthropic\n\n\n\n\n\n\n\n\n\n");
         Assert.Equal(0, exit);
         Assert.Contains("export ANTHROPIC_API_KEY=<your key>", o);
         Assert.DoesNotContain("KEY", File.ReadAllText(Config));
         Env["ANTHROPIC_API_KEY"] = "s3cr3t";
-        var (_, o2, e2) = await Run("setup", "anthropic\n\n\n\n\n\n\n");
+        var (_, o2, e2) = await Run("setup", "anthropic\n\n\n\n\n\n\n\n\n\n");
         Assert.DoesNotContain("s3cr3t", o + e + o2 + e2 + File.ReadAllText(Config));
     }
 
@@ -343,7 +343,7 @@ public class SetupWizardTests : SetupTestBase
     public async Task The_connection_test_is_only_run_on_yes()
     {
         GiveAdc();
-        var (_, o, _) = await Run("setup", "\n\n\n\n\n\n\n\n\ny\n");
+        var (_, o, _) = await Run("setup", "\n\n\n\n\n\n\n\n\n\n\n\ny\n");
         Assert.Equal(["vertex"], Tested);
         Assert.Contains("connection ok", o);
     }
@@ -379,5 +379,77 @@ public class SetupWizardTests : SetupTestBase
         Assert.Contains("input ended", e2);
         Assert.False(File.Exists(Config));
         _ = o2;
+    }
+}
+
+public class SetupSectionTests : SetupTestBase
+{
+    [Fact]
+    public async Task Optional_sections_write_sandbox_contracts_and_langfuse_and_print_the_keys_as_exports_only()
+    {
+        GiveAdc();
+        // provider, project, region, f, s, sm, reviewer choice, reviewer model, sandbox y, choice, contracts y, choice, langfuse y, host, capture y, confirm, test
+        var (exit, o, e) = await Run("setup", "\n\n\n\n\n\n\n\ny\ndocker,local\ny\nrequire\ny\nhttps://lf.example\ny\ny\nn\n");
+        Assert.Equal(0, exit);
+        var env = Saved().Env;
+        Assert.Equal(("docker,local", "require", "https://lf.example", "1"),
+            (env["FACTORY_SANDBOX"], env["FACTORY_CONTRACTS"], env["LANGFUSE_HOST"], env["FACTORY_OTEL_CAPTURE_CONTENT"]));
+        Assert.Contains("export LANGFUSE_PUBLIC_KEY=", o);
+        Assert.Contains("export LANGFUSE_SECRET_KEY=", o);
+        Assert.DoesNotContain(env.Keys, SettingsCatalog.IsSecret);
+        Assert.Equal("", e);
+    }
+
+    [Fact]
+    public async Task Section_reruns_only_that_section_and_leaves_the_rest_of_the_file_alone()
+    {
+        GiveAdc();
+        await Run("setup", "\n\n\n\n\n\n\n\n\n\n\n\n\n");
+        var before = Saved().Env.ToDictionary(x => x.Key, x => x.Value);
+        var (exit, o, _) = await Run("setup", "local\ny\n\n", "--section", "sandbox");
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("Provider", o);
+        var after = Saved().Env;
+        Assert.Equal("local", after["FACTORY_SANDBOX"]);
+        foreach (var (k, v) in before) Assert.Equal(v, after[k]);
+        Assert.Equal(0, (await Run("setup", "", "--section", "contracts", "--contracts", "off", "--yes")).Exit);
+        Assert.Equal("off", Saved().Env["FACTORY_CONTRACTS"]);
+        var (bad, _, e) = await Run("setup", "", "--section", "nope");
+        Assert.Equal(2, bad);
+        Assert.Contains("models|sandbox|contracts|langfuse", e);
+    }
+
+    [Fact]
+    public async Task The_new_names_are_validated_and_the_keys_are_secrets()
+    {
+        Assert.Equal(0, (await Run("config", "", "set", "FACTORY_SANDBOX", "docker,local")).Exit);
+        Assert.Equal(2, (await Run("config", "", "set", "FACTORY_SANDBOX", "vm")).Exit);
+        Assert.Equal(0, (await Run("config", "", "set", "LANGFUSE_HOST", "https://x")).Exit);
+        foreach (var k in new[] { "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY" })
+            Assert.Equal(2, (await Run("config", "", "set", k, "pk")).Exit);
+    }
+
+    [Fact]
+    public async Task Doctor_flags_langfuse_without_keys_and_a_bad_contracts_value()
+    {
+        GiveAdc();
+        Env["FACTORY_PROVIDER"] = "vertex";
+        Env["FACTORY_VERTEX_PROJECT"] = "p";
+        Env["FACTORY_REVIEWER_SAME_FAMILY"] = "allow";
+        Env["LANGFUSE_HOST"] = "https://x";
+        Env["FACTORY_CONTRACTS"] = "maybe";
+        var (exit, o, _) = await Run("doctor", "");
+        Assert.Equal(1, exit);
+        Assert.Contains("fix: export LANGFUSE_PUBLIC_KEY=", o);
+        Assert.Contains("fix: factory-s2 config set FACTORY_CONTRACTS warn", o);
+    }
+
+    [Fact]
+    public void The_config_path_honours_factory_config_then_xdg_then_home()
+    {
+        Assert.Equal("/x/f.json", SetupContext.ConfigPathFrom(new Dictionary<string, string> { ["FACTORY_CONFIG"] = "/x/f.json", ["XDG_CONFIG_HOME"] = "/xdg" }, "/h"));
+        Assert.Equal("/xdg/factory/factory.json", SetupContext.ConfigPathFrom(new Dictionary<string, string> { ["XDG_CONFIG_HOME"] = "/xdg" }, "/h"));
+        Assert.Equal("/h/.config/factory/factory.json", SetupContext.ConfigPathFrom(new Dictionary<string, string>(), "/h"));
+        Assert.Equal("/h/.config/factory/factory.json", SetupContext.ConfigPathFrom(new Dictionary<string, string> { ["XDG_CONFIG_HOME"] = "relative" }, "/h"));
     }
 }

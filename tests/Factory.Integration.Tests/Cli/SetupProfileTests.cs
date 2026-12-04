@@ -45,6 +45,21 @@ public class SetupProfileWizardTests : SetupTestBase
     }
 
     [Fact]
+    public async Task Rerunning_a_profile_keeps_defaults_and_a_dash_removes_a_start_command_or_param()
+    {
+        File.WriteAllText(Auth, "{}");
+        await Run("setup", Script(Auth, "s"), "profile", "p");
+        // registry, repo, designc, start1 keep, start2 remove, end, base, api, auth, scope keep, param1 keep, param2 remove, end, confirm
+        var (exit, o, _) = await Run("setup", "\n\n\n\n-\n\n\n\n\n\n\n-\n\ny\n", "profile", "p");
+        Assert.Equal(0, exit);
+        Assert.Contains("- removes", o);
+        var p = Saved().Profiles["p"]!;
+        Assert.Equal(["api --port 5000"], p["start"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Equal("7", p["params"]!["id"]!.GetValue<string>());
+        Assert.False(p["params"]!.AsObject().ContainsKey("mode"));
+    }
+
+    [Fact]
     public async Task The_auth_file_must_be_absolute_and_exist_and_the_question_is_asked_again()
     {
         File.WriteAllText(Auth, "{}");

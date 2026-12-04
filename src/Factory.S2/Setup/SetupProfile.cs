@@ -23,16 +23,18 @@ public static partial class SetupProfile
         if (!File.Exists(Path.Combine(designc, "scripts", "feature-run.js"))) o.WriteLine($"  note: {designc} has no scripts/feature-run.js");
 
         var starts = new List<string>();
-        for (var i = 0; ; i++)
+        for (int k = 0; ;)
         {
-            var def = cur is not null && i < cur.Start.Count ? cur.Start[i] : "";
-            var s = ask.Ask($"Start command {i + 1}{(i == 0 ? " (the Factory starts the app itself)" : " (Enter when done)")}", def);
+            var def = cur is not null && k < cur.Start.Count ? cur.Start[k] : "";
+            var s = ask.Ask($"Start command {starts.Count + 1}{(starts.Count == 0 ? " (the Factory starts the app itself)" : " (Enter when done)")}{(def.Length > 0 ? "; - removes it" : "")}", def);
+            if (s == "-" && def.Length > 0) { k++; continue; }
             if (s.Length == 0)
             {
-                if (i == 0) { o.WriteLine("  at least one start command is needed"); i--; continue; }
+                if (starts.Count == 0) { o.WriteLine("  at least one start command is needed"); continue; }
                 break;
             }
             starts.Add(s);
+            k++;
         }
 
         string Url(string q, string? def, bool optional) => ask.Ask(q, def ?? "", v =>
@@ -46,18 +48,21 @@ public static partial class SetupProfile
 
         var parms = new List<(string, string)>();
         o.WriteLine("Extra --param values, name=value (Enter when done).");
-        for (var i = 0; ; i++)
+        var existing = cur?.Params.Where(x => x.Name is not ("auth" or "apiScope")).Select(x => $"{x.Name}={x.Value}").ToList() ?? [];
+        for (int k = 0; ;)
         {
-            var def = cur is not null && i < cur.Params.Count && cur.Params[i].Name is not ("auth" or "apiScope") ? $"{cur.Params[i].Name}={cur.Params[i].Value}" : "";
-            var p = ask.Ask($"Param {i + 1}", def, v =>
+            var def = k < existing.Count ? existing[k] : "";
+            var p = ask.Ask($"Param {parms.Count + 1}{(def.Length > 0 ? " (- removes it)" : "")}", def, v =>
             {
-                if (v.Length == 0) return null;
+                if (v.Length == 0 || (v == "-" && def.Length > 0)) return null;
                 var eq = v.IndexOf('=');
                 if (eq < 1) return "needs name=value";
                 return SettingsCatalog.IsSecret(v[..eq]) ? $"{v[..eq]} looks like a secret and is never stored; the sign-in token comes from the auth file at run time" : null;
             });
+            if (p == "-" && def.Length > 0) { k++; continue; }
             if (p.Length == 0) break;
             parms.Add((p[..p.IndexOf('=')], p[(p.IndexOf('=') + 1)..]));
+            k++;
         }
 
         var profile = new FeaturesProfile(registry, repo, designc, starts, baseUrl, apiBase.Length > 0 ? apiBase : null,

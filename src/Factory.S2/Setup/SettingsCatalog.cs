@@ -21,7 +21,7 @@ public static class SettingsCatalog
     [
         .. new[]
         {
-            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_API_KEY", "LANGFUSE_HOST", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "OTEL_EXPORTER_OTLP_ENDPOINT",
             "FACTORY_ACCEPTANCE_CMD", "FACTORY_BASE_BRANCH", "FACTORY_BROWSER_TOOL", "FACTORY_CATALOG", "FACTORY_CODEGEN", "FACTORY_COMMANDS",
             "FACTORY_CONTAINER_ENGINE", "FACTORY_CONTEXT_DIR", "FACTORY_CONTEXT_INJECT", "FACTORY_CONTEXT_SOURCE", "FACTORY_CONTRACTS",
             "FACTORY_DESIGNC_CORE", "FACTORY_DESIGNC_DIR", "FACTORY_FEATURES_TOKEN", "FACTORY_GATEWAY_CACHE_CONTROL", "FACTORY_GATEWAY_KEY",
@@ -62,8 +62,16 @@ public static class SettingsCatalog
             return $"unknown setting {name}" + (ClosestName(name) is { } c ? $"; did you mean {c}?" : "");
         if (Enums.TryGetValue(name, out var allowed) && !allowed.Contains(value))
             return $"{name} must be {string.Join("|", allowed)}, not '{value}'";
+        if (name == "FACTORY_SANDBOX" && SandboxProblem(value) is { } sandbox) return sandbox;
         if (value.Length == 0) return $"{name} needs a value (factory-s2 config unset {name} removes it)";
         return null;
+    }
+
+    /// null for a valid FACTORY_SANDBOX value (docker, local, or both in order), else why not.
+    public static string? SandboxProblem(string value)
+    {
+        try { Factory.Harness.Sandbox.FallbackSandboxFactory.Parse(value); return null; }
+        catch (ArgumentException e) { return e.Message; }
     }
 
     private static int Distance(string a, string b)
