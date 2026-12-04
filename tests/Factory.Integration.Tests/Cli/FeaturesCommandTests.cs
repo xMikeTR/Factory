@@ -11,6 +11,42 @@ namespace Factory.Integration.Tests.Cli;
 
 public class FeaturesOptionsTests
 {
+    private static readonly string[] Min = ["--registry", "r", "--repo", "p", "--designc", "d", "--start", "s", "--base-url", "http://localhost:5174"];
+
+    [Fact]
+    public void Api_base_url_is_optional_and_must_be_an_absolute_http_url()
+    {
+        Assert.Null(FeaturesCommand.Parse(Min, null).ApiBaseUrl);
+        Assert.Equal("http://localhost:5000", FeaturesCommand.Parse([.. Min, "--api-base-url", "http://localhost:5000"], null).ApiBaseUrl);
+        foreach (var bad in new[] { "localhost:5000", "/api", "ftp://x:1", "nope" })
+            Assert.Contains("--api-base-url", Assert.Throws<ArgumentException>(() => FeaturesCommand.Parse([.. Min, "--api-base-url", bad], null)).Message);
+    }
+
+    [Fact]
+    public void Read_back_goes_to_the_api_when_set_and_the_bearer_only_to_that_origin()
+    {
+        var plain = FeaturesCommand.Parse(Min, null);
+        var two = FeaturesCommand.Parse([.. Min, "--api-base-url", "http://localhost:5000"], null);
+        Assert.Equal("http://localhost:5174", FeaturesCommand.ReadBackBase(plain));
+        Assert.Equal("http://localhost:5000", FeaturesCommand.ReadBackBase(two));
+        using var toApi = new HttpRequestMessage(HttpMethod.Get, FeaturesCommand.ReadBackBase(two) + "/api/x");
+        using var toUi = new HttpRequestMessage(HttpMethod.Get, "http://localhost:5174/api/x");
+        Factory.Harness.Registry.EffectReadBack.AttachBearer(toApi, FeaturesCommand.ReadBackBase(two), "tok");
+        Factory.Harness.Registry.EffectReadBack.AttachBearer(toUi, FeaturesCommand.ReadBackBase(two), "tok");
+        Assert.Equal("tok", toApi.Headers.Authorization?.Parameter);
+        Assert.Null(toUi.Headers.Authorization);
+    }
+
+    [Fact]
+    public void Api_base_url_is_forwarded_as_a_param_unless_one_is_passed()
+    {
+        Assert.Empty(FeaturesCommand.ForwardedParams(FeaturesCommand.Parse(Min, null)));
+        Assert.Equal([("apiBaseUrl", "http://localhost:5000")],
+            FeaturesCommand.ForwardedParams(FeaturesCommand.Parse([.. Min, "--api-base-url", "http://localhost:5000"], null)));
+        Assert.Equal([("apiBaseUrl", "http://other:1")],
+            FeaturesCommand.ForwardedParams(FeaturesCommand.Parse([.. Min, "--api-base-url", "http://localhost:5000", "--param", "apiBaseUrl=http://other:1"], null)));
+    }
+
     [Fact]
     public void Flags_repeat_for_start_and_param_and_the_rest_have_defaults()
     {

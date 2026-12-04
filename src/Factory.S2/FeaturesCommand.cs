@@ -6,7 +6,7 @@ using Factory.S2.Git;
 namespace Factory.S2;
 
 public sealed record FeaturesOptions(string? Registry, string Repo, string Designc, IReadOnlyList<string> Starts, string BaseUrl, int StartTimeoutSeconds,
-    string Feature, string? Journey, string? Item, string Adapter, IReadOnlyList<(string Name, string Value)> Params, string? Out, string? Handover = null);
+    string Feature, string? Journey, string? Item, string Adapter, IReadOnlyList<(string Name, string Value)> Params, string? Out, string? Handover = null, string? ApiBaseUrl = null);
 
 /// `factory-s2 features`: starts the app itself, runs each journey through designc's feature executor, reads back each journey's
 /// effect, and records one `feature_result` per feature at the repo's HEAD through `designc record`. Never writes `ledger/` or
@@ -16,7 +16,7 @@ public sealed record FeaturesOptions(string? Registry, string Repo, string Desig
 /// can without a registry's `designc.json` (normally `could_not_run`), nothing is recorded, and that alone does not change the exit code.
 public static class FeaturesCommand
 {
-    private static readonly string[] Valued = ["registry", "handover", "repo", "designc", "start", "base-url", "start-timeout", "feature", "journey", "item", "adapter", "param", "out"];
+    private static readonly string[] Valued = ["registry", "handover", "repo", "designc", "start", "base-url", "start-timeout", "feature", "journey", "item", "adapter", "param", "out", "api-base-url"];
 
     /// `args` are the flags after the command word. `--start` and `--param` repeat.
     public static FeaturesOptions Parse(string[] args, string? designcFromEnv)
@@ -48,9 +48,19 @@ public static class FeaturesCommand
         var handover = single.GetValueOrDefault("handover");
         var registry = handover is null ? Need("registry") : single.GetValueOrDefault("registry");
         if (registry is null && single.ContainsKey("item")) throw new ArgumentException("--item needs --registry (the item is recorded on the registry's ledger)");
+        var api = single.GetValueOrDefault("api-base-url");
+        if (api is not null && (!Uri.TryCreate(api, UriKind.Absolute, out var apiUri) || apiUri.Scheme is not ("http" or "https")))
+            throw new ArgumentException($"--api-base-url must be an absolute http(s) URL, not '{api}'");
         return new FeaturesOptions(registry, Need("repo"), designc, starts, Need("base-url"), timeout, single.GetValueOrDefault("feature") ?? "all",
-            single.GetValueOrDefault("journey"), single.GetValueOrDefault("item"), single.GetValueOrDefault("adapter") ?? "web", parms, single.GetValueOrDefault("out"), handover);
+            single.GetValueOrDefault("journey"), single.GetValueOrDefault("item"), single.GetValueOrDefault("adapter") ?? "web", parms, single.GetValueOrDefault("out"), handover, api);
     }
+
+    /// Where the effect read-back goes, and so the only origin the bearer is sent to: the API's when `--api-base-url` is set, else the app's.
+    public static string ReadBackBase(FeaturesOptions o) => o.ApiBaseUrl ?? o.BaseUrl;
+
+    /// The params designc receives: `--api-base-url` becomes `apiBaseUrl=<url>` unless the caller already passed `--param apiBaseUrl=...` (that wins).
+    public static IReadOnlyList<(string Name, string Value)> ForwardedParams(FeaturesOptions o) =>
+        o.ApiBaseUrl is null || o.Params.Any(p => p.Name == "apiBaseUrl") ? o.Params : [.. o.Params, ("apiBaseUrl", o.ApiBaseUrl)];
 
     public static async Task<int> RunAsync(FeaturesOptions o, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
@@ -116,7 +126,7 @@ public static class FeaturesCommand
         string runFrom, string? registry, string designc, string commit, string outDir, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
         using var http = new HttpClient();
-        // Sent per request and only to o.BaseUrl (see EffectReadBack.AttachBearer); the value is never printed.
+        // Sent per request and only to the read-back origin, ReadBackBase(o) (see EffectReadBack.AttachBearer); the value is never printed.
         var token = Environment.GetEnvironmentVariable("FACTORY_FEATURES_TOKEN");
         var results = new List<(string Feature, IReadOnlyList<JourneyRun> Runs)>();
         foreach (var feature in picked)
@@ -124,7 +134,7 @@ public static class FeaturesCommand
             var runs = new List<JourneyRun>();
             foreach (var journey in feature.Journeys.Where(j => o.Journey is null || j.Id == o.Journey))
             {
-                var call = new JourneyCall(runFrom, feature.Id, journey.Id, o.Adapter, o.BaseUrl, o.Params, Path.Combine(outDir, "evidence"));
+                var call = new JourneyCall(runFrom, feature.Id, journey.Id, o.Adapter, o.BaseUrl, ForwardedParams(o), Path.Combine(outDir, "evidence"));
                 var (exit, outText, errText) = await FeatureRunner.RunAsync(designc, call, ct);
                 var (parsed, error) = FeatureRunner.Interpret(exit, outText, errText);
                 if (parsed is null) { stderr.WriteLine($"{feature.Id}/{journey.Id}: {error}"); stderr.WriteLine("nothing recorded"); return 2; }
@@ -132,7 +142,7 @@ public static class FeaturesCommand
 
                 if (journey.Effect is { } effect && journeyRuns.Any(r => r.Outcome == "pass"))
                 {
-                    var (result, body) = await EffectReadBack.ReadAsync(http, o.BaseUrl, effect, parms, ct, token);
+                    var (result, body) = await EffectReadBack.ReadAsync(http, ReadBackBase(o), effect, parms, ct, token);
                     if (body is not null) await SaveEffectAsync(outDir, feature.Id, journey.Id, body, ct);
                     if (result.Outcome == "could_not_run") stderr.WriteLine(result.Message);
                     journeyRuns = FeatureRunner.ApplyEffect(journeyRuns, journey.Id, result, EffectReadBack.ExpandedStepCount(journey, feature.EntryPoints.Count > 0) + 1);

@@ -89,8 +89,13 @@ factory-s2 features --registry <registry> --repo <app repo> --designc <designc a
   --param apiScope=<scope>` (absolute, because the Factory launches designc's node with its own working directory). For
   the effect read-back export a bearer just before the run, because tokens last about an hour:
   `export FACTORY_FEATURES_TOKEN=$(node <designc>/scripts/auth-save.js token --base-url <url> --file <auth file> --api-scope <scope>)`.
-  It is sent only on requests to `--base-url` and never logged. A 401/403 the journey did not expect is `could_not_run`
+  It is sent only on requests to the origin the effect is read from (`--base-url`, or `--api-base-url` when set) and never logged. A 401/403 the journey did not expect is `could_not_run`
   ("unauthorised (status 401); set FACTORY_FEATURES_TOKEN"), never `fail`; a journey that expects 401/403 is judged normally.
+- **UI and API on different ports.** When the UI's dev server does not forward API calls, add `--api-base-url <url>`: the effect
+  read-back GETs `<api-base-url><path>` (and the bearer goes there only), and it is forwarded to designc as
+  `--param apiBaseUrl=<url>` unless you pass that param yourself (yours wins). Any number of `--start` can start both processes; the
+  "already served" refusal and the start wait still look at `--base-url` only:
+  `--start "<api cmd>" --start "<ui cmd>" --base-url http://localhost:5174 --api-base-url http://localhost:5000 --param auth=<abs path> --param apiScope=<scope>`.
 - **`proves.ui.state` is not judged** (it has no visible signature yet; same in designc).
 - **Exit.** 0 every recorded feature passed, 1 any failed, 3 could not run (or the app did not come up), 2 an error with
   nothing recorded (a dirty repo, an unknown feature, designc refusing the rows). `--out` must be outside the repo and registry.
