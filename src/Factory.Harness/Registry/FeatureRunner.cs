@@ -15,8 +15,9 @@ public sealed record JourneyRun(string Journey, string? Entry, string Outcome, I
 public sealed record DesigncFeatureOutput(string Feature, string Outcome, IReadOnlyList<JourneyRun> Journeys);
 
 /// Runs designc's feature executor the way ParityRecorder runs the parity recorder: designc owns the journeys, the ready check and
-/// the outcomes; the Factory adds the effect read-back (EffectReadBack) and records the result. Writes are never allowed:
-/// `--allow-writes` is not built.
+/// the outcomes; the Factory adds the effect read-back (EffectReadBack) and records the result. Every call passes
+/// `--allow-writes`: `factory-s2 features` always starts the app itself, in dev, and refuses a base URL that is already served,
+/// so a journey can only write to an app the Factory started.
 public static class FeatureRunner
 {
     public const int MaxFailures = 50;
@@ -26,7 +27,7 @@ public static class FeatureRunner
         var args = new List<string> { script, "--registry", c.Registry, "--feature", c.Feature, "--journey", c.Journey,
             "--adapter", c.Adapter, "--base-url", c.BaseUrl };
         foreach (var (name, value) in c.Params) args.AddRange(["--param", $"{name}={value}"]);
-        args.AddRange(["--out", c.EvidenceDir, "--json"]);
+        args.AddRange(["--allow-writes", "--out", c.EvidenceDir, "--json"]);
         return args;
     }
 

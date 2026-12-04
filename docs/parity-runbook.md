@@ -29,8 +29,9 @@ to designc's recorder for baselines, and the new app's test environment to `fact
 `parity.legacy.baseUrl` / `parity.next.baseUrl` from the registry's `designc.json`, but leave them out: that file is
 committed, and the new app's address belongs to whoever deploys it.
 
-The new app's test environment is the only place where `--allow-writes` would ever be acceptable. S2 never passes
-it, and nothing passes it against legacy.
+The new app's test environment is the only place where `--allow-writes` would ever be acceptable. `factory-s2 parity`
+never passes it, and nothing passes it against legacy. (`factory-s2 features` does pass it, see Features: it starts the app
+itself, in dev.)
 
 ## Baselines (designc, a person)
 
@@ -74,6 +75,8 @@ factory-s2 features --registry <registry> --repo <app repo> --designc <designc a
     --start "<command that starts the app>" --base-url <url the app will answer on> [--param name=value]...
 ```
 
+- **Journeys may write.** Every call to designc's `feature-run.js` carries `--allow-writes`, because the Factory started the
+  app itself, in dev, and refuses a base URL that is already served. The effect read-back stays GET/HEAD only.
 - **Only an app it started.** `--start` (repeatable) runs with the repo as working directory; if anything already answers
   at `--base-url` the Factory refuses (exit 3, no row). The app is stopped afterwards, also on error and Ctrl+C.
 - **`--handover <dir>`** (designc >= f7ca6d0) runs the journeys a frozen handover carries (hashes checked, a tampered file is refused, exit 2). `--registry` still supplies `designc.json` (ready) and is where results are recorded; with `--handover` alone nothing is recorded and journeys are `could_not_run` (exit 3).
