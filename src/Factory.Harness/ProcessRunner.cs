@@ -26,14 +26,15 @@ public static class ProcessRunner
         string file, IEnumerable<string> args, string workDir, TimeSpan timeout,
         IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true)
     {
-        var psi = new ProcessStartInfo(file)
+        var (startFile, startArgs) = ExecutableLookup.ForProcess(file, args);
+        var psi = new ProcessStartInfo(startFile)
         {
             WorkingDirectory = workDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in startArgs) psi.ArgumentList.Add(a);
         if (!inheritEnvironment) psi.Environment.Clear();
         if (env is not null)
             foreach (var (k, v) in env) psi.Environment[k] = v;

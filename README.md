@@ -51,6 +51,22 @@ dotnet run --project src/Factory.S2 -- dispatch --handover examples/fares-v3/han
 #   wave 1: team-T-002 [T-002], team-T-003 [T-003]   (parallel)
 ```
 
+## Install the command
+
+The `factory-s2 ...` commands below need a `factory-s2` on your PATH. Install a small wrapper that runs this clone from source (so `git pull` updates it):
+
+```bash
+bash scripts/install.sh        # writes ~/.local/bin/factory-s2 ($XDG_BIN_HOME, or --bin-dir <dir>); safe to re-run
+```
+
+On Windows (PowerShell), it writes `factory-s2.cmd` to `%LOCALAPPDATA%\Programs\factory-s2` (or `-BinDir <dir>`), adds that folder to your user PATH if needed, and asks you to open a new terminal:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+It prints the `export PATH=...` line for `~/.profile` if the directory is not on your PATH. Without installing, run any command as `dotnet run --project src/Factory.S2 -- <cmd>` (Windows: `dotnet run --project src\Factory.S2 -- <cmd>`) from the repo root, for example `-- setup`. The config file is `~/.config/factory/factory.json` on every OS (on Windows `%USERPROFILE%\.config\factory\factory.json`); Application Default Credentials on Windows are looked up in `%APPDATA%\gcloud`.
+
 ## Set up
 
 For a real run, do not read the env tables first. Run the wizard, then the check:

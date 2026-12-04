@@ -27,14 +27,18 @@ public static class Doctor
             Problem(e.Message.Split('\n')[0], $"fix or delete {ctx.ConfigPath}, then run `factory-s2 setup`");
             return 1;
         }
-        Ok(File.Exists(ctx.ConfigPath) ? $"config file {ctx.ConfigPath}" : $"no config file ({ctx.ConfigPath}); the environment and built-in defaults apply");
+        var hasFile = File.Exists(ctx.ConfigPath);
+        // Nothing chosen yet: model checks would only report defaults the user never picked (e.g. a gateway key a Vertex user never needs).
+        var unconfigured = !hasFile && string.IsNullOrEmpty(ctx.Effective(file).GetValueOrDefault("FACTORY_PROVIDER"));
+        if (unconfigured) Problem("no Factory config yet", "factory-s2 setup");
+        else Ok(hasFile ? $"config file {ctx.ConfigPath}" : $"no config file ({ctx.ConfigPath}); the environment and built-in defaults apply");
         foreach (var secret in file.Env.Keys.Where(SettingsCatalog.IsSecret))
             Problem($"{secret} is a secret and is in the config file (it is ignored)", $"factory-s2 config unset {secret}", $"export {secret}=<value>   (in ~/.profile)");
 
         var env = ctx.Effective(file);
         string Get(string n) => env.GetValueOrDefault(n) ?? "";
 
-        try
+        if (!unconfigured) try
         {
             var gateways = ModelGateways.FromEnvironment(env, mergesAreDryRun: true);
             Ok($"model settings: provider {Get("FACTORY_PROVIDER") switch { "" => "openai", var p => p }}, "
@@ -48,11 +52,11 @@ public static class Doctor
             Problem(title, FixesFor(title, e.Errors));
         }
 
-        var vertex = new[] { "FACTORY_PROVIDER", "FACTORY_REVIEWER_PROVIDER" }.Any(n => Get(n) == "vertex");
+        var vertex = !unconfigured && new[] { "FACTORY_PROVIDER", "FACTORY_REVIEWER_PROVIDER" }.Any(n => Get(n) == "vertex");
         if (vertex)
         {
             if (ctx.AdcFound()) Ok("Application Default Credentials found");
-            else Problem("no Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS or ~/.config/gcloud/application_default_credentials.json)",
+            else Problem($"no Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS or {(ctx.IsWindows ? @"%APPDATA%\gcloud\application_default_credentials.json" : "~/.config/gcloud/application_default_credentials.json")})",
                 "gcloud auth application-default login   (not needed on a GCP VM with a service account)");
         }
 

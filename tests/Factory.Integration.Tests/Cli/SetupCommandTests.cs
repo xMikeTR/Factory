@@ -205,9 +205,32 @@ public class DoctorTests : SetupTestBase
         Assert.Contains("fix: factory-s2 config set FACTORY_DESIGNC_DIR <designc app dir>", o);
         Assert.Contains("node is not on the PATH", o);
 
-        Env.Remove("FACTORY_PROVIDER");
+        Env["FACTORY_PROVIDER"] = "openai";
         var (_, o2, _) = await Run("doctor", "");
         Assert.Contains("fix: export FACTORY_GATEWAY_KEY=", o2);
+    }
+
+    [Fact]
+    public async Task No_config_file_and_no_provider_says_run_setup_first_and_skips_the_model_checks()
+    {
+        var (exit, o, _) = await Run("doctor", "");
+        Assert.Equal(1, exit);
+        Assert.StartsWith("PROBLEM  no Factory config yet\n  fix: factory-s2 setup\n", o.Replace("\r\n", "\n"));
+        Assert.DoesNotContain("gateway key", o);
+        Assert.DoesNotContain("model settings", o);
+        Assert.DoesNotContain("Application Default Credentials", o);
+        Assert.Contains("FACTORY_DESIGNC_DIR is not set", o); // the other checks still run
+    }
+
+    [Fact]
+    public async Task A_provider_in_the_environment_keeps_the_model_checks_even_without_a_file()
+    {
+        Env["FACTORY_PROVIDER"] = "anthropic";
+        var (exit, o, _) = await Run("doctor", "");
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain("no Factory config yet", o);
+        Assert.Contains("PROBLEM  no gateway key", o);
+        Assert.Contains("fix: export ANTHROPIC_API_KEY=", o);
     }
 
     [Fact]
@@ -482,5 +505,67 @@ public class SetupSectionTests : SetupTestBase
         Assert.Equal("/xdg/factory/factory.json", SetupContext.ConfigPathFrom(new Dictionary<string, string> { ["XDG_CONFIG_HOME"] = "/xdg" }, "/h"));
         Assert.Equal("/h/.config/factory/factory.json", SetupContext.ConfigPathFrom(new Dictionary<string, string>(), "/h"));
         Assert.Equal("/h/.config/factory/factory.json", SetupContext.ConfigPathFrom(new Dictionary<string, string> { ["XDG_CONFIG_HOME"] = "relative" }, "/h"));
+    }
+}
+
+public class WindowsSupportTests : SetupTestBase
+{
+    [Fact]
+    public void Windows_tries_each_pathext_extension_and_finds_node_exe_and_gcloud_cmd()
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\tools\node.exe", @"C:\sdk\bin\gcloud.cmd" };
+        string? Find(string n, string? ext = ".COM;.EXE;.BAT;.CMD") => ExecutableLookup.Find(n, @"C:\Windows;C:\tools\;C:\sdk\bin", ext, true, files.Contains);
+        Assert.Equal(@"C:\tools\node.exe", Find("node"), ignoreCase: true); // the file system is case-insensitive there
+        Assert.Equal(@"C:\sdk\bin\gcloud.cmd", Find("gcloud"), ignoreCase: true);
+        Assert.Null(Find("docker"));
+        Assert.Equal(@"C:\tools\node.exe", Find("node", null), ignoreCase: true); // PATHEXT unset: default list
+        Assert.Null(Find("gcloud", ".EXE")); // an explicit PATHEXT is honoured
+    }
+
+    [Fact]
+    public void Elsewhere_only_the_exact_name_counts()
+    {
+        var files = new HashSet<string> { "/usr/bin/node", "/opt/x/tool.exe" };
+        Assert.Equal("/usr/bin/node", ExecutableLookup.Find("node", "/bin:/usr/bin", ".EXE", false, files.Contains));
+        Assert.Null(ExecutableLookup.Find("tool", "/opt/x", ".EXE", false, files.Contains));
+    }
+
+    [Fact]
+    public void A_cmd_or_bat_is_started_through_cmd_exe_and_an_exe_directly()
+    {
+        void Check(string file, string[] args, bool win, string wantFile, string[] wantArgs)
+        {
+            var (f, a) = ExecutableLookup.Launch(file, args, win);
+            Assert.Equal(wantFile, f);
+            Assert.Equal(wantArgs, a.ToArray());
+        }
+        Check(@"C:\g\gcloud.cmd", ["config", "get-value", "project"], true, "cmd.exe", ["/c", @"C:\g\gcloud.cmd", "config", "get-value", "project"]);
+        Check(@"C:\g\a.BAT", [], true, "cmd.exe", ["/c", @"C:\g\a.BAT"]);
+        Check(@"C:\n\node.exe", ["-v"], true, @"C:\n\node.exe", ["-v"]);
+        Check("/x/a.cmd", [], false, "/x/a.cmd", []);
+    }
+
+    [Fact]
+    public async Task Adc_and_the_doctor_message_follow_the_operating_system()
+    {
+        var appdata = Path.Combine(Root, "AppData", "Roaming");
+        Env["APPDATA"] = appdata;
+        Env["FACTORY_PROVIDER"] = "vertex";
+        var win = Ctx() with { IsWindows = true };
+        Assert.Equal(Path.Combine(appdata, "gcloud", "application_default_credentials.json"), win.DefaultAdcPath());
+        Assert.False(win.AdcFound());
+        Directory.CreateDirectory(Path.Combine(appdata, "gcloud"));
+        File.WriteAllText(win.DefaultAdcPath(), "{}");
+        Assert.True(win.AdcFound());
+        Assert.False((Ctx() with { IsWindows = false }).AdcFound()); // the Unix path is not where this file is
+
+        File.Delete(win.DefaultAdcPath());
+        var o = new StringWriter();
+        await SetupCommands.RunAsync("doctor", [], win, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        Assert.Contains(@"%APPDATA%\gcloud\application_default_credentials.json", o.ToString());
+        Assert.DoesNotContain("~/.config/gcloud", o.ToString());
+        var u = new StringWriter();
+        await SetupCommands.RunAsync("doctor", [], Ctx() with { IsWindows = false }, new StringReader(""), u, new StringWriter(), CancellationToken.None);
+        Assert.Contains("~/.config/gcloud/application_default_credentials.json", u.ToString());
     }
 }
