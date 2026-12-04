@@ -82,6 +82,12 @@ factory-s2 features --registry <registry> --repo <app repo> --designc <designc a
 - **Effect read-back.** After a passed run, `proves.effect` is read once with a GET/HEAD (never a body, never a write);
   `:name` path segments come from `--param`. The shape check is structural (keys, kinds, first array element); formats
   are not compared and the row never holds a value. The response is kept in `<out>/effects/` (it may hold data).
+- **Signed-in apps.** Pass the auth file saved by designc's `scripts/auth-save.js` as `--param auth=<absolute path>
+  --param apiScope=<scope>` (absolute, because the Factory launches designc's node with its own working directory). For
+  the effect read-back export a bearer just before the run, because tokens last about an hour:
+  `export FACTORY_FEATURES_TOKEN=$(node <designc>/scripts/auth-save.js token --base-url <url> --file <auth file> --api-scope <scope>)`.
+  It is sent only on requests to `--base-url` and never logged. A 401/403 the journey did not expect is `could_not_run`
+  ("unauthorised (status 401); set FACTORY_FEATURES_TOKEN"), never `fail`; a journey that expects 401/403 is judged normally.
 - **`proves.ui.state` is not judged** (it has no visible signature yet; same in designc).
 - **Exit.** 0 every recorded feature passed, 1 any failed, 3 could not run (or the app did not come up), 2 an error with
   nothing recorded (a dirty repo, an unknown feature, designc refusing the rows). `--out` must be outside the repo and registry.

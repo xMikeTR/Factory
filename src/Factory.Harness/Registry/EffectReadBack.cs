@@ -62,6 +62,8 @@ public static class EffectReadBack
 
     public static EffectResult Judge(FeatureEffect e, string path, int status, JsonElement? body)
     {
+        if (status is 401 or 403 && e.Status != status)
+            return new EffectResult("could_not_run", $"effect {e.Method.ToUpperInvariant()} {path}: unauthorised (status {status}); set FACTORY_FEATURES_TOKEN");
         var bad = CheckStatus(e.Method, path, status, e.Status);
         if (bad is null && e.Shape is { } shape && !e.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
             bad = body is { } b ? CheckShape(e.Method, path, shape, b) : $"effect {e.Method.ToUpperInvariant()} {path}: body is not JSON, expected {Expected(shape)}";
@@ -70,7 +72,7 @@ public static class EffectReadBack
 
     /// One GET/HEAD at `<baseUrl><path>`, with the body (saved by the caller as evidence; it may hold data, so it never goes in a row).
     public static async Task<(EffectResult Result, string? Body)> ReadAsync(HttpClient http, string baseUrl, FeatureEffect e,
-        IReadOnlyDictionary<string, string> parms, CancellationToken ct)
+        IReadOnlyDictionary<string, string> parms, CancellationToken ct, string? bearer = null)
     {
         var (path, early) = Prepare(e, parms);
         if (early is not null) return (early, null);
@@ -80,6 +82,7 @@ public static class EffectReadBack
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
             using var request = new HttpRequestMessage(new HttpMethod(method), baseUrl.TrimEnd('/') + path);
+            AttachBearer(request, baseUrl, bearer);
             using var response = await http.SendAsync(request, cts.Token);
             var text = method == "HEAD" ? null : await response.Content.ReadAsStringAsync(cts.Token);
             JsonElement? body = null;
@@ -91,6 +94,14 @@ public static class EffectReadBack
         {
             return (new EffectResult("fail", $"effect {method} {path}: no answer ({(ex is HttpRequestException ? "request failed" : "timed out after 10s")})"), null);
         }
+    }
+
+    /// Adds `Authorization: Bearer` only when the request's origin (scheme, host, port) is the base URL's; the token is never logged.
+    public static void AttachBearer(HttpRequestMessage request, string baseUrl, string? token)
+    {
+        if (string.IsNullOrEmpty(token) || request.RequestUri is not { } uri || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var b)) return;
+        if (uri.Scheme == b.Scheme && uri.Host == b.Host && uri.Port == b.Port)
+            request.Headers.Authorization = new("Bearer", token);
     }
 
     private static string? Walk(JsonElement expected, JsonElement actual, string at, bool isRoot)

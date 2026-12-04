@@ -116,6 +116,8 @@ public static class FeaturesCommand
         string runFrom, string? registry, string designc, string commit, string outDir, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
         using var http = new HttpClient();
+        // Sent per request and only to o.BaseUrl (see EffectReadBack.AttachBearer); the value is never printed.
+        var token = Environment.GetEnvironmentVariable("FACTORY_FEATURES_TOKEN");
         var results = new List<(string Feature, IReadOnlyList<JourneyRun> Runs)>();
         foreach (var feature in picked)
         {
@@ -130,7 +132,7 @@ public static class FeaturesCommand
 
                 if (journey.Effect is { } effect && journeyRuns.Any(r => r.Outcome == "pass"))
                 {
-                    var (result, body) = await EffectReadBack.ReadAsync(http, o.BaseUrl, effect, parms, ct);
+                    var (result, body) = await EffectReadBack.ReadAsync(http, o.BaseUrl, effect, parms, ct, token);
                     if (body is not null) await SaveEffectAsync(outDir, feature.Id, journey.Id, body, ct);
                     if (result.Outcome == "could_not_run") stderr.WriteLine(result.Message);
                     journeyRuns = FeatureRunner.ApplyEffect(journeyRuns, journey.Id, result, EffectReadBack.ExpandedStepCount(journey, feature.EntryPoints.Count > 0) + 1);

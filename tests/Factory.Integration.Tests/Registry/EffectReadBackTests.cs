@@ -118,4 +118,51 @@ public class EffectReadBackTests
         // designc drops the marker when there is no entry point to put in its place.
         Assert.Equal(1, EffectReadBack.ExpandedStepCount(new FeatureJourney("j", 2, true, null), false));
     }
+
+    [Fact]
+    public void A_401_or_403_the_journey_did_not_expect_is_could_not_run_not_fail()
+    {
+        var r = EffectReadBack.Judge(Effect(status: null), "/api/x", 401, null);
+        Assert.Equal("could_not_run", r.Outcome);
+        Assert.Equal("effect GET /api/x: unauthorised (status 401); set FACTORY_FEATURES_TOKEN", r.Message);
+        var r403 = EffectReadBack.Judge(Effect(status: 200), "/api/x", 403, null);
+        Assert.Equal("could_not_run", r403.Outcome);
+        Assert.Equal("effect GET /api/x: unauthorised (status 403); set FACTORY_FEATURES_TOKEN", r403.Message);
+    }
+
+    [Fact]
+    public void An_expected_401_passes_and_a_500_still_fails()
+    {
+        Assert.Equal("pass", EffectReadBack.Judge(Effect(status: 401), "/api/x", 401, null).Outcome);
+        Assert.Equal("pass", EffectReadBack.Judge(Effect(status: 403), "/api/x", 403, null).Outcome);
+        Assert.Equal("fail", EffectReadBack.Judge(Effect(status: 200), "/api/x", 500, null).Outcome);
+        Assert.Equal("could_not_run", EffectReadBack.Judge(Effect(status: 401), "/api/x", 403, null).Outcome);
+    }
+
+    [Fact]
+    public async Task The_bearer_goes_to_the_base_url_only_and_never_to_another_origin()
+    {
+        var seen = new List<(Uri? Uri, string? Auth)>();
+        var http = new HttpClient(new Capture(seen));
+        var parms = new Dictionary<string, string>();
+        await EffectReadBack.ReadAsync(http, "http://localhost:5174/", Effect(path: "/api/x"), parms, CancellationToken.None, "tok");
+        await EffectReadBack.ReadAsync(http, "http://localhost:5174", Effect(path: "/api/x"), parms, CancellationToken.None);
+        Assert.Equal("Bearer tok", seen[0].Auth);
+        Assert.Null(seen[1].Auth);
+        using var other = new HttpRequestMessage(HttpMethod.Get, "http://localhost:9999/api/x");
+        EffectReadBack.AttachBearer(other, "http://localhost:5174", "tok");
+        Assert.Null(other.Headers.Authorization);
+        using var port = new HttpRequestMessage(HttpMethod.Get, "http://localhost:5174/api/x");
+        EffectReadBack.AttachBearer(port, "http://localhost:5174", "tok");
+        Assert.Equal("tok", port.Headers.Authorization?.Parameter);
+    }
+
+    private sealed class Capture(List<(Uri? Uri, string? Auth)> seen) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            seen.Add((request.RequestUri, request.Headers.Authorization?.ToString()));
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{}") });
+        }
+    }
 }
