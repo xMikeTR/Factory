@@ -17,15 +17,15 @@ public class FeatureRunnerTests
 
         Assert.Equal(["/d/scripts/feature-run.js", "--registry", "/reg", "--feature", "export-orders", "--journey", "export-all",
             "--adapter", "web", "--base-url", "http://127.0.0.1:5101", "--param", "id=7", "--param", "tenant=a=b",
-            "--out", "/out/evidence", "--json"], args);
+            "--allow-writes", "--out", "/out/evidence", "--json"], args);
     }
 
     [Fact]
-    public void Writes_are_never_allowed()
+    public void Writes_are_always_allowed_because_the_factory_started_the_app()
     {
         var args = FeatureRunner.Arguments("s.js", Call());
 
-        Assert.DoesNotContain("--allow-writes", args);
+        Assert.Contains("--allow-writes", args);
         Assert.DoesNotContain("--param", args);
     }
 
