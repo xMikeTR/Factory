@@ -73,6 +73,7 @@
     "outcome"
   ],
   "rules": [
+    "check_needs_subject",
     "fail_needs_evidence",
     "failures_shape",
     "journeys_shape",
@@ -82,6 +83,7 @@
     "suite_run_shape",
     "cause_shape",
     "trace_shape",
+    "landing_key",
     "ref_shape",
     "fail_needs_note",
     "preview_rendered_shape",
@@ -207,7 +209,6 @@
     "check": {
       "stream": "checks.jsonl",
       "required": [
-        "decision",
         "check",
         "outcome",
         "source"
@@ -215,7 +216,13 @@
       "optional": [
         "ms",
         "exit_code",
-        "reason"
+        "reason",
+        "decision",
+        "criterion",
+        "p_hash",
+        "property",
+        "proof",
+        "commit"
       ],
       "enums": {
         "outcome": [
@@ -225,10 +232,21 @@
         "source": [
           "local",
           "pipeline"
+        ],
+        "proof": [
+          "model",
+          "code"
         ]
       },
-      "types": {},
+      "types": {
+        "decision": "string",
+        "criterion": "string",
+        "p_hash": "string",
+        "property": "string",
+        "commit": "string"
+      },
       "rules": [
+        "check_needs_subject",
         "fail_needs_evidence"
       ]
     },
@@ -242,6 +260,32 @@
       ],
       "enums": {},
       "types": {},
+      "rules": []
+    },
+    "design_reviewed": {
+      "stream": "designc.jsonl",
+      "required": [
+        "item",
+        "outcome"
+      ],
+      "optional": [
+        "structural",
+        "basis",
+        "findings"
+      ],
+      "enums": {
+        "outcome": [
+          "reviewed",
+          "not_needed"
+        ]
+      },
+      "types": {
+        "item": "string",
+        "outcome": "string",
+        "structural": "boolean",
+        "basis": "array",
+        "findings": "array"
+      },
       "rules": []
     },
     "domain_pinned": {
@@ -740,12 +784,13 @@
     "landing_approved": {
       "stream": "designc.jsonl",
       "required": [
-        "requirement",
         "hash",
         "author",
         "corrected"
       ],
       "optional": [
+        "requirement",
+        "item",
         "correction"
       ],
       "enums": {
@@ -756,12 +801,15 @@
       },
       "types": {
         "requirement": "string",
+        "item": "string",
         "hash": "string",
         "author": "string",
         "corrected": "boolean",
         "correction": "object"
       },
-      "rules": []
+      "rules": [
+        "landing_key"
+      ]
     },
     "needs_decision": {
       "stream": "pipeline.jsonl",

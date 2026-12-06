@@ -200,6 +200,27 @@
                 }
               ]
             }
+          },
+          "properties": {
+            "description": "Design properties the element declares, for the Factory to prove. Present only on an element that declares d.idempotent: yes; every other entry is unchanged.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "idempotent": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "d.idempotency.key: the request header carrying the idempotency key. Present only when declared."
+                  },
+                  "p": {
+                    "type": "string",
+                    "description": "d.idempotent.p: the P test case whose spec monitor proves it in the model. Present only when declared."
+                  }
+                }
+              }
+            }
           }
         }
       }
