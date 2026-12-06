@@ -79,6 +79,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var tests = Tests(manifest, files, errors);
         var (scenarioTests, scenarioSkipped, apiScenarios, entities) = ScenarioTests(manifest, files, errors);
         var dependencies = Dependencies(manifest, files, elements, errors);
+        var propertyTests = PropertyTests(manifest, elements, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -116,7 +117,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(apiContracts.OrderBy(c => c, StringComparer.Ordinal).Select(c => new UiText(c, Sha256(files[c]), files[c]))),
             dependencies,
             Core.ToList(apiScenarios),
-            Core.ToList(entities));
+            Core.ToList(entities),
+            Core.ToList(propertyTests));
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
     }
@@ -362,6 +364,29 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"agents.json: {e.Message}"); }
         }
         return (contracts, uncovered);
+    }
+
+    /// `property_tests` (designc PR #61): `[{element, property, operation, key?}]`, one line after `p_tests`, absent when empty. Only `idempotent` is
+    /// known; an entry for another property is ignored (a newer designc may carry more), so an old reader never fails on a new property. The element
+    /// must be one of elements.json; `key` is the request header carrying the idempotency key and is left out when the design names none.
+    private static List<PropertyTest> PropertyTests(Dictionary<string, object?> manifest, List<ElementSpec> elements, List<string> errors)
+    {
+        var tests = new List<PropertyTest>();
+        var known = elements.Select(e => e.Id.Value).ToHashSet(StringComparer.Ordinal);
+        foreach (var entry in List(manifest, "property_tests").OfType<Dictionary<object, object?>>())
+        {
+            var element = entry.GetValueOrDefault("element")?.ToString();
+            var property = entry.GetValueOrDefault("property")?.ToString();
+            var operation = entry.GetValueOrDefault("operation")?.ToString();
+            var key = entry.GetValueOrDefault("key")?.ToString();
+            if (property != "idempotent") continue;
+            if (string.IsNullOrWhiteSpace(element) || string.IsNullOrWhiteSpace(operation)) { errors.Add("handover.yaml: every property test needs element, property and operation"); continue; }
+            if (!known.Contains(element)) { errors.Add($"handover.yaml: property test element '{element}' is not an element of elements.json"); continue; }
+            if (!string.IsNullOrEmpty(key) && !Regex.IsMatch(key, "^[A-Za-z0-9-]+$")) { errors.Add($"handover.yaml: property test key '{key}' is not a header name"); continue; }
+            if (tests.Any(t => t.Element == element && t.Operation == operation)) { errors.Add($"handover.yaml: property test {property} of {element} {operation} is listed twice"); continue; }
+            tests.Add(new PropertyTest(element, property, operation, string.IsNullOrEmpty(key) ? FSharpOption<string>.None : FSharpOption<string>.Some(key)));
+        }
+        return tests;
     }
 
     /// `references`: `[{key, kind}]` or `[{key, kind, map}]`, no machine paths. A key is a plain name and appears once.

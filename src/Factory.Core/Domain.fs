@@ -165,6 +165,15 @@ type ElementInterface =
 /// One design element and the elements it may depend on (designc dependencies.json, lifted to the code-backed elements).
 type ElementAllows = { Element: ElementId; Allows: ElementId list }
 
+/// A design property the code is asked to prove (handover.yaml `property_tests`, designc >= PR #61): the element, the property
+/// (`idempotent`), the HTTP operation it serves (OpenAPI operationId) and, for idempotent, the request header that carries the key
+/// (`key`, absent when the design names none). The Factory generates a test from it; it never authors one with a model.
+type PropertyTest =
+    { Element: string
+      Property: string
+      Operation: string
+      Key: string option }
+
 type Handover =
     { Id: string
       Digest: string
@@ -218,7 +227,9 @@ type Handover =
       /// API scenarios with their given/then rows (scenarios/2); empty when the handover has none.
       ApiScenarios: ApiScenario list
       /// Entities the API scenarios' rows are keyed by (scenarios/2); empty when none.
-      Entities: EntityDef list }
+      Entities: EntityDef list
+      /// Property proofs to generate and run (handover.yaml `property_tests`); empty when the handover has none, and for older handover JSON.
+      PropertyTests: PropertyTest list }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 

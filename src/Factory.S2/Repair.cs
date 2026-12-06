@@ -41,6 +41,8 @@ public static class Repair
                     + "The page does not render the data it will get; do not special-case sample values.",
                 LedgerKinds.ApiScenarioFailed =>
                     $"API scenario {S("scenario")} example {(doc.RootElement.TryGetProperty("example", out var ex) ? ex.ToString() : "")} ({S("title")}) failed: {S("message")}",
+                LedgerKinds.PropertyFailed =>
+                    $"Property {S("property")} of {e.Element} failed on integration at {S("commit")}: {S("message")}\nThe same request sent twice must answer the same status and body and leave the stored rows unchanged.",
                 LedgerKinds.CiFailed =>
                     $"CI check \"{S("check")}\" failed{(S("commit") is { Length: > 0 } c ? $" at {c}" : "")}. End of its log:\n{S("log")}",
                 LedgerKinds.TokenLintViolation =>

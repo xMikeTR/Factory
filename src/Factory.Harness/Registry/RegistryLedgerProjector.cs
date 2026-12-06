@@ -46,6 +46,7 @@ public static partial class RegistryLedgerProjector
         {
             if (e.Kind == LedgerKinds.NeedsDecision && NeedsDecision(e) is { } nd) rows.Add((e.Ts, nd));
             else if (e.Kind == LedgerKinds.Verify && e.Decision is not null && Check(e) is { } check) rows.Add((e.Ts, check));
+            else if (e.Kind == LedgerKinds.PropertyCheck && PropertyCheck(e) is { } property) rows.Add((e.Ts, property));
         }
         rows.AddRange(AcceptanceFailures(run, handover));
         rows.AddRange(UiResults(run, handover));
@@ -476,6 +477,37 @@ public static partial class RegistryLedgerProjector
             w.WriteString("source", "pipeline");
             if (Prop(p, "ms") is { ValueKind: JsonValueKind.Number } ms) w.WriteNumber("ms", ms.GetInt64());
             if (Prop(p, "exitCode") is { ValueKind: JsonValueKind.Number } code) w.WriteNumber("exit_code", code.GetInt32());
+        });
+    }
+
+    /// A generated property test's result as designc's element check: `{element, property, proof: code, commit}` and the command that ran it.
+    /// Only a pass or a fail is evidence (designc's `outcome` has no third value), so a could_not_run, or a row without the commit it ran at,
+    /// writes nothing. A fail carries the exit code, or the reason when the runner gave none (designc's `fail_needs_evidence`).
+    private static RegistryEvent? PropertyCheck(LedgerEvent e)
+    {
+        if (e.Element is null || e.Payload is null || e.Outcome is not ("passed" or "failed")) return null;
+        using var doc = TryParse(e.Payload);
+        if (doc is null) return null;
+        var p = doc.RootElement;
+        if (Prop(p, "property")?.GetString() is not { Length: > 0 } property || Prop(p, "commit")?.GetString() is not { Length: > 0 } commit
+            || Prop(p, "command")?.GetString() is not { Length: > 0 } command) return null;
+        var passed = e.Outcome == "passed";
+        return Row(Checks, "check", e, w =>
+        {
+            w.WriteString("element", e.Element);
+            w.WriteString("property", property);
+            w.WriteString("proof", "code");
+            w.WriteString("commit", commit);
+            w.WriteString("check", command);
+            w.WriteString("outcome", passed ? "pass" : "fail");
+            w.WriteString("source", "pipeline");
+            var hasCode = Prop(p, "exitCode") is { ValueKind: JsonValueKind.Number };
+            if (hasCode) w.WriteNumber("exit_code", Prop(p, "exitCode")!.Value.GetInt32());
+            if (!passed && !hasCode) w.WriteString("reason", Prop(p, "reason")?.GetString() is { Length: > 0 } reason ? reason : "the generated property test failed");
+        }, w =>
+        {
+            if (Prop(p, "test")?.GetString() is { Length: > 0 } test) w.WriteString("test", test);
+            if (Prop(p, "operation")?.GetString() is { Length: > 0 } operation) w.WriteString("operation", operation);
         });
     }
 

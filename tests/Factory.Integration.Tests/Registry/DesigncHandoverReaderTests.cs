@@ -24,6 +24,37 @@ public class DesigncHandoverReaderTests
 
     private static Task<Handover> Load(string dir) => new DesigncHandoverReader().LoadAsync(dir, Config, CancellationToken.None);
 
+    private static async Task<string> WithPropertyTests(string line)
+    {
+        var dir = FixtureCopy();
+        var manifest = Path.Combine(dir, "handover.yaml");
+        await File.WriteAllTextAsync(manifest, (await File.ReadAllTextAsync(manifest)).Replace("evals: {}\n", "evals: {}\n" + line + "\n"));
+        return dir;
+    }
+
+    /// E1/E2: `property_tests: [...]` is one flow line after `p_tests`; old handovers have none.
+    [Fact]
+    public async Task A_property_tests_line_is_read_and_an_old_handover_has_none()
+    {
+        Assert.Empty((await Load(FixtureCopy())).PropertyTests);
+        var h = await Load(await WithPropertyTests("property_tests: [{\"element\":\"Fares Platform/Bookings DB\",\"property\":\"idempotent\",\"operation\":\"createBooking\",\"key\":\"Idempotency-Key\"},{\"element\":\"Fares Platform/Escalation Worker\",\"property\":\"idempotent\",\"operation\":\"escalate\"}]"));
+        Assert.Equal([("Fares Platform/Bookings DB", "idempotent", "createBooking", "Idempotency-Key"), ("Fares Platform/Escalation Worker", "idempotent", "escalate", null)],
+            h.PropertyTests.Select(t => (t.Element, t.Property, t.Operation, t.Key is { } k ? k.Value : null)));
+        var back = Core.Core.ParseHandover(Core.Core.HandoverJson(h));
+        Assert.Equal(h.PropertyTests, back.PropertyTests);
+    }
+
+    [Fact]
+    public async Task A_property_test_for_an_unknown_element_or_a_bad_key_is_refused()
+    {
+        var unknown = await Assert.ThrowsAsync<FactoryRejectedException>(async () =>
+            await Load(await WithPropertyTests("property_tests: [{\"element\":\"Nope/Api\",\"property\":\"idempotent\",\"operation\":\"x\"}]")));
+        Assert.Contains("not an element", unknown.Message);
+        var bad = await Assert.ThrowsAsync<FactoryRejectedException>(async () =>
+            await Load(await WithPropertyTests("property_tests: [{\"element\":\"Fares Platform/Bookings DB\",\"property\":\"idempotent\",\"operation\":\"x\",\"key\":\"a b\"}]")));
+        Assert.Contains("not a header name", bad.Message);
+    }
+
     /// Designc copies scenarios/*.yaml into a handover (files: entry plus a `scenarios:` id list, `TODO` fitness entries included).
     /// The reader hashes it like any frozen file and ignores the list.
     [Fact]

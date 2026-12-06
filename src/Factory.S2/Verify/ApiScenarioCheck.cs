@@ -12,13 +12,15 @@ namespace Factory.S2.Verify;
 /// A failed example is an `api_scenario_failed` row per task of the serving element; each scenario gets an `api-scenario:<id>` verify row.
 /// The test project is the agent's: it must compile the generated folder, implement IScenarioAdapter, and reference a JUnit logger
 /// (the suite writes to $FACTORY_TEST_RESULTS, as every suite does); without results the check could not run, which is not a pass.
+/// Property tests (E2, `generated/contracts/properties`) run in the same `dotnet test` call: each gets a `property_check` row (the registry's
+/// element check, `proof: code`) and a failed one a `property_failed` row per task of its element and a failure line in the stage output.
 public sealed class ApiScenarioCheck(FactoryServices svc)
 {
     private const string Stage = "integration_verify";
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(30);
 
-    public static string Command(string project) =>
-        $"dotnet test \"{project}\" --filter \"{ApiScenarios.filter}\" --logger \"junit;LogFilePath=$PWD/{VerifyRunner.ResultsPath}\"";
+    public static string Command(string project, bool properties = false) =>
+        $"dotnet test \"{project}\" --filter \"{ApiScenarios.filter}{(properties ? "|" + PropertyTests.filter : "")}\" --logger \"junit;LogFilePath=$PWD/{VerifyRunner.ResultsPath}\"";
 
     private sealed record Item(ApiScenario Scenario, ElementInterface Serving, string Repo);
 
@@ -31,6 +33,12 @@ public sealed class ApiScenarioCheck(FactoryServices svc)
             if (Codegen.apiServing(handover, a) is { IsOk: true } ok && specs.TryGetValue(ok.ResultValue.Element, out var el))
                 items.Add(new Item(a, ok.ResultValue, FSharpOption<string>.get_IsSome(el.Repo) ? el.Repo.Value : "."));
         var taskList = tasks.ToList();
+        var (planned, skipped) = PropertyTests.plan(handover);
+        var props = planned.ToList();
+        // A property with no scenario example to take its request from is not generated: say so, so it is not mistaken for a pass.
+        foreach (var (test, reason) in skipped)
+            await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", Stage, LedgerKinds.PropertyCheck, Element: test.Element, Outcome: "could_not_run",
+                Payload: JsonSerializer.Serialize(new { property = test.Property, operation = test.Operation, reason })), ct);
 
         foreach (var group in items.GroupBy(i => i.Repo).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
@@ -40,16 +48,20 @@ public sealed class ApiScenarioCheck(FactoryServices svc)
             if (!Directory.Exists(Path.Combine(dir, ApiScenarios.folder))) continue;
             var commit = await git.HeadAsync(dir, ct);
             var name = svc.RepoGits.Count > 0 ? $"api-scenarios ({group.Key})" : "api-scenarios";
-            outcomes.Add(await RepoAsync(runId, name, dir, commit, group.ToList(), taskList, ct));
+            outcomes.Add(await RepoAsync(runId, name, dir, commit, group.ToList(), props.Where(p => p.Repo == group.Key).ToList(), taskList, ct));
         }
         return outcomes;
     }
 
-    private async Task<VerifyOutcome> RepoAsync(string runId, string name, string dir, string commit, List<Item> items, List<PlannedTask> tasks, CancellationToken ct)
+    private async Task<VerifyOutcome> RepoAsync(string runId, string name, string dir, string commit, List<Item> items, List<PropertyTests.Planned> props, List<PlannedTask> tasks, CancellationToken ct)
     {
         var failures = new List<(Item Item, int Example, string Title, string Kind, string Message)>();
+        var propFailures = new Dictionary<PropertyTests.Planned, string>();
+        var propRan = new HashSet<PropertyTests.Planned>();
+        var command = "";
         var ran = new HashSet<string>();
         string? couldNotRun = null;
+        string? couldNotRunProps = null;
         var tail = "";
         long ms = 0;
 
@@ -63,6 +75,7 @@ public sealed class ApiScenarioCheck(FactoryServices svc)
                 foreach (var e in i.Scenario.Examples.Where(e => FSharpOption<ApiRequest>.get_IsSome(e.Request)))
                     failures.Add((i, e.Index, e.Title, "seed", ApiScenarios.message(i.Scenario.Id, e.Index, e.Title, "wiring: " + wiring)));
             tail = "wiring: " + wiring;
+            couldNotRunProps = "wiring: " + wiring;
         }
         else
         {
@@ -72,7 +85,7 @@ public sealed class ApiScenarioCheck(FactoryServices svc)
             try
             {
                 await using var sandbox = await svc.Sandboxes.ForTeamAsync("integration", dir, ct);
-                var command = Command(projects[0]);
+                command = Command(projects[0], props.Count > 0);
                 var r = await sandbox.RunAsync(command, dir, Timeout,
                     new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId, ["FACTORY_TEST_RESULTS"] = VerifyRunner.ResultsPath }, ct);
                 ms = (long)r.Duration.TotalMilliseconds;
@@ -83,7 +96,18 @@ public sealed class ApiScenarioCheck(FactoryServices svc)
                     {
                         foreach (var c in XDocument.Parse(await File.ReadAllTextAsync(results, ct)).Descendants("testcase").Where(c => c.Element("skipped") is null))
                         {
-                            var parsed = ApiScenarios.parseDisplayName(c.Attribute("name")?.Value ?? "");
+                            var testName = c.Attribute("name")?.Value ?? "";
+                            var property = PropertyTests.parseDisplayName(testName);
+                            if (FSharpOption<Tuple<string, string>>.get_IsSome(property))
+                            {
+                                var hit = props.FirstOrDefault(p => p.Test.Operation == property.Value.Item1 && p.Test.Element == property.Value.Item2);
+                                if (hit is null) continue;
+                                propRan.Add(hit);
+                                if ((c.Element("failure") ?? c.Element("error")) is { } pf)
+                                    propFailures[hit] = (pf.Attribute("message")?.Value is { Length: > 0 } pm ? pm : pf.Value).Trim();
+                                continue;
+                            }
+                            var parsed = ApiScenarios.parseDisplayName(testName);
                             if (!FSharpOption<Tuple<string, int>>.get_IsSome(parsed)) continue;
                             var (id, index) = (parsed.Value.Item1, parsed.Value.Item2);
                             var item = items.FirstOrDefault(i => i.Scenario.Id == id);
@@ -101,7 +125,7 @@ public sealed class ApiScenarioCheck(FactoryServices svc)
                 }
                 else
                     couldNotRun = r.TimedOut ? "the generated API tests timed out" : "the generated API tests wrote no results (did the test project build, and does it reference a JUnit logger?)";
-                if (couldNotRun is null && r.ExitCode != 0 && failures.Count == 0 && ran.Count == 0)
+                if (couldNotRun is null && r.ExitCode != 0 && failures.Count == 0 && ran.Count == 0 && propRan.Count == 0)
                     couldNotRun = "no generated API test ran (does the test project compile " + ApiScenarios.folder + "/**?)";
             }
             finally
@@ -131,11 +155,35 @@ public sealed class ApiScenarioCheck(FactoryServices svc)
                 })), ct);
         }
 
-        if (failures.Count > 0)
+        // The property tests: a pass, a fail (blaming the tasks of the element) or could_not_run (never a pass).
+        var unran = new List<string>();
+        foreach (var p in props)
         {
-            var lines = failures.Select(f => $"API scenario {f.Item.Scenario.Id} example {f.Example} ({f.Title}) failed: {f.Message}");
+            var test = PropertyTests.displayName(p.Test.Operation, p.Test.Element);
+            var failed = propFailures.TryGetValue(p, out var message);
+            var code = failed ? 1 : propRan.Contains(p) ? 0 : 3;
+            var reason = failed ? message : code == 3 ? couldNotRunProps ?? couldNotRun ?? $"the generated property test did not run (does the test project compile {PropertyTests.folder}/**?)" : null;
+            if (code == 3) unran.Add($"property {test}: {reason}");
+            if (failed)
+                foreach (var t in tasks.Where(t => t.Elements.Any(e => e.Value == p.Test.Element)))
+                    await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", Stage, LedgerKinds.PropertyFailed, TaskId: t.Id.Value, Element: p.Test.Element, Outcome: "failed",
+                        Payload: JsonSerializer.Serialize(new { property = p.Test.Property, operation = p.Test.Operation, test, message, commit })), ct);
+            await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", Stage, LedgerKinds.PropertyCheck, Element: p.Test.Element, Outcome: code switch { 0 => "passed", 1 => "failed", _ => "could_not_run" },
+                Payload: JsonSerializer.Serialize(new
+                {
+                    property = p.Test.Property, operation = p.Test.Operation,
+                    key = FSharpOption<string>.get_IsSome(p.Test.Key) ? p.Test.Key.Value : null,
+                    test, command, commit, exitCode = code, reason,
+                })), ct);
+        }
+
+        if (failures.Count > 0 || propFailures.Count > 0)
+        {
+            var lines = failures.Select(f => $"API scenario {f.Item.Scenario.Id} example {f.Example} ({f.Title}) failed: {f.Message}")
+                .Concat(propFailures.Select(f => $"property {PropertyTests.displayName(f.Key.Test.Operation, f.Key.Test.Element)} failed: {f.Value}"));
             return new VerifyOutcome(name, 1, ms, string.Join("\n", lines));
         }
+        if (couldNotRun is null && unran.Count > 0) couldNotRun = string.Join("; ", unran);
         return couldNotRun is not null ? new VerifyOutcome(name, 3, ms, "could_not_run: " + couldNotRun + (tail.Length > 0 ? "\n" + tail : "")) : new VerifyOutcome(name, 0, ms, tail);
     }
 
