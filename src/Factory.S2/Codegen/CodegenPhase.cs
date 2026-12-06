@@ -99,7 +99,9 @@ public static class CodegenPhase
                 return new RunFinished(runId, "codegen_failed", detail);
             }
             var generatedRepos = list.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal);
-            foreach (var (repo, rel, text) in api.ResultValue.Select(f => (f.Item1, f.Item2, f.Item3)).Where(f => generatedRepos.Contains(f.Item1)))
+            // E2: the property tests (idempotent) are rendered the same way, from the handover's `property_tests` and the scenario rows.
+            var generated = api.ResultValue.Select(f => (f.Item1, f.Item2, f.Item3)).Concat(PropertyTests.files(handover).Select(f => (f.Item1, f.Item2, f.Item3)));
+            foreach (var (repo, rel, text) in generated.Where(f => generatedRepos.Contains(f.Item1)))
             {
                 var path = Path.Combine(work, Codegen.outPath(repo, rel));
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);

@@ -19,4 +19,12 @@ app.MapPost("/bookings", async (BookingRequest req, SurchargeClient surcharge, B
     if (booking.NeedsEscalation) await escalations.SendAsync(booking);
     return Results.Ok(booking);
 });
+// Idempotent: the same Idempotency-Key gets the first answer again (see Confirmations.cs).
+var confirmations = new Confirmations();
+app.MapPost("/bookings/confirm", async (HttpRequest request) =>
+{
+    using var reader = new StreamReader(request.Body);
+    var (status, body) = confirmations.Handle(request.Headers["Idempotency-Key"].FirstOrDefault(), await reader.ReadToEndAsync());
+    return Results.Text(body, "application/json", statusCode: status);
+});
 app.Run();

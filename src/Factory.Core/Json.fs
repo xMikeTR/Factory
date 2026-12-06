@@ -261,7 +261,14 @@ module Json =
                       Pack = str p eo "pack"
                       Name = str p eo "name"
                       Version = int p eo "version" 1
-                      Fields = collect (arr p eo "fields") (fun q f -> let fo = obj q f in str q fo "name", str q fo "type") }) })
+                      Fields = collect (arr p eo "fields") (fun q f -> let fo = obj q f in str q fo "name", str q fo "type") })
+              PropertyTests =
+                collect (arr "$" o "propertyTests") (fun p n ->
+                    let po = obj p n
+                    { Element = str p po "element"
+                      Property = str p po "property"
+                      Operation = str p po "operation"
+                      Key = optStr po "key" }) })
 
     // ---------- plan ----------
 
@@ -483,6 +490,13 @@ module Json =
                                   "version", JsonValue.Create e.Version
                                   "fields", JsonArray(e.Fields |> List.map (fun (n, t) -> node [ "name", JsonValue.Create n; "type", JsonValue.Create t ]) |> Array.ofList) ]
                        "entities", JsonArray(h.Entities |> List.map entity |> Array.ofList)
+                   if not h.PropertyTests.IsEmpty then
+                       let test (t: PropertyTest) =
+                           node [ "element", JsonValue.Create t.Element
+                                  "property", JsonValue.Create t.Property
+                                  "operation", JsonValue.Create t.Operation
+                                  match t.Key with Some k -> "key", JsonValue.Create k | None -> () ]
+                       "propertyTests", JsonArray(h.PropertyTests |> List.map test |> Array.ofList)
                    if not h.ApiContractTexts.IsEmpty then
                        "apiContractTexts", JsonArray(h.ApiContractTexts |> List.map (fun t -> node [ "path", JsonValue.Create t.Path; "sha256", JsonValue.Create t.Sha256; "text", JsonValue.Create t.Text ]) |> Array.ofList) ]
         root.ToJsonString(JsonSerializerOptions(WriteIndented = true))

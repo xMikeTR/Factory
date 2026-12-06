@@ -5,3 +5,12 @@ paths:
     get:
       operationId: listBookings
       responses: { "200": { description: ok } }
+  /bookings/confirm:
+    post:
+      operationId: confirmBooking
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { booking: { type: integer } } } } }
+      responses: { "200": { description: confirmed } }

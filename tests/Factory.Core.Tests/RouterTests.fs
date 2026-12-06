@@ -68,7 +68,8 @@ let private specHandover: Handover =
       ApiContractTexts = []
       Dependencies = None
       ApiScenarios = []
-      Entities = [] }
+      Entities = []
+      PropertyTests = [] }
 
 let private specConfig: TaskSpecConfig =
     { SmallMaxWrites = 4

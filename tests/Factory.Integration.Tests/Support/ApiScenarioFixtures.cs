@@ -29,6 +29,12 @@ public static class ApiScenarioFixtures
     public static EntityDef Order() =>
         new("orders/Order", "orders", "Order", 1, FsCore.ToList([Tuple.Create("ref", "string"), Tuple.Create("tag", "string")]));
 
+    /// The idempotent property of the serving element on tagOrders, with the `Idempotency-Key` header.
+    public static PropertyTest Idempotent() => new(Serving, "idempotent", "tagOrders", FSharpOption<string>.Some("Idempotency-Key"));
+
     public static Handover Shape(Handover b, bool withRequests = true) =>
         b.WithApiScenarios(Serving, Source, Yaml, [Scenario(withRequests)], [Order()]);
+
+    /// `Shape`, plus the idempotent property test (E2).
+    public static Handover ShapeWithProperty(Handover b) => TestMaps.WithPropertyTests(Shape(b), Serving, Source, Scenario(), Idempotent());
 }
