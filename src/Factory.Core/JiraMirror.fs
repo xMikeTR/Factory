@@ -18,11 +18,12 @@ type MirrorAction =
 module JiraMirror =
     let private jiraKey = Regex(@"^[A-Z][A-Z0-9]+-\d+$", RegexOptions.Compiled)
 
-    /// The issue an item mirrors to: a `jira` target's key, or a repo item whose requirement is a Jira key.
+    /// The issue an item mirrors to: the item's own `jira:` key, a `jira` target's key, or a repo item whose requirement is a Jira key.
     let key (item: WorkItem) : string option =
-        match item.Target with
-        | Target.Jira k -> Some k
-        | Target.Repo(Some req, _, _) when jiraKey.IsMatch req -> Some req
+        match item.Jira, item.Target with
+        | Some k, _ -> Some k
+        | None, Target.Jira k -> Some k
+        | None, Target.Repo(Some req, _, _) when jiraKey.IsMatch req -> Some req
         | _ -> None
 
     /// The Jira status a work state implies. Only three: the mirror does not invent workflow steps.

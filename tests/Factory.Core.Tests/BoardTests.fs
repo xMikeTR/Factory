@@ -7,7 +7,7 @@ let private item id deps writes =
     match
         WorkItem.create
             { Id = id; Requirement = Some "REQ-1"; Elements = [ id ]; Repo = None; Target = None
-              DependsOn = deps; Writes = writes; DoneWhen = [ "gate", "dotnet test" ] }
+              DependsOn = deps; Writes = writes; DoneWhen = [ "gate", "dotnet test" ]; Jira = None }
     with
     | Ok i -> i
     | Error es -> failwithf "%A" es
@@ -45,7 +45,7 @@ let tests: (string * (unit -> unit)) list =
               match
                   WorkItem.create
                       { Id = "W-R"; Requirement = None; Elements = []; Repo = None; Target = Some("document", "agreement summary")
-                        DependsOn = []; Writes = []; DoneWhen = [ "checklist", "numbers match the agreement" ] }
+                        DependsOn = []; Writes = []; DoneWhen = [ "checklist", "numbers match the agreement" ]; Jira = None }
               with
               | Ok i -> i
               | Error es -> failwithf "%A" es
@@ -59,7 +59,7 @@ let tests: (string * (unit -> unit)) list =
               match
                   WorkItem.create
                       { Id = "W-P"; Requirement = Some "REQ-1"; Elements = [ "W-P" ]; Repo = None; Target = None
-                        DependsOn = []; Writes = []; DoneWhen = [ "gate", "dotnet test"; "parity", "all" ] }
+                        DependsOn = []; Writes = []; DoneWhen = [ "gate", "dotnet test"; "parity", "all" ]; Jira = None }
               with
               | Ok i -> i
               | Error es -> failwithf "%A" es
@@ -78,7 +78,7 @@ let tests: (string * (unit -> unit)) list =
               match
                   WorkItem.create
                       { Id = "W-F"; Requirement = Some "REQ-1"; Elements = [ "W-F" ]; Repo = None; Target = None
-                        DependsOn = []; Writes = []; DoneWhen = [ "gate", "dotnet test"; "feature", "submit" ] }
+                        DependsOn = []; Writes = []; DoneWhen = [ "gate", "dotnet test"; "feature", "submit" ]; Jira = None }
               with
               | Ok i -> i
               | Error es -> failwithf "%A" es

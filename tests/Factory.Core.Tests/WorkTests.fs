@@ -6,7 +6,7 @@ open Factory.Core.Tests.Support
 let p = PathPattern.createOrFail
 let draft =
     { Id = "W-1"; Requirement = Some "REQ-031"; Elements = [ "Fares/Booking Form" ]; Repo = None; Target = None
-      DependsOn = []; Writes = [ "src/Bookings/**" ]; DoneWhen = [ "gate", "dotnet test" ] }
+      DependsOn = []; Writes = [ "src/Bookings/**" ]; DoneWhen = [ "gate", "dotnet test" ]; Jira = None }
 let docDraft = { draft with Requirement = None; Elements = []; Writes = []; Target = Some("document", "Q3 fares write-up"); DoneWhen = [ "checklist", "audience named" ] }
 
 let created d = match WorkItem.create d with Ok i -> i | Error es -> failwithf "%A" es
@@ -189,6 +189,21 @@ let tests: (string * (unit -> unit)) list =
           equal (Ok WorkState.Backlog) (WorkState.apply (WorkState.Ready at) (WorkEvent.Rechecked "element moved")) "ready"
           let ev = match Evidence.create repoItem facts with Ok e -> e | Error es -> failwithf "%A" es
           check (Result.isError (WorkState.apply (WorkState.Done ev) (WorkEvent.Rechecked "x"))) "done"
+      // ---------- jira key ----------
+      "jira key: optional, trimmed, format checked, never on a jira target", fun () ->
+          equal None (created draft).Jira "no jira stays none"
+          equal (Some "ABC-123") (created { draft with Jira = Some " ABC-123 " }).Jira "kept and trimmed"
+          for bad in [ "abc-123"; "ABC123"; "ABC-"; "1ABC-1"; "ABC-12345678901"; ""; "ABC-1 x" ] do
+              check (List.contains (BadJiraKey(bad.Trim())) (errorsOf { draft with Jira = Some bad })) $"bad {bad}"
+          check (List.contains JiraOnJiraTarget (errorsOf { docDraft with Target = Some("jira", "DEMO-7"); Jira = Some "ABC-1" })) "target jira + jira:"
+          equal [] (errorsOf { docDraft with Jira = Some "ABC-1" }) "a document item may have a ticket"
+          equal "W-1: a jira target is already the ticket; take jira: off this item." (WorkError.describe "W-1" JiraOnJiraTarget) "sentence"
+      "jira key: one ticket per work item, a jira target holds its key", fun () ->
+          let w id k = created { draft with Id = id; Jira = k }
+          equal [] (WorkItem.duplicateJira [ w "A" (Some "ABC-1"); w "B" (Some "ABC-2"); w "C" None; w "D" None ]) "distinct and none"
+          equal [ WorkItemId "B", "B: jira ABC-1 is already on A; one ticket per work item." ] (WorkItem.duplicateJira [ w "A" (Some "ABC-1"); w "B" (Some "ABC-1") ]) "duplicate names both"
+          let target = created { docDraft with Id = "T"; Target = Some("jira", "ABC-9") }
+          equal [ WorkItemId "B", "B: jira ABC-9 is already on T; one ticket per work item." ] (WorkItem.duplicateJira [ target; w "B" (Some "ABC-9") ]) "target holds"
       // ---------- conflicts, pull scheduler, re-check ----------
       "conflict: shared writes, shared element, same target; unrelated items do not", fun () ->
           let w id elements writes = created { draft with Id = id; Elements = elements; Writes = writes }

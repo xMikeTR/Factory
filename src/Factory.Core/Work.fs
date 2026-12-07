@@ -55,6 +55,8 @@ type WorkItem =
     { Id: WorkItemId
       Target: Target
       DependsOn: WorkItemId list
+      /// The one Jira issue this item mirrors to (optional; never on a `target: jira` item, which is the ticket itself).
+      Jira: string option
       /// Repo items only; empty otherwise.
       Writes: PathPattern list
       DoneWhen: NonEmptyList<Check> }
@@ -70,7 +72,9 @@ type WorkDraft =
       DependsOn: string list
       Writes: string list
       /// ("gate" | "checklist" | "review" | "judge" | "parity" | "feature", value)
-      DoneWhen: (string * string) list }
+      DoneWhen: (string * string) list
+      /// The optional `jira:` key, as written.
+      Jira: string option }
 
 type WorkError =
     | NoId
@@ -86,6 +90,8 @@ type WorkError =
     | RepoWithoutGate
     | ParityWithoutRepo
     | FeatureWithoutRepo of entry: int
+    | BadJiraKey of string
+    | JiraOnJiraTarget
 
 [<RequireQualifiedAccess>]
 module WorkError =
@@ -104,9 +110,29 @@ module WorkError =
         | RepoWithoutGate -> $"{id}: a repo item needs a gate in done_when (a command that passes at the commit)."
         | ParityWithoutRepo -> $"{id}: parity compares a commit of the new app with legacy, so only a repo item can name it in done_when."
         | FeatureWithoutRepo n -> $"{id}: done_when entry {n} (feature) is allowed only on a repo item: feature is judged at the commit that finished it."
+        | BadJiraKey k -> $"{id}: jira '{k}' is not a Jira key (like ABC-123)."
+        | JiraOnJiraTarget -> $"{id}: a jira target is already the ticket; take jira: off this item."
 
 [<RequireQualifiedAccess>]
 module WorkItem =
+    /// Same pattern as designc's `JIRA_KEY` (renderer/work.js).
+    let private jiraKeyFormat = System.Text.RegularExpressions.Regex(@"^[A-Z][A-Z0-9_]{0,30}-\d{1,10}$", System.Text.RegularExpressions.RegexOptions.Compiled)
+
+    /// The Jira key an item holds: its own `jira:`, or the key of a `target: jira` item.
+    let heldJira (i: WorkItem) = match i.Jira, i.Target with | Some k, _ -> Some k | None, Jira k -> Some k | _ -> None
+
+    /// One ticket per work item: for each key held by two items, a sentence naming both ids and the later item's id
+    /// (the one the registry leaves out). Items are taken in order.
+    let duplicateJira (items: WorkItem list) : (WorkItemId * string) list =
+        let step (seen: Map<string, WorkItemId>, out) (i: WorkItem) =
+            match heldJira i with
+            | None -> seen, out
+            | Some k ->
+                match Map.tryFind k seen with
+                | Some first -> seen, out @ [ i.Id, $"{i.Id.Value}: jira {k} is already on {first.Value}; one ticket per work item." ]
+                | None -> Map.add k i.Id seen, out
+        items |> List.fold step (Map.empty, []) |> snd
+
     /// The only door into WorkItem: every rule of designc's Work.validate that does not need the
     /// registry (requirement and dependency existence are checked where the registry is read).
     /// All errors are collected.
@@ -175,11 +201,19 @@ module WorkItem =
             if repo || not checkErr.IsEmpty then []
             else checks |> List.mapi (fun i c -> match c with Feature _ -> Some(FeatureWithoutRepo(i + 1)) | _ -> None) |> List.choose id
 
-        match idErr @ targetErr @ writeErr @ checkErr @ doneErr @ parityErr @ featureErr, target, checks with
+        let jiraErr =
+            match d.Jira |> Option.map (fun k -> k.Trim()) with
+            | None -> []
+            | Some k when not (jiraKeyFormat.IsMatch k) -> [ BadJiraKey k ]
+            | Some _ when (match d.Target with Some("jira", _) -> true | _ -> false) -> [ JiraOnJiraTarget ]
+            | Some _ -> []
+
+        match idErr @ targetErr @ jiraErr @ writeErr @ checkErr @ doneErr @ parityErr @ featureErr, target, checks with
         | [], Some t, c :: rest ->
             Ok { Id = WorkItemId(d.Id.Trim())
                  Target = t
                  DependsOn = d.DependsOn |> List.map WorkItemId
+                 Jira = d.Jira |> Option.map (fun k -> k.Trim())
                  Writes = writes
                  DoneWhen = { Head = c; Tail = rest } }
         | errors, _, _ -> Error errors

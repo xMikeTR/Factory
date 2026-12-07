@@ -50,6 +50,10 @@ public static class WorkRegistryReader
             var (item, own) = Check(d, requirements, ids, featureIds);
             if (item is null) problems.AddRange(own); else items.Add(item);
         }
+        // One ticket per work item: a later item holding a key an earlier one holds is left out, with the problem named.
+        var dupes = WorkItemModule.duplicateJira(ListModule.OfSeq(items)).ToList();
+        problems.AddRange(dupes.Select(x => x.Item2));
+        items.RemoveAll(i => dupes.Any(x => x.Item1.Equals(i.Id)));
         return new WorkRegistry(items, problems, await FactsAsync(registryPath, ct), await ParityScenariosAsync(registryPath, problems, ct), features);
     }
 
@@ -201,7 +205,8 @@ public static class WorkRegistryReader
             target,
             ListModule.OfSeq(Strings(m.GetValueOrDefault("depends_on"))),
             ListModule.OfSeq(Strings(m.GetValueOrDefault("writes"))),
-            ListModule.OfSeq(doneWhen));
+            ListModule.OfSeq(doneWhen),
+            Opt("jira"));
     }
 
     private static IEnumerable<string> Strings(object? v) =>

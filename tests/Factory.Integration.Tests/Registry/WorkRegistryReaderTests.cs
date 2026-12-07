@@ -40,6 +40,23 @@ public class WorkRegistryReaderTests
     }
 
     [Fact]
+    public async Task A_jira_key_is_read_and_a_second_item_with_the_same_key_is_left_out()
+    {
+        var root = Registry(new()
+        {
+            ["requirements/REQ-1.yaml"] = Requirement,
+            ["work/W-1.yaml"] = Work.Replace("id: W-1", "id: W-1\njira: ABC-123"),
+            ["work/W-2.yaml"] = Work.Replace("id: W-1", "id: W-2\njira: ABC-123").Replace("src/Form/**", "src/Other/**"),
+        });
+
+        var reg = await WorkRegistryReader.ReadAsync(root, CancellationToken.None);
+
+        var item = Assert.Single(reg.Items);
+        Assert.Equal("ABC-123", item.Jira.Value);
+        Assert.Equal(["W-2: jira ABC-123 is already on W-1; one ticket per work item."], reg.Problems);
+    }
+
+    [Fact]
     public async Task Problems_are_plain_sentences_and_the_item_is_left_out()
     {
         var root = Registry(new()

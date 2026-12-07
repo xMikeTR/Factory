@@ -7,7 +7,7 @@ let private item id =
     match
         WorkItem.create
             { Id = id; Requirement = Some "REQ-1"; Elements = [ "Fares/Form" ]; Repo = None; Target = None
-              DependsOn = []; Writes = [ "src/**" ]; DoneWhen = [ "gate", "dotnet test" ] }
+              DependsOn = []; Writes = [ "src/**" ]; DoneWhen = [ "gate", "dotnet test" ]; Jira = None }
     with
     | Ok i -> i
     | Error es -> failwithf "%A" es

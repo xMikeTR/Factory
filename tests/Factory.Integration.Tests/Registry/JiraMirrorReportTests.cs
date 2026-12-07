@@ -57,6 +57,34 @@ public class JiraMirrorReportTests
         Assert.Contains("In Progress", row);
     }
 
+    [Fact]
+    public async Task Dry_run_plans_the_items_own_jira_key_then_the_target_key_and_nothing_for_an_item_without_one()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "s2-jira-" + Guid.NewGuid().ToString("N"));
+        void Put(string rel, string text)
+        {
+            var p = Path.Combine(root, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, text);
+        }
+        // DEMO-9 is a Jira-style requirement id, so without `jira:` W-1 would mirror to it; its own key must win.
+        Put("requirements/DEMO-9.yaml", "id: DEMO-9\nelements:\n  - Fares/Form\n");
+        Put("requirements/fares-rules.yaml", "id: fares-rules\nelements:\n  - Fares/Rules\n");
+        Put("work/W-1.yaml", "id: W-1\njira: ABC-123\nrequirement: DEMO-9\nelements: [Fares/Form]\nwrites: [src/Form/**]\ndepends_on: []\ndone_when:\n  - gate: dotnet test\n");
+        Put("work/W-2.yaml", "id: W-2\ntarget:\n  jira: DEMO-7\ndepends_on: []\ndone_when:\n  - checklist: comment posted\n");
+        Put("work/W-3.yaml", "id: W-3\nrequirement: fares-rules\nelements: [Fares/Rules]\nwrites: [src/Rules/**]\ndepends_on: []\ndone_when:\n  - gate: dotnet test\n");
+
+        // A snapshot of issue statuses stands in for Jira: no live call.
+        var snapshot = new Dictionary<string, string> { ["ABC-123"] = "To Do", ["DEMO-7"] = "To Do", ["DEMO-9"] = "To Do" };
+        var plan = await JiraMirrorReport.PlanAsync(root, null, "main", snapshot, new Dictionary<string, string>(), default);
+
+        Assert.Empty(await Problems(root));
+        Assert.Equal(["ABC-123", "DEMO-7"], await JiraMirrorReport.KeysAsync(root, default));
+        Assert.Equal("ok     ABC-123\n  ok     DEMO-7", JiraMirrorReport.Render(plan).Trim().ReplaceLineEndings("\n"));
+    }
+
+    private static async Task<IReadOnlyList<string>> Problems(string root) => (await WorkRegistryReader.ReadAsync(root, default)).Problems;
+
     private static string Evidence() =>
         Pulled +
         """{"kind":"item_gate","item":"W-1","gate":"dotnet test","outcome":"fail","commit":"aaa1111","dirty":false,"ts":3}""" + "\n" +
