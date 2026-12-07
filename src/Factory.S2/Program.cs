@@ -19,6 +19,7 @@ using static Factory.S2.ServiceWiring;
 // factory-s2 validate --handover h.json --plan plan.json      deterministic, no agents, no git
 // factory-s2 dispatch --handover h.json --plan plan.json      prints teams and waves
 // factory-s2 run --handover <h.json | designc handover dir> --repo . [--registry ../registry] [--base main] [--run-id id] [--github | --azdo] [--since <previous run id>] [--repair <integration_failed run id> [--diagnose]]
+// factory-s2 unit drop <run id> <unit id> --repo . [--base main] [--github | --azdo]   ship a change without one unit: reverts its factory-unit commits on the change branch (new commits, newest first), re-runs the later units' gates, marks the unit "dropped" in the PR body, pushes (with a PR host) and records unit_dropped; refuses an unknown unit or a merged PR; exit 0 done, 1 refused
 // factory-s2 qa --repo . --run-id <id> [--base main]   follow-up QA: the run's protected tests, measured again, no author
 // factory-s2 digest --registry ../registry [--repo .] [--base main] [--last-look <epoch ms>] [--wip 3] [--notify-state <file>: print NOTIFY for new Needs/Failed rows only]   Needs decision / Failed a gate / Done / Waiting
 // factory-s2 pull-plan --registry ../registry [--repo .] [--base main] [--wip 3]   what the scheduler would pull now and why the rest waits (nothing is pulled)
@@ -194,6 +195,31 @@ try
                 ? new RunOutcome("no_result", "run ended without a result", 1)
                 : new RunOutcome(result.Status, result.Detail, result.Status switch { "merged" or "auto_merge_enabled" or "ready_for_review" => 0, "parked" => 3, _ => 1 });
             }, Ended);
+        }
+
+        case "unit":
+        {
+            var positional = args.Skip(1).Take(3).ToList();
+            if (positional.Count < 3 || positional[0] != "drop" || positional.Skip(1).Any(a => a.StartsWith("--")))
+            {
+                Console.Error.WriteLine("usage: factory-s2 unit drop <run id> <unit id> --repo . [--base main] [--github | --azdo]");
+                return 2;
+            }
+            var (runId, unitId) = (positional[1], positional[2]);
+            var settings = FactorySettings.FromEnvironment(Required(opts, "repo"), opts.GetValueOrDefault("registry"), opts.GetValueOrDefault("base"));
+            var host = PullRequestHost(opts, settings.RepoPath);
+            var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
+            var services = Services(settings, runId, env, host as IPullRequests ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+            var result = await UnitDrop.RunAsync(services, runId, unitId, host, push: host is not null, CancellationToken.None);
+            if (result.Refusal is not null) { Console.Error.WriteLine("refused: " + result.Refusal); return 1; }
+            Console.WriteLine(result.AlreadyDropped
+                ? $"unit {unitId} was already dropped from run {runId}"
+                : $"dropped unit {unitId} from run {runId}: reverted {result.Reverted.Count} commit{(result.Reverted.Count == 1 ? "" : "s")}{(result.Reverted.Count > 0 ? " (" + string.Join(", ", result.Reverted.Select(s => s[..Math.Min(10, s.Length)])) + ")" : "")}");
+            foreach (var g in result.Regated) Console.WriteLine($"  gate of {g.Unit}: {g.Outcome}{(g.Failure is null ? "" : " - " + g.Failure)}");
+            Console.WriteLine(result.PrUpdated ? "PR body updated" : "PR body not updated (no open PR the host can edit)");
+            Console.WriteLine(result.Pushed ? $"pushed {GitWorkspace.IntegrationBranch(runId)}" : "not pushed (no PR host: use --github or --azdo)");
+            return 0;
         }
 
         case "digest":

@@ -526,7 +526,8 @@ and the message names the missing relationship `From → To`.
   no wave holds two units. The integration branch is `change/<name>` (otherwise `factory/<run>/integration`), each
   commit carries a `factory-unit: <id>` trailer, a `unit_gate` ledger row (run ledger only, not projected to designc) is
   written when a unit's tasks end, and the PR is titled `[factory] change/<name>: N units` with a table of unit, Jira,
-  gates and outcome. Dropping a unit and shipping without it is not built yet.
+  gates and outcome. When a unit's gates fail the run ends awaiting a human (`parked`, exit 3) with the PR open and the unit marked
+  `failed: <why>`; see `factory-s2 unit drop` under the CLI to ship without it.
 - **`handover.json`** (`schemas/handover.schema.json`):
   - each element needs `codeAreas` and `risk`, which means `d.code` and `d.risk` on the elements
     in the model;
@@ -587,6 +588,12 @@ and the message names the missing relationship `From → To`.
 Keep the pre-commit checks under 3 s (`check_quality`) and run long suites in CI, so the run ends instead of waiting on them. When CI fails, record it against the run:
 
 ```
+# Change runs: a unit whose gates fail leaves the run parked. Hold is the default (do nothing).
+# To fix it, resume the same run (factory-s2 run --run-id <id>): the repair path works on the same branch.
+# To ship without it, drop it. Reverts the unit's `factory-unit: <unit>` commits newest first (git revert, no history
+# rewrite), re-runs the later units' gates, marks it "dropped" in the PR body, pushes and logs `unit_dropped`.
+# Refuses when the unit is not in the run, its PR is already merged, or a revert conflicts.
+factory-s2 unit drop <run-id> <unit-id>
 factory-s2 ci-report --repo . --run-id <id> --check "<CI check>" --log ci.log [--file a.cs,b.cs | --task T-001] [--commit <sha>]
 factory-s2 run --handover <handover> --repo . --repair <id>
 ```
