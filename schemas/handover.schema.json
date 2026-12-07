@@ -8,6 +8,26 @@
   "additionalProperties": false,
   "properties": {
     "id": { "type": "string" },
+    "change": { "type": "string", "pattern": "^[a-z0-9-]+$", "description": "a change handover: the change's name; the integration branch is change/<name>. Needs units" },
+    "units": {
+      "type": "array", "minItems": 1,
+      "description": "a change handover's units in build order; absent in a one-item handover (work_item stays the one-unit case)",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "order"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "enum": ["requirement", "item"] },
+          "order": { "type": "integer", "minimum": 1, "description": "unique across the units; unit N builds after unit N-1" },
+          "jira": { "type": "string" },
+          "requirements": { "type": "array", "items": { "type": "string" } },
+          "elements": { "type": "array", "items": { "type": "string" } },
+          "inScope": { "type": "array", "items": { "type": "string" } },
+          "touches": { "type": "array", "items": { "type": "string" }, "description": "elements the unit changes; the planner's tasks are assigned to units by these first" }
+        }
+      }
+    },
     "digest": { "type": "string", "description": "hash of the frozen package; plans must booking it" },
     "elements": {
       "type": "array",

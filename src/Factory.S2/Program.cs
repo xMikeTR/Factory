@@ -87,6 +87,12 @@ try
                     opts.GetValueOrDefault("base") ?? Environment.GetEnvironmentVariable("FACTORY_BASE_BRANCH") ?? "main",
                     CancellationToken.None) is { } created)
                 Console.WriteLine(created);
+            // A repair cuts from the failed run's integration branch, which is `change/<name>` for a change run: its stored handover says so.
+            if (repairOf is not null)
+            {
+                var stored = FactorySettings.FromEnvironment(Required(opts, "repo"), opts.GetValueOrDefault("registry"), null);
+                GitWorkspace.ChangeOf = id => ServiceWiring.ChangeNameOf(stored.HandoverCopyPath(id));
+            }
             var settings = FactorySettings.FromEnvironment(
                 Required(opts, "repo"), opts.GetValueOrDefault("registry"),
                 repairOf is null ? opts.GetValueOrDefault("base") : GitWorkspace.IntegrationBranch(repairOf));

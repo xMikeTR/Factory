@@ -555,7 +555,7 @@ internal sealed class TaskLoop(
         }
 
         var tests = (await svc.Git.ChangedPathsAsync(worktree, ct)).Where(p => task.TestWrites.Any(w => Core.Matches(w, p))).ToList();
-        await svc.Git.CommitPathsAsync(worktree, tests, $"{_taskId} (tests): {task.Title}\n\nfactory-run: {runId}\nfactory-team: {_teamId}", ct);
+        await svc.Git.CommitPathsAsync(worktree, tests, $"{_taskId} (tests): {task.Title}\n\n{Trailers}", ct);
         _lastFailures = null;
         // Back from a hand-back, a review or a stash check, the implementation is still on the worktree: verify it
         // before the Implementer gets a turn, which it would spend finding nothing to change.
@@ -942,8 +942,11 @@ internal sealed class TaskLoop(
         return outside;
     }
 
+    /// Commit trailers: the run and team, and `factory-unit: <id>` when the task builds one unit of a change (the unit's commits are found by it).
+    private string Trailers => $"factory-run: {runId}\nfactory-team: {_teamId}" + (task.Unit is { } unit ? $"\nfactory-unit: {unit.Value}" : "");
+
     private Task<bool> CommitAsync(CancellationToken ct) =>
-        svc.Git.CommitAllAsync(worktree, $"{_taskId}: {task.Title}\n\nfactory-run: {runId}\nfactory-team: {_teamId}", ct);
+        svc.Git.CommitAllAsync(worktree, $"{_taskId}: {task.Title}\n\n{Trailers}", ct);
 
     private ScopedWorkspace Workspace(TurnSignals signals, Factory.Harness.Sandbox.ICommandSandbox? sandbox, IEnumerable<PathPattern> writableAreas) =>
         Workspace(signals, sandbox, writableAreas.ToList());

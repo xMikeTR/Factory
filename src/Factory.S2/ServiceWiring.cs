@@ -24,6 +24,18 @@ public static class ServiceWiring
         new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), settings.RegistryPath,
         id => Factory.Harness.Registry.HandoverRef.From(Factory.Core.Core.ParseHandover(File.ReadAllText(settings.HandoverCopyPath(id)))), settings.TaskLimits);
 
+    /// The `change` a stored handover copy names (handover.json), or null: no file, no change, or one that does not read.
+    public static string? ChangeNameOf(string handoverCopyPath)
+    {
+        try
+        {
+            if (!File.Exists(handoverCopyPath)) return null;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(handoverCopyPath));
+            return doc.RootElement.TryGetProperty("change", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.String ? c.GetString() : null;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or IOException) { return null; }
+    }
+
     public static FactoryServices Services(FactorySettings settings, string runId, Dictionary<string, string> env, IPullRequests pullRequests,
         Func<string, string, IPullRequests>? repoPullRequests = null)
     {
@@ -62,6 +74,8 @@ public static class ServiceWiring
                 new HeuristicConfigurator(),
                 double.Parse(Environment.GetEnvironmentVariable("FACTORY_ROUTER_MIN_CONFIDENCE") ?? "0.7", System.Globalization.CultureInfo.InvariantCulture))
             : new HeuristicConfigurator();
+        // A change handover builds on `change/<name>`: the static branch name asks the run's stored handover copy for it.
+        GitWorkspace.ChangeOf = runId => ChangeNameOf(settings.HandoverCopyPath(runId));
         // A named repo gets its own workspace (own worktrees); the primary repo's is `git`, as in a single-repo run.
         var repoGits = (settings.Repos ?? new Dictionary<string, string>())
             .ToDictionary(r => r.Key, r => new GitWorkspace(r.Value, settings.StateDir, r.Key));

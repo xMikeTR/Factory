@@ -47,7 +47,7 @@ public sealed class ScenarioDockerTests : IDisposable
 
     private static PlannedTask Writer() =>
         new(TaskId.NewTaskId("T-1"), "title", "instructions", Core.ToList<ElementId>([]), Core.ToList([Plans.Pattern("src/BordereauxList.tsx")]), Core.ToList<PathPattern>([]),
-            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]));
+            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     private static string Tail = "";
 

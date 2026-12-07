@@ -80,6 +80,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var (scenarioTests, scenarioSkipped, apiScenarios, entities) = ScenarioTests(manifest, files, errors);
         var dependencies = Dependencies(manifest, files, elements, errors);
         var propertyTests = PropertyTests(manifest, elements, errors);
+        var (change, units) = Change(manifest, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -91,7 +92,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(vocabulary),
             Core.ToList(Relationships(resolved!.Value, elements)),
             Core.ToList(acceptanceSpecs),
-            Str(manifest, "work_item") is { } workItem ? FSharpOption<string>.Some(workItem) : FSharpOption<string>.None,
+            // A change handover has no `work_item`: readers that want one item take the first unit's id.
+            (Str(manifest, "work_item") ?? units.OrderBy(u => u.Order).ThenBy(u => u.Id, StringComparer.Ordinal).FirstOrDefault()?.Id) is { } workItem ? FSharpOption<string>.Some(workItem) : FSharpOption<string>.None,
             tokens,
             Str(manifest, "design_version") is { } version ? FSharpOption<string>.Some(version) : FSharpOption<string>.None,
             Core.ToList(criteria),
@@ -118,9 +120,46 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             dependencies,
             Core.ToList(apiScenarios),
             Core.ToList(entities),
-            Core.ToList(propertyTests));
+            Core.ToList(propertyTests),
+            change is null ? FSharpOption<string>.None : FSharpOption<string>.Some(change),
+            Core.ToList(units));
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
+    }
+
+    private static readonly string[] UnitKinds = ["requirement", "item"];
+
+    /// `change` and `units` (a change handover, designc C5): the change's name and its units in build order. Both are optional; a handover
+    /// with only `work_item` reads as before, with no units. The units are checked for shape here (a kind, a unique id and order); which
+    /// elements they name is not checked against the model, since a unit may list design elements that own no code.
+    private static (string? Change, List<HandoverUnit> Units) Change(Dictionary<string, object?> manifest, List<string> errors)
+    {
+        var change = Str(manifest, "change");
+        if (change is not null && !Regex.IsMatch(change, "^[a-z0-9-]+$")) { errors.Add($"handover.yaml: change '{change}' is not [a-z0-9-]+"); change = null; }
+        var units = new List<HandoverUnit>();
+        if (!manifest.ContainsKey("units"))
+        {
+            if (change is not null) errors.Add("handover.yaml: change needs units");
+            return (change, units);
+        }
+        foreach (var raw in List(manifest, "units"))
+        {
+            if (raw is not Dictionary<object, object?> u) { errors.Add("handover.yaml: every unit must be a mapping"); continue; }
+            string? S(string k) => u.GetValueOrDefault(k)?.ToString();
+            IEnumerable<string> L(string k) => (u.GetValueOrDefault(k) as List<object?> ?? []).Select(x => x?.ToString()).OfType<string>();
+            var id = S("id");
+            if (string.IsNullOrWhiteSpace(id)) { errors.Add("handover.yaml: every unit needs an id"); continue; }
+            var kind = S("kind");
+            if (kind is null || !UnitKinds.Contains(kind)) { errors.Add($"handover.yaml: unit {id}: kind '{kind}' is not requirement or item"); continue; }
+            if (!int.TryParse(S("order"), out var order) || order < 1) { errors.Add($"handover.yaml: unit {id}: order must be a whole number from 1"); continue; }
+            units.Add(new HandoverUnit(id, kind, order,
+                string.IsNullOrWhiteSpace(S("jira")) ? FSharpOption<string>.None : FSharpOption<string>.Some(S("jira")!),
+                Core.ToList(L("requirements")), Core.ToList(L("elements")), Core.ToList(L("in_scope")), Core.ToList(L("touches"))));
+        }
+        foreach (var g in units.GroupBy(u => u.Id).Where(g => g.Count() > 1)) errors.Add($"handover.yaml: unit {g.Key} is listed more than once");
+        foreach (var g in units.GroupBy(u => u.Order).Where(g => g.Count() > 1)) errors.Add($"handover.yaml: units {string.Join(", ", g.Select(u => u.Id))} share order {g.Key}");
+        if (units.Count == 0 && errors.Count == 0) errors.Add("handover.yaml: units is empty");
+        return (change, units);
     }
 
     /// `ui`: the derived ui.json (designc.handover.ui/1). Each text copy it names must be a frozen file whose sha256 matches, each

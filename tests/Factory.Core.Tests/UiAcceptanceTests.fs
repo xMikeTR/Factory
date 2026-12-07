@@ -8,7 +8,7 @@ let private el id name = { Id = ElementId id; Name = name; CodeAreas = [ p "src/
 let private elements = [ el "Fares/Booking Form" "Booking Form"; el "Fares/Booking API" "Booking API" ]
 let private task id els =
     { Id = TaskId id; Title = ""; Instructions = ""; Elements = els |> List.map ElementId; Writes = []; TestWrites = []
-      DependsOn = []; Covers = []; Verify = [] }
+      DependsOn = []; Covers = []; Verify = []; Unit = None }
 let private spec = "tests/acceptance/booking-form/AC-0107.spec.ts"
 let private frozen = [ { Path = spec; Hash = "aaaa" } ]
 let private failing = match FailingCheck.create spec with Ok f -> f | Error e -> failwith e

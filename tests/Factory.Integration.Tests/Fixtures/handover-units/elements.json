@@ -1,0 +1,114 @@
+{
+  "schema": "designc.handover.elements/1",
+  "elements": [
+    {
+      "id": "Traveller",
+      "name": "Traveller",
+      "kind": "person"
+    },
+    {
+      "id": "Weather Feed Vendor",
+      "name": "Weather Feed Vendor",
+      "kind": "softwareSystem"
+    },
+    {
+      "id": "Fares Platform",
+      "name": "Fares Platform",
+      "kind": "softwareSystem"
+    },
+    {
+      "id": "Fares Platform/Fares Portal",
+      "name": "Fares Portal",
+      "kind": "container",
+      "code": [
+        "src/Fares.Portal/**"
+      ],
+      "risk": "low"
+    },
+    {
+      "id": "Fares Platform/Fares API",
+      "name": "Fares API",
+      "kind": "container",
+      "code": [
+        "src/Fares.Api/**",
+        "tests/Fares.Api.Tests/**"
+      ],
+      "risk": "medium"
+    },
+    {
+      "id": "Fares Platform/Surcharge Engine",
+      "name": "Surcharge Engine",
+      "kind": "container",
+      "code": [
+        "src/Surcharge.Engine/**"
+      ],
+      "risk": "medium"
+    },
+    {
+      "id": "Fares Platform/Weather Feed Adapter",
+      "name": "Weather Feed Adapter",
+      "kind": "container",
+      "code": [
+        "src/WeatherFeed.Adapter/**"
+      ],
+      "risk": "medium"
+    },
+    {
+      "id": "Fares Platform/Escalation Worker",
+      "name": "Escalation Worker",
+      "kind": "container",
+      "code": [
+        "src/Escalation.Worker/**"
+      ],
+      "risk": "medium"
+    },
+    {
+      "id": "Fares Platform/Bookings DB",
+      "name": "Bookings DB",
+      "kind": "container",
+      "code": [
+        "src/Fares.Data/**",
+        "db/migrations/**",
+        "tests/Fares.Data.Tests/**"
+      ],
+      "risk": "high"
+    }
+  ],
+  "relationships": [
+    {
+      "from": "Traveller",
+      "to": "Fares Platform/Fares Portal"
+    },
+    {
+      "from": "Fares Platform/Fares Portal",
+      "to": "Fares Platform/Fares API"
+    },
+    {
+      "from": "Fares Platform/Fares API",
+      "to": "Fares Platform/Surcharge Engine"
+    },
+    {
+      "from": "Fares Platform/Fares API",
+      "to": "Fares Platform/Bookings DB"
+    },
+    {
+      "from": "Fares Platform/Fares API",
+      "to": "Fares Platform/Escalation Worker"
+    },
+    {
+      "from": "Fares Platform/Surcharge Engine",
+      "to": "Fares Platform/Weather Feed Adapter"
+    },
+    {
+      "from": "Fares Platform/Weather Feed Adapter",
+      "to": "Weather Feed Vendor"
+    },
+    {
+      "from": "Fares Platform/Escalation Worker",
+      "to": "Fares Platform/Bookings DB"
+    }
+  ],
+  "events": [
+    "eCommitted"
+  ]
+}

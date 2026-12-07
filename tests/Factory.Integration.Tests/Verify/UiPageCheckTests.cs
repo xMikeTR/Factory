@@ -38,7 +38,7 @@ public sealed class UiPageCheckTests : IDisposable
 
     private static PlannedTask Writer(string id, string path) =>
         new(TaskId.NewTaskId(id), "title", "instructions", Core.ToList<ElementId>([]), Core.ToList([Plans.Pattern(path)]), Core.ToList<PathPattern>([]),
-            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]));
+            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     private static Task<List<VerifyOutcome>> RunAsync(Seeded s, ISandboxFactory sandboxes, params PlannedTask[] tasks) =>
         new UiPageCheck(s.Ledger, sandboxes, UiPageCheck.DefaultCommand)

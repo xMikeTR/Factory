@@ -36,6 +36,8 @@ type PlanError =
     | PObserveCheckArity of TaskId * verifyName: string
     /// `! pobserve-check` passes on any failure (compile error, parse error, bad call), not only a violation.
     | NegatedPObserveCheck of TaskId * verifyName: string
+    /// A change handover has units, and none of them touches, names or scopes any element of this task.
+    | NoUnit of TaskId
 
 [<RequireQualifiedAccess>]
 module PlanError =
@@ -50,6 +52,7 @@ module PlanError =
         | NoAutomatedVerify t -> $"Task {t.Value} has no automated verify entry; manual checks alone cannot pass a task."
         | UnknownElement(t, e) -> $"Task {t.Value} references element '{e.Value}', which is not in the handover package."
         | OutOfScopeElement(t, e) -> $"Task {t.Value} references element '{e.Value}', which is context only in this work item. Link only the elements in scope."
+        | NoUnit t -> $"Task {t.Value} belongs to no unit of this change: none of the units touches, names or has in scope any of its elements. Link the task to the elements of one unit."
         | UnknownDependency(t, d) -> $"Task {t.Value} depends on {d.Value}, which does not exist."
         | DependencyCycle ids -> "Tasks depend on each other in a cycle: " + String.Join(" -> ", ids |> List.map (fun (TaskId v) -> v))
         | WriteOutsideElement(t, p) -> $"Task {t.Value} writes '{p.Value}', which is outside the code areas of its elements. Link the right element or narrow the path."
@@ -305,12 +308,15 @@ module PlanValidator =
 
     /// `knownRepos` is the repo names the run was given (--repo Name=path). Empty means "not checked": a single-repo run.
     let validateWithRepos (knownRepos: string list) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
-        let elements = handover.Elements |> List.map (fun e -> e.Id, e) |> Map.ofList
-        let decisions = handover.Decisions |> List.map (fun d -> d.Id, d) |> Map.ofList
-        let taskIds = plan.Tasks |> List.map (fun t -> t.Id) |> Set.ofList
+        match Units.apply handover plan with
+        | Error unclaimed -> Error(unclaimed |> List.map NoUnit)
+        | Ok plan ->
+            let elements = handover.Elements |> List.map (fun e -> e.Id, e) |> Map.ofList
+            let decisions = handover.Decisions |> List.map (fun d -> d.Id, d) |> Map.ofList
+            let taskIds = plan.Tasks |> List.map (fun t -> t.Id) |> Set.ofList
 
-        match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan with
-        | [] -> Ok(ValidatedPlan(plan, handover))
-        | errors -> Error errors
+            match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan with
+            | [] -> Ok(ValidatedPlan(plan, handover))
+            | errors -> Error errors
 
     let validate (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> = validateWithRepos [] handover plan

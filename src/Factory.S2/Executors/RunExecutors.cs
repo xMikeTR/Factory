@@ -48,6 +48,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
 
         var failed = results.Where(r => r.Status == TeamStatus.Failed).ToList();
         var blocked = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
+        if (blocked.Length == 0) await RecordUnitGatesAsync(runId, handover, plan.Plan.Tasks, svc.LoadDispatch(runId), index, failed.Select(f => f.TeamId).ToHashSet(), ct);
 
         if (failed.Count > 0)
         {
@@ -62,6 +63,28 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         else
         {
             await context.SendMessageAsync(new WaveCompleted(runId, index), cancellationToken: ct);
+        }
+    }
+
+    /// A change handover's gate per unit, at the end of the unit's tasks: a unit whose last task ran in this wave is `passed` when every
+    /// team holding its tasks passed, and `failed` when one of them failed. A unit that finished earlier already has its row.
+    private async Task RecordUnitGatesAsync(string runId, Handover handover, IEnumerable<PlannedTask> allTasks, DispatchPlan dispatch, int index, HashSet<string> failedTeams, CancellationToken ct)
+    {
+        if (handover.Units.IsEmpty) return;
+        var thisWave = dispatch.Waves[index].Teams;
+        var upTo = dispatch.Waves.Where(w => w.Index <= index).SelectMany(w => w.Teams).ToList();
+        foreach (var unit in Units.ordered(handover))
+        {
+            var tasks = allTasks.Where(t => t.Unit is { } u && u.Value == unit.Id).ToList();
+            if (tasks.Count == 0) continue;
+            var ran = upTo.Where(t => t.Tasks.Any(x => tasks.Any(y => y.Id == x.Id))).ToList();
+            var touchedNow = thisWave.Any(t => t.Tasks.Any(x => tasks.Any(y => y.Id == x.Id)));
+            if (!touchedNow) continue;
+            var failedHere = ran.Any(t => failedTeams.Contains(t.Id.Value));
+            var allRan = tasks.All(t => upTo.Any(team => team.Tasks.Any(x => x.Id == t.Id)));
+            if (!failedHere && !allRan) continue; // later waves still hold some of its tasks
+            await svc.LogAsync(runId, UnitReport.Stage, LedgerKinds.UnitGate, outcome: failedHere ? "failed" : "passed",
+                payload: UnitReport.Payload(unit, tasks), ct: ct);
         }
     }
 
@@ -502,7 +525,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var deferred = ManualChecks.Deferred(policy.Enforcement, manual);
 
         var branch = GitWorkspace.IntegrationBranch(msg.RunId);
-        var extras = await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken);
+        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken);
         IReadOnlyList<SplitMerge.RepoPr> prs = [];
         string url;
         if (svc.IsSplit)
@@ -510,7 +533,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             var order = SplitMerge.Order(svc.RepoGits.Keys);
             var note = "\n" + SplitMerge.MergeOrderNote(order, msg.RunId);
             prs = await SplitMerge.OpenAsync(order, msg.RunId, s.BaseBranch, svc.PullRequestsFor,
-                repo => $"[factory] {handover.Id}: {teams.Sum(t => t.Tasks.Length)} tasks ({repo})",
+                repo => $"{UnitReport.Title(handover, teams.Sum(t => t.Tasks.Length))} ({repo})",
                 repo => PullRequestBody(msg.RunId, handover, teams, verdict, deferred, lines, extras + note), cancellationToken,
                 push: repo => svc.PullRequestsFor(repo) is GhCliPullRequests or AzCliPullRequests ? svc.RepoGits[repo].PushAsync(branch, cancellationToken) : Task.CompletedTask);
             url = prs[0].Url;
@@ -519,7 +542,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         {
             if (svc.PullRequests is GhCliPullRequests or AzCliPullRequests) await svc.Git.PushAsync(branch, cancellationToken);
             url = await svc.PullRequests.EnsurePullRequestAsync(branch, s.BaseBranch,
-                $"[factory] {handover.Id}: {teams.Sum(t => t.Tasks.Length)} tasks", PullRequestBody(msg.RunId, handover, teams, verdict, deferred, lines, extras), cancellationToken);
+                UnitReport.Title(handover, teams.Sum(t => t.Tasks.Length)), PullRequestBody(msg.RunId, handover, teams, verdict, deferred, lines, extras), cancellationToken);
         }
 
         // Tiered mode on a PR host: allow-listed comments record manual checks and approvals.
@@ -637,6 +660,15 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             payload: JsonSerializer.Serialize(new { msg.ApprovedBy }), ct: cancellationToken);
         await context.SendMessageAsync(new RunFinished(msg.RunId, msg.Merged ? "merged" : "not_merged", msg.ApprovedBy ?? ""),
             cancellationToken: cancellationToken);
+    }
+
+    /// The per-unit table (a change handover only), from the unit_gate rows each unit left at the end of its tasks.
+    private async Task<string> UnitSectionAsync(string runId, Handover handover, CancellationToken ct)
+    {
+        if (handover.Units.IsEmpty) return "";
+        var rows = new List<LedgerEvent>();
+        await foreach (var e in svc.Ledger.ReadAsync(runId, ct)) if (e.Kind == LedgerKinds.UnitGate) rows.Add(e);
+        return "\n" + UnitReport.Section(handover, UnitReport.Gates(rows));
     }
 
     private async Task<string> QualitySectionAsync(string runId, CancellationToken ct)

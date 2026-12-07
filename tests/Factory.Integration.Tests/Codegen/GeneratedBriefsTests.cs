@@ -50,7 +50,7 @@ public sealed class GeneratedBriefsTests
     {
         var handover = await HandoverAsync();
         var t = Plans.Task("T-004");
-        var task = new PlannedTask(t.Id, t.Title, t.Instructions, FsCore.ToList([ElementId.NewElementId(Client)]), t.Writes, t.TestWrites, t.DependsOn, t.Covers, t.Verify);
+        var task = new PlannedTask(t.Id, t.Title, t.Instructions, FsCore.ToList([ElementId.NewElementId(Client)]), t.Writes, t.TestWrites, t.DependsOn, t.Covers, t.Verify, t.Unit);
         var text = Briefs.Task(handover, task, [], null, null, null, generated: Files).Stable;
         Assert.Contains("call `createFareQuotesClient(baseUrl).listQuotes(...)` from `generated/contracts/ts/FareQuotes/FareQuotes.client.ts`", text);
     }

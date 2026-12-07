@@ -61,7 +61,7 @@ public sealed class ScenarioCheckTests : IDisposable
 
     private static PlannedTask Writer(string id, string path) =>
         new(TaskId.NewTaskId(id), "title", "instructions", Core.ToList<ElementId>([]), Core.ToList([Plans.Pattern(path)]), Core.ToList<PathPattern>([]),
-            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]));
+            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     private static async Task<List<JsonElement>> RunAsync(Seeded s, string? report)
     {

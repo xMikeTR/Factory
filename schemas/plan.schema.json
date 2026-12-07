@@ -38,6 +38,7 @@
           },
           "dependsOn": { "type": "array", "items": { "type": "string" }, "default": [] },
           "covers": { "type": "array", "items": { "type": "string" }, "default": [] },
+          "unit": { "type": "string", "description": "set by the validator on a change handover: the unit the task builds; the planner does not write it" },
           "verify": {
             "type": "array", "minItems": 1,
             "items": {

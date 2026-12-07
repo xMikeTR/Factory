@@ -23,7 +23,7 @@ public sealed class UiRequestsDockerTests : IDisposable
 
     private static PlannedTask Writer(string id, string path) =>
         new(TaskId.NewTaskId(id), "title", "instructions", Core.ToList<ElementId>([]), Core.ToList([Plans.Pattern(path)]), Core.ToList<PathPattern>([]),
-            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]));
+            Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     /// Approved pictures, rendered once per test class instance in the runner image.
     internal static async Task<Dictionary<string, byte[]>> RenderApprovedAsync()

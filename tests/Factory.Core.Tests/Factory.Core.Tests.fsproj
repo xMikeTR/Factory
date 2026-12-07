@@ -37,6 +37,7 @@
     <Compile Include="CodegenTests.fs" />
     <Compile Include="ApiScenariosTests.fs" />
     <Compile Include="PropertyTestsTests.fs" />
+    <Compile Include="UnitsTests.fs" />
     <Compile Include="GeneratedBoundaryTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
