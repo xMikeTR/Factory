@@ -174,6 +174,21 @@ type PropertyTest =
       Operation: string
       Key: string option }
 
+/// One unit of a change handover (handover.yaml `units`): a requirement or a work item, built in `Order`. `Elements` are the
+/// design elements the unit is about, `InScope` the ones it may build, `Touches` the nodes it edits (from its landing changes).
+/// Element entries are element ids or names.
+type HandoverUnit =
+    { Id: string
+      /// "requirement" or "item".
+      Kind: string
+      Order: int
+      /// The item's `jira:`, or the requirement id when it is a Jira key.
+      Jira: string option
+      Requirements: string list
+      Elements: string list
+      InScope: string list
+      Touches: string list }
+
 type Handover =
     { Id: string
       Digest: string
@@ -229,7 +244,11 @@ type Handover =
       /// Entities the API scenarios' rows are keyed by (scenarios/2); empty when none.
       Entities: EntityDef list
       /// Property proofs to generate and run (handover.yaml `property_tests`); empty when the handover has none, and for older handover JSON.
-      PropertyTests: PropertyTest list }
+      PropertyTests: PropertyTest list
+      /// The change this handover sends (handover.yaml `change`); the code branch is `change/<name>`. None for a one-item or design handover.
+      Change: string option
+      /// The change's units in build order (handover.yaml `units`); empty for a one-item or design handover, where `WorkItem` is the one unit.
+      Units: HandoverUnit list }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 
@@ -268,7 +287,9 @@ type PlannedTask =
       TestWrites: PathPattern list
       DependsOn: TaskId list
       Covers: DecisionId list
-      Verify: VerifyEntry list }
+      Verify: VerifyEntry list
+      /// The handover unit (HandoverUnit.Id) this task builds; None unless the handover has units. Set by Units.assign when the plan is validated.
+      Unit: string option }
 
 type Plan =
     { HandoverId: string

@@ -517,6 +517,16 @@ and the message names the missing relationship `From → To`.
   `contracts.lock.json`): optional; `{elements:[{element, code, repo?, allows}]}` is the allow list
   the check above judges against, validated against `elements.json` on load. Without it the allow
   list comes from the model's relationships.
+- **`change` and `units`** in `handover.yaml` (a change handover; both optional, older handovers have neither and
+  read as before): `change: <name>` (`[a-z0-9-]+`) plus `units: [{id, kind: requirement|item, order, jira?,
+  requirements?, elements?, in_scope?, touches?}]`, with unique ids and unique orders from 1. `work_item` stays the
+  one-unit case; readers that want one item take the first unit's id. The plan validator tags each task with a unit
+  (a unit that `touches` the task's element, else `elements`, else `in_scope`; the earliest unit wins a tie; a task no unit
+  claims is refused) and makes unit N's tasks depend on unit N-1's last task, so the units build strictly in order and
+  no wave holds two units. The integration branch is `change/<name>` (otherwise `factory/<run>/integration`), each
+  commit carries a `factory-unit: <id>` trailer, a `unit_gate` ledger row (run ledger only, not projected to designc) is
+  written when a unit's tasks end, and the PR is titled `[factory] change/<name>: N units` with a table of unit, Jira,
+  gates and outcome. Dropping a unit and shipping without it is not built yet.
 - **`handover.json`** (`schemas/handover.schema.json`):
   - each element needs `codeAreas` and `risk`, which means `d.code` and `d.risk` on the elements
     in the model;

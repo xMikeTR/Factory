@@ -1,0 +1,68 @@
+using System.Text;
+using System.Text.Json;
+using Factory.Core;
+using Factory.Harness;
+
+namespace Factory.S2;
+
+/// What a change handover's units did in a run: the per-unit gate rows (ledger kind `unit_gate`) and the PR text built from them.
+/// A handover without units (a one-item or design handover) has no unit rows and keeps its single-run PR title and body.
+public static class UnitReport
+{
+    public const string Stage = "unit";
+
+    /// One unit's gate at the end of its tasks: how many tasks, how many verify checks, and whether they all held.
+    public sealed record UnitGate(string Unit, int Order, string Outcome, int Tasks, int Checks);
+
+    /// The `unit_gate` payload.
+    public static string Payload(HandoverUnit unit, IReadOnlyList<PlannedTask> tasks) =>
+        JsonSerializer.Serialize(new
+        {
+            unit = unit.Id, order = unit.Order, kind = unit.Kind, jira = unit.Jira?.Value,
+            tasks = tasks.Select(t => t.Id.Value).ToArray(), checks = tasks.Sum(t => t.Verify.Length),
+        });
+
+    /// `[factory] change/<name>: N units` for a change; otherwise `[factory] <handover>: N tasks`.
+    public static string Title(Handover handover, int taskCount) =>
+        handover.Change is { } change
+            ? $"[factory] {GitBranch(change.Value)}: {handover.Units.Length} unit{(handover.Units.Length == 1 ? "" : "s")}"
+            : $"[factory] {handover.Id}: {taskCount} tasks";
+
+    private static string GitBranch(string change) => Factory.S2.Git.GitWorkspace.ChangeBranch(change);
+
+    /// The latest gate row per unit.
+    public static IReadOnlyDictionary<string, UnitGate> Gates(IEnumerable<LedgerEvent> rows)
+    {
+        var gates = new Dictionary<string, UnitGate>();
+        foreach (var e in rows.Where(e => e is { Kind: LedgerKinds.UnitGate, Outcome: not null, Payload: not null }))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(e.Payload!);
+                var r = doc.RootElement;
+                var unit = r.GetProperty("unit").GetString()!;
+                gates[unit] = new UnitGate(unit, r.GetProperty("order").GetInt32(), e.Outcome!, r.GetProperty("tasks").GetArrayLength(), r.GetProperty("checks").GetInt32());
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { /* a row we did not write: ignore it */ }
+        }
+        return gates;
+    }
+
+    /// The per-unit table of the PR body: unit, Jira, gates, outcome; one row per unit in build order. Empty for a handover with no units.
+    public static string Section(Handover handover, IReadOnlyDictionary<string, UnitGate> gates)
+    {
+        if (handover.Units.IsEmpty) return "";
+        var sb = new StringBuilder();
+        sb.AppendLine($"### Units ({handover.Units.Length}, built in order)");
+        sb.AppendLine("| Unit | Jira | Gates | Outcome |").AppendLine("|---|---|---|---|");
+        foreach (var u in Units.ordered(handover))
+        {
+            var jira = u.Jira is { } j ? j.Value : "-";
+            if (gates.TryGetValue(u.Id, out var g))
+                sb.AppendLine($"| {u.Id} | {jira} | {g.Checks} verify checks over {g.Tasks} task{(g.Tasks == 1 ? "" : "s")} | {g.Outcome} |");
+            else
+                sb.AppendLine($"| {u.Id} | {jira} | - | not built |");
+        }
+        return sb.ToString();
+    }
+}

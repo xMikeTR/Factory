@@ -120,7 +120,7 @@ public sealed class ApiScenarioPhaseTests
         await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
         var files = CodegenPhase.GeneratedFiles(h.Services.Settings.RunDir(TeamHarness.RunId));
         var task = Plans.Task("T-004");
-        var serving = new PlannedTask(task.Id, task.Title, task.Instructions, Microsoft.FSharp.Collections.ListModule.OfSeq([ElementId.NewElementId(ApiScenarioFixtures.Serving)]), task.Writes, task.TestWrites, task.DependsOn, task.Covers, task.Verify);
+        var serving = new PlannedTask(task.Id, task.Title, task.Instructions, Microsoft.FSharp.Collections.ListModule.OfSeq([ElementId.NewElementId(ApiScenarioFixtures.Serving)]), task.Writes, task.TestWrites, task.DependsOn, task.Covers, task.Verify, task.Unit);
         var text = Briefs.Task(h.Handover, serving, [], null, null, null, generated: files).Stable;
         Assert.Contains("## Generated API tests (read-only; the Factory wrote them)", text);
         Assert.Contains("ORD-1-ts-01", text);

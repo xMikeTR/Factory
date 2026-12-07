@@ -68,7 +68,7 @@ public sealed class UiFeedbackTests : IDisposable
         var integration = await git.EnsureIntegrationAsync(TeamHarness.RunId, "main", default);
         await UiContractSeed.SeedAsync(git, TeamHarness.RunId, integration, handover, runDir, default);
         var task = new PlannedTask(TaskId.NewTaskId("T-1"), "t", "i", Core.ToList<ElementId>([]), Core.ToList([Plans.Pattern("src/BordereauxList.tsx")]),
-            Core.ToList<PathPattern>([]), Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]));
+            Core.ToList<PathPattern>([]), Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
         var outcomes = await new UiPageCheck(h.Services.Ledger, new Recorded(name, html), UiPageCheck.DefaultCommand, writesResult: false, runDir: runDir)
             .RunAsync(TeamHarness.RunId, handover, Core.ToList([task]), git, integration, TimeSpan.FromMinutes(1), default);
         Assert.Equal(1, Assert.Single(outcomes).ExitCode);

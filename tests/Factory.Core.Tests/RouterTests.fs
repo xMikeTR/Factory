@@ -69,7 +69,7 @@ let private specHandover: Handover =
       Dependencies = None
       ApiScenarios = []
       Entities = []
-      PropertyTests = [] }
+      PropertyTests = []; Change = None; Units = [] }
 
 let private specConfig: TaskSpecConfig =
     { SmallMaxWrites = 4
@@ -87,7 +87,7 @@ let private specTask (elements: string list) (writes: int) (testWrites: int) : P
       TestWrites = pats testWrites "tests/"
       DependsOn = []
       Covers = []
-      Verify = [] }
+      Verify = []; Unit = None }
 
 let tests: (string * (unit -> unit)) list =
     [ "router: default policy maps Low to Small, Medium and High to Standard", fun () ->

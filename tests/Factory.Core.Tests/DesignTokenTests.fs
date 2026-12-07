@@ -6,7 +6,7 @@ open Factory.Core.Tests.Support
 let private p = PathPattern.createOrFail
 let private task id writes =
     { Id = TaskId id; Title = ""; Instructions = ""; Elements = []; Writes = writes |> List.map p; TestWrites = []
-      DependsOn = []; Covers = []; Verify = [] }
+      DependsOn = []; Covers = []; Verify = []; Unit = None }
 
 let private json =
     """{ "font": { "$type": "dimension", "size": { "body": { "$value": "16px" }, "small": { "$value": "12px" } } },

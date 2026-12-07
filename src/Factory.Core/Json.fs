@@ -268,7 +268,19 @@ module Json =
                     { Element = str p po "element"
                       Property = str p po "property"
                       Operation = str p po "operation"
-                      Key = optStr po "key" }) })
+                      Key = optStr po "key" })
+              Change = optStr o "change"
+              Units =
+                collect (arr "$" o "units") (fun p n ->
+                    let uo = obj p n
+                    { Id = str p uo "id"
+                      Kind = str p uo "kind"
+                      Order = int p uo "order" 1
+                      Jira = optStr uo "jira"
+                      Requirements = strs p uo "requirements"
+                      Elements = strs p uo "elements"
+                      InScope = strs p uo "inScope"
+                      Touches = strs p uo "touches" }) })
 
     // ---------- plan ----------
 
@@ -300,7 +312,8 @@ module Json =
           TestWrites = strs path o "testWrites" |> List.map (pattern $"{path}.testWrites")
           DependsOn = strs path o "dependsOn" |> List.map TaskId
           Covers = strs path o "covers" |> List.map DecisionId
-          Verify = collect (arr path o "verify") decodeVerify }
+          Verify = collect (arr path o "verify") decodeVerify
+          Unit = optStr o "unit" }
 
     let parsePlan (text: string) : Result<Plan, string list> =
         run text (fun o ->
@@ -497,6 +510,18 @@ module Json =
                                   "operation", JsonValue.Create t.Operation
                                   match t.Key with Some k -> "key", JsonValue.Create k | None -> () ]
                        "propertyTests", JsonArray(h.PropertyTests |> List.map test |> Array.ofList)
+                   if h.Change.IsSome then "change", JsonValue.Create h.Change.Value
+                   if not h.Units.IsEmpty then
+                       let unitNode (u: HandoverUnit) =
+                           node [ "id", JsonValue.Create u.Id
+                                  "kind", JsonValue.Create u.Kind
+                                  "order", JsonValue.Create u.Order
+                                  match u.Jira with Some j -> "jira", JsonValue.Create j | None -> ()
+                                  "requirements", strArr u.Requirements
+                                  "elements", strArr u.Elements
+                                  "inScope", strArr u.InScope
+                                  "touches", strArr u.Touches ]
+                       "units", JsonArray(h.Units |> List.map unitNode |> Array.ofList)
                    if not h.ApiContractTexts.IsEmpty then
                        "apiContractTexts", JsonArray(h.ApiContractTexts |> List.map (fun t -> node [ "path", JsonValue.Create t.Path; "sha256", JsonValue.Create t.Sha256; "text", JsonValue.Create t.Text ]) |> Array.ofList) ]
         root.ToJsonString(JsonSerializerOptions(WriteIndented = true))

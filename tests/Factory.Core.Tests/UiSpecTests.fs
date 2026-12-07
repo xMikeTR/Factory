@@ -32,7 +32,7 @@ let private report =
 let private el id name = { Id = ElementId id; Name = name; CodeAreas = []; Risk = Low; InScope = true; Repo = None }
 let private tk id elements writes =
     { Id = TaskId id; Title = ""; Instructions = ""; Elements = elements |> List.map ElementId; Writes = writes |> List.map PathPattern.createOrFail
-      TestWrites = []; DependsOn = []; Covers = []; Verify = [] }
+      TestWrites = []; DependsOn = []; Covers = []; Verify = []; Unit = None }
 
 let tests : (string * (unit -> unit)) list =
     [ "ui blame: tasks that link the component's element or write its file", fun () ->

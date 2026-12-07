@@ -19,5 +19,5 @@ public static class Plans
     public static PlannedTask Covering(string id, string[] decisions, params VerifyEntry[] verify) =>
         new(TaskId.NewTaskId(id), "title", "instructions", Core.ToList([ElementId.NewElementId("Fares Platform/Bookings DB")]),
             Core.ToList([Pattern("src/Fares.Data/**")]), Core.ToList([Pattern("tests/Fares.Data.Tests/**")]), Core.ToList<TaskId>([]),
-            Core.ToList(decisions.Select(DecisionId.NewDecisionId)), Core.ToList(verify));
+            Core.ToList(decisions.Select(DecisionId.NewDecisionId)), Core.ToList(verify), Microsoft.FSharp.Core.FSharpOption<string>.None);
 }

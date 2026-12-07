@@ -65,7 +65,7 @@ let tests: (string * (unit -> unit)) list =
               check (l.Contains "no relationship A → B") $"names the rel: {l}"
       "allowed edges: a task's repo is the single repo of its elements", fun () ->
           let elements = [ el "a" "a/**" (Some "Api"); el "b" "b/**" (Some "Ui"); el "c" "c/**" None ]
-          let task els = { Id = TaskId "T"; Title = ""; Instructions = ""; Elements = els |> List.map ElementId; Writes = []; TestWrites = []; DependsOn = []; Covers = []; Verify = [] }
+          let task els = { Id = TaskId "T"; Title = ""; Instructions = ""; Elements = els |> List.map ElementId; Writes = []; TestWrites = []; DependsOn = []; Covers = []; Verify = []; Unit = None }
           equal (Some "Api") (AllowedEdges.taskRepo elements (task [ "a" ])) "one"
           equal None (AllowedEdges.taskRepo elements (task [ "a"; "b" ])) "two repos"
           equal None (AllowedEdges.taskRepo elements (task [ "c" ])) "none" ]

@@ -16,7 +16,7 @@ let private handover (tests: TestMap option) : Handover =
       Uncovered = []; ApiContracts = []; RequirementRisk = None; RequirementDataClass = None; Ui = []; Tests = tests
       ScenarioTests = []; ScenarioSkipped = []; Interfaces = []; ApiContractTexts = []; Dependencies = None; ApiScenarios = []
       Entities = []
-      PropertyTests = [] }
+      PropertyTests = []; Change = None; Units = [] }
 
 let private map: TestMap =
     { Elements =
@@ -31,7 +31,7 @@ let private fail el path = out (Probe.nameOf el path) 1 "expected 2 rows, got 0"
 
 let private task id (els: string list) covers instructions : PlannedTask =
     { Id = TaskId id; Title = ""; Instructions = instructions; Elements = els |> List.map ElementId; Writes = []; TestWrites = []
-      DependsOn = []; Covers = covers |> List.map DecisionId; Verify = [] }
+      DependsOn = []; Covers = covers |> List.map DecisionId; Verify = []; Unit = None }
 
 let private verdictOf el (ps: ElementProbe list) = (ps |> List.find (fun p -> p.Element = el)).Verdict
 

@@ -21,7 +21,14 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
     private readonly SemaphoreSlim _mergeLock = new(1, 1);
 
-    public static string IntegrationBranch(string runId) => $"factory/{runId}/integration";
+    /// The change a run builds (its handover's `change`), or null for a run that is not one. Set once by ServiceWiring from the run's
+    /// stored handover; the branch name is needed by static callers that only have the run id.
+    public static Func<string, string?> ChangeOf { get; set; } = _ => null;
+
+    /// `change/<name>` when the run's handover names a change (one branch and one PR per change), else `factory/{run}/integration`.
+    public static string IntegrationBranch(string runId) =>
+        ChangeOf(runId) is { Length: > 0 } change ? ChangeBranch(change) : $"factory/{runId}/integration";
+    public static string ChangeBranch(string change) => $"change/{change}";
     public static string TeamBranch(string runId, string teamId) => $"factory/{runId}/{teamId}";
 
     /// A brand-new project has no repository yet. A missing or empty folder becomes one, and a repository with no
@@ -108,6 +115,8 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         var branches = await GitAsync(repoPath, ct, "for-each-ref", "--format=%(refname:short)", $"refs/heads/factory/{runId}/");
         foreach (var branch in branches.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             await GitAsync(repoPath, ct, "branch", "-D", branch);
+        if (ChangeOf(runId) is not null && await BranchExistsAsync(IntegrationBranch(runId), ct))
+            await GitAsync(repoPath, ct, "branch", "-D", IntegrationBranch(runId)); // the change branch is this run's integration branch too
     }
 
     /// Build output: never a changed path, never committed, never work, even when a commit already tracks it.

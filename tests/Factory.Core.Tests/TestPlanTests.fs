@@ -7,7 +7,7 @@ let private t kind path cmd via : NamedTest = { Kind = kind; Path = path; Comman
 
 let private task (elements: string list) : PlannedTask =
     { Id = TaskId "T-1"; Title = ""; Instructions = ""; Elements = elements |> List.map ElementId; Writes = []; TestWrites = []
-      DependsOn = []; Covers = []; Verify = [] }
+      DependsOn = []; Covers = []; Verify = []; Unit = None }
 
 let private dotnet = t "dotnet" "tests/Api.Tests/Api.Tests.csproj" (Some "dotnet test tests/Api.Tests/Api.Tests.csproj") (Some "project-ref")
 let private vitest = t "vitest" "tests/format.test.ts" (Some "npx vitest run tests/format.test.ts") (Some "import")
