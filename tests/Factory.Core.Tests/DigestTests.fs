@@ -7,7 +7,7 @@ let private item id elements writes gates deps =
     match
         WorkItem.create
             { Id = id; Requirement = Some "REQ-1"; Elements = elements; Repo = None; Target = None
-              DependsOn = deps; Writes = writes; DoneWhen = gates |> List.map (fun g -> "gate", g) }
+              DependsOn = deps; Writes = writes; DoneWhen = gates |> List.map (fun g -> "gate", g); Jira = None }
     with
     | Ok i -> i
     | Error es -> failwithf "%A" es
