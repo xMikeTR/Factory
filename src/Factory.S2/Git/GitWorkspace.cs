@@ -384,6 +384,55 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return (lines, files);
     }
 
+    /// The trailer line a commit of one unit of a change carries (TeamRunner writes it).
+    public static string UnitTrailer(string unit) => $"factory-unit: {unit}";
+
+    /// The unit's commits on the integration branch that the base does not have, newest first. Merge commits are not the unit's, and a
+    /// commit some later commit already reverts ("This reverts commit <sha>") is not listed again, so a repeated drop finds nothing new.
+    public async Task<List<string>> UnitCommitsAsync(string runId, string baseBranch, string unit, CancellationToken ct)
+    {
+        var log = await GitAsync(IntegrationPath(runId), ct, "log", "--no-merges", "--format=%H%x1f%B%x1e", $"{baseBranch}..HEAD");
+        var commits = log.Output.Split('\u001e', StringSplitOptions.RemoveEmptyEntries)
+            .Select(c => c.Trim('\n', '\r', ' ').Split('\u001f', 2))
+            .Where(p => p.Length == 2)
+            .Select(p => (Sha: p[0].Trim(), Lines: p[1].Split('\n').Select(l => l.TrimEnd('\r')).ToList()))
+            .ToList();
+        var reverted = commits.SelectMany(c => c.Lines)
+            .Select(l => System.Text.RegularExpressions.Regex.Match(l, @"^This reverts commit ([0-9a-f]{7,40})"))
+            .Where(m => m.Success).Select(m => m.Groups[1].Value).ToList();
+        return commits.Where(c => c.Lines.Contains(UnitTrailer(unit)) && !reverted.Any(r => c.Sha.StartsWith(r, StringComparison.Ordinal)))
+            .Select(c => c.Sha).ToList();
+    }
+
+    /// True when the base branch already holds a commit of this run's unit: the change was merged (without a PR host that is how a merge shows).
+    public async Task<bool> UnitMergedAsync(string runId, string baseBranch, string unit, CancellationToken ct)
+    {
+        var r = await GitAsync(repoPath, ct, check: false, "log", baseBranch, "--all-match", "-F", "--grep", $"factory-run: {runId}", "--grep", UnitTrailer(unit), "--format=%H", "-n", "1");
+        return r.ExitCode == 0 && r.Output.Trim().Length > 0;
+    }
+
+    /// `git revert` of each commit in the order given (newest first) on the integration worktree: new commits, history untouched.
+    /// All or nothing: the first conflict aborts and puts the branch back where it was, and the conflicting sha is returned.
+    public async Task<(List<string> Reverted, string? Conflict)> RevertAsync(string runId, IReadOnlyList<string> shas, CancellationToken ct)
+    {
+        var integration = IntegrationPath(runId);
+        var start = (await GitAsync(integration, ct, "rev-parse", "HEAD")).Output.Trim();
+        var done = new List<string>();
+        foreach (var sha in shas)
+        {
+            var r = await GitAsync(integration, ct, check: false, "revert", "--no-edit", sha);
+            if (r.ExitCode == 0) { done.Add(sha); continue; }
+            await GitAsync(integration, ct, check: false, "revert", "--abort");
+            if (done.Count > 0) await GitAsync(integration, ct, "reset", "--hard", start); // only our own unpushed reverts
+            return ([], sha);
+        }
+        return (done, null);
+    }
+
+    /// Tracked files changed in the integration worktree (a revert needs it clean).
+    public async Task<bool> IntegrationDirtyAsync(string runId, CancellationToken ct) =>
+        (await GitAsync(IntegrationPath(runId), ct, "status", "--porcelain", "--untracked-files=no")).Output.Trim().Length > 0;
+
     public Task PushAsync(string branch, CancellationToken ct) =>
         GitAsync(repoPath, ct, "push", "--force-with-lease", "origin", branch);
 
