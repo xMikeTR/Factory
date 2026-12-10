@@ -63,6 +63,8 @@
               "high"
             ]
           },
+          "why": { "description": "d.why: free-text rationale for the element's design. Present only when declared; prose for the builder, never a rule.", "type": "string", "minLength": 1 },
+          "gaps": { "description": "Open model gaps on this element (gaps/*.yaml, status open): intent the design grammar could not express, so the builder must honour it by hand. Present only when there are open ones; prose, never a rule and never a gate clause.", "type": "array", "minItems": 1, "items": { "type": "object", "required": ["intent", "missing"], "additionalProperties": false, "properties": { "intent": { "type": "string", "description": "what must be true" }, "missing": { "type": "string", "description": "what the grammar lacks to say it" } } } },
           "in_scope": {
             "type": "boolean",
             "description": "Present only in a work-item freeze. True for an element the work item changes."

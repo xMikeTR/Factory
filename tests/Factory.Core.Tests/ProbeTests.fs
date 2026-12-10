@@ -4,7 +4,7 @@ open Factory.Core
 open Factory.Core.Tests.Support
 
 let private elem id inScope : ElementSpec =
-    { Id = ElementId id; Name = id; CodeAreas = []; Risk = Low; InScope = inScope; Repo = None; Why = None }
+    { Id = ElementId id; Name = id; CodeAreas = []; Risk = Low; InScope = inScope; Repo = None; Why = None; Gaps = [] }
 
 let private t path cmd : NamedTest = { Kind = "acceptance"; Path = path; Command = cmd; Via = None }
 

@@ -38,6 +38,7 @@ public static class Briefs
         {
             sb.AppendLine($"- {e.Name} (`{e.Id.Value}`), risk {e.Risk}");
             if (e.Why is { } why) sb.AppendLine($"  Why: {why.Value}");
+            foreach (var g in e.Gaps) sb.AppendLine($"  Must also hold (not in the model): {g.Intent}");
         }
 
         // The criteria about this task's elements; the frozen specs that judge them are not yours to change.

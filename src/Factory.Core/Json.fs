@@ -90,7 +90,10 @@ module Json =
           Risk = risk $"{path}.risk" (str path o "risk")
           InScope = inScope o
           Repo = optStr o "repo"
-          Why = optStr o "why" }
+          Why = optStr o "why"
+          Gaps =
+            arr path o "gaps"
+            |> List.map (fun (p, n) -> let g = obj p n in { Intent = str p g "intent"; Missing = str p g "missing" }) }
 
     let private decodeDecision path n =
         let o = obj path n
@@ -369,7 +372,9 @@ module Json =
                    "risk", JsonValue.Create(riskName e.Risk)
                    "inScope", JsonValue.Create e.InScope
                    match e.Repo with Some r -> "repo", JsonValue.Create r | None -> ()
-                   match e.Why with Some w -> "why", JsonValue.Create w | None -> () ]
+                   match e.Why with Some w -> "why", JsonValue.Create w | None -> ()
+                   if not e.Gaps.IsEmpty then
+                       "gaps", JsonArray(e.Gaps |> List.map (fun g -> node [ "intent", JsonValue.Create g.Intent; "missing", JsonValue.Create g.Missing ]) |> Array.ofList) ]
         let decision (d: BoundDecision) =
             node [ "id", JsonValue.Create d.Id.Value
                    "statement", JsonValue.Create d.Statement

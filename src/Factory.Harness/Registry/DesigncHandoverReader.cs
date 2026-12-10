@@ -508,7 +508,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
 
     /// One end of a typed relationship (/3 `interfaces`). `schema`/`fields` are not read: codegen reads the OpenAPI file.
     private sealed record InterfaceJson(string? Role, RelationshipJson? Rel, string? Kind, string? Id, string? Method, string? Path, string? File, string? Pack, string? Name, string? Version);
-    private sealed record ElementJson(string Id, string Name, string Kind, List<string>? Code, string? Risk, [property: JsonPropertyName("in_scope")] bool? InScope, string? Repo = null, List<InterfaceJson>? Interfaces = null, string? Why = null);
+    private sealed record ElementJson(string Id, string Name, string Kind, List<string>? Code, string? Risk, [property: JsonPropertyName("in_scope")] bool? InScope, string? Repo = null, List<InterfaceJson>? Interfaces = null, string? Why = null, List<GapJson>? Gaps = null);
+    private sealed record GapJson(string? Intent, string? Missing);
     private sealed record RelationshipJson(string From, string To);
     private sealed record ElementsJson(string? Schema, List<ElementJson>? Elements, List<RelationshipJson>? Relationships, List<string>? Events, List<string>? Reserved);
     private readonly record struct ResolvedModel(List<ElementJson> Elements, List<RelationshipJson> Relationships, List<string> Events, List<string> Reserved, List<ElementInterface> Interfaces);
@@ -579,7 +580,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                 var other => Fail<RiskLevel>($"element '{e.Name}': risk '{other}' is not low, medium or high"),
             };
             var areas = Patterns(e.Code, $"element '{e.Name}' code", errors);
-            if (risk is not null) specs.Add(new ElementSpec(ElementId.NewElementId(e.Id), e.Name, Core.ToList(areas), risk, e.InScope ?? true, string.IsNullOrWhiteSpace(e.Repo) ? FSharpOption<string>.None : FSharpOption<string>.Some(e.Repo), string.IsNullOrWhiteSpace(e.Why) ? FSharpOption<string>.None : FSharpOption<string>.Some(e.Why.Trim())));
+            if (risk is not null) specs.Add(new ElementSpec(ElementId.NewElementId(e.Id), e.Name, Core.ToList(areas), risk, e.InScope ?? true, string.IsNullOrWhiteSpace(e.Repo) ? FSharpOption<string>.None : FSharpOption<string>.Some(e.Repo), string.IsNullOrWhiteSpace(e.Why) ? FSharpOption<string>.None : FSharpOption<string>.Some(e.Why.Trim()),
+                Core.ToList((e.Gaps ?? []).Where(g => !string.IsNullOrWhiteSpace(g.Intent)).Select(g => new ElementGap(g.Intent!.Trim(), g.Missing?.Trim() ?? "")))));
         }
         return specs;
 

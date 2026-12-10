@@ -27,6 +27,9 @@ type RiskLevel =
 // ---------- handover package (System 1 -> System 2 contract) ----------
 
 /// A C4 element as System 2 sees it: where its code lives and how risky it is to change.
+/// An open model gap on an element (elements.json `gaps`): intent the design grammar cannot express yet, which the builder must still honour.
+type ElementGap = { Intent: string; Missing: string }
+
 /// CodeAreas and Risk come from the element's d.* properties in the model.
 type ElementSpec =
     { Id: ElementId
@@ -39,7 +42,9 @@ type ElementSpec =
       /// The repo the element's code lives in (designc `d.repo`, elements.json `repo`); None when the design declares no repos.
       Repo: string option
       /// The design rationale (elements.json `why`, free text); None when the designer wrote none. Shown to the builder.
-      Why: string option }
+      Why: string option
+      /// Open model gaps (elements.json `gaps`); empty when none. Shown to the builder as must-hold intent.
+      Gaps: ElementGap list }
 
 /// designc's hash16: two FNV-1a passes over the UTF-16 units, 16 hex. Fingerprints frozen files and names checks.
 [<RequireQualifiedAccess>]
