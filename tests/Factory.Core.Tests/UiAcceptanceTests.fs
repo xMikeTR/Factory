@@ -4,7 +4,7 @@ open Factory.Core
 open Factory.Core.Tests.Support
 
 let private p = PathPattern.createOrFail
-let private el id name = { Id = ElementId id; Name = name; CodeAreas = [ p "src/**" ]; Risk = Low; InScope = true; Repo = None; Why = None }
+let private el id name = { Id = ElementId id; Name = name; CodeAreas = [ p "src/**" ]; Risk = Low; InScope = true; Repo = None; Why = None; Gaps = [] }
 let private elements = [ el "Fares/Booking Form" "Booking Form"; el "Fares/Booking API" "Booking API" ]
 let private task id els =
     { Id = TaskId id; Title = ""; Instructions = ""; Elements = els |> List.map ElementId; Writes = []; TestWrites = []

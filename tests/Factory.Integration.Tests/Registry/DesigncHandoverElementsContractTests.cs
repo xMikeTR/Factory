@@ -306,4 +306,33 @@ public class DesigncHandoverElementsContractTests
         Assert.Contains($"  Why: {Why}", brief);
         Assert.Single(brief.Split('\n'), l => l.TrimStart().StartsWith("Why: ", StringComparison.Ordinal));
     }
+
+    private const string Gap1 = "an order total never goes negative";
+    private const string Gap2 = "retries stop after five attempts";
+
+    private static string WithGaps(string t)
+    {
+        var at = t.IndexOf("\"risk\": \"low\",", StringComparison.Ordinal);
+        return t.Insert(at, $"\"gaps\": [{{\"intent\": \"{Gap1}\", \"missing\": \"no numeric range\"}}, {{\"intent\": \"{Gap2}\", \"missing\": \"no retry policy\"}}],\n      ");
+    }
+
+    [Fact]
+    public async Task Element_gaps_are_read_survive_the_frozen_handover_and_are_empty_when_not_declared()
+    {
+        var h = await LoadElements3(WithGaps);
+        Assert.Equal([(Gap1, "no numeric range"), (Gap2, "no retry policy")], h.Elements.First().Gaps.Select(g => (g.Intent, g.Missing)));
+        Assert.All(h.Elements.Skip(1), e => Assert.Empty(e.Gaps));
+        Assert.Equal(h.Elements.Select(e => e.Gaps), FactoryCore.ParseHandover(FactoryCore.HandoverJson(h)).Elements.Select(e => e.Gaps));
+    }
+
+    [Fact]
+    public async Task The_builder_brief_shows_one_must_also_hold_line_per_gap_and_none_for_an_element_without()
+    {
+        var h = await LoadElements3(WithGaps);
+        var task = h.Elements.Take(2).Select(e => e.Id).ToArray();
+        var brief = Factory.S2.Teams.Briefs.Task(h, Task("T-1", task), [], null, null, null).Text;
+        Assert.Contains($"  Must also hold (not in the model): {Gap1}", brief);
+        Assert.Contains($"  Must also hold (not in the model): {Gap2}", brief);
+        Assert.Equal(2, brief.Split('\n').Count(l => l.TrimStart().StartsWith("Must also hold", StringComparison.Ordinal)));
+    }
 }
