@@ -275,4 +275,35 @@ public class DesigncHandoverElementsContractTests
         var h = await LoadWithContracts("contracts: {\"agents\":{\"Q/Booking Bot\":\"contracts/booking-bot.yaml\"}}\n", TwoAgents);
         Factory.S2.CliOptions.RequireContracts(h, "require", new StringWriter());
     }
+
+    private const string Why = "save is optimistic, retry on 409; chosen by the user";
+
+    [Fact]
+    public async Task An_element_why_is_read_survives_the_frozen_handover_and_is_absent_when_not_declared()
+    {
+        var h = await LoadElements3(ReplaceFirst);
+        Assert.Equal(Why, h.Elements.First().Why.Value);
+        Assert.All(h.Elements.Skip(1), e => Assert.True(Microsoft.FSharp.Core.FSharpOption<string>.get_IsNone(e.Why)));
+        Assert.Equal(h.Elements.Select(e => e.Why), FactoryCore.ParseHandover(FactoryCore.HandoverJson(h)).Elements.Select(e => e.Why));
+    }
+
+    private static string ReplaceFirst(string t)
+    {
+        var at = t.IndexOf("\"risk\": \"low\",", StringComparison.Ordinal);
+        return t.Insert(at, $"\"why\": \"{Why}\",\n      ");
+    }
+
+    private static PlannedTask Task(string id, ElementId[] elements) =>
+        new(TaskId.NewTaskId(id), "title", "instructions", FactoryCore.ToList(elements), FactoryCore.ToList<PathPattern>([]), FactoryCore.ToList<PathPattern>([]),
+            FactoryCore.ToList<TaskId>([]), FactoryCore.ToList<DecisionId>([]), FactoryCore.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
+
+    [Fact]
+    public async Task The_builder_brief_shows_an_elements_why_as_one_line_and_nothing_for_an_element_without_one()
+    {
+        var h = await LoadElements3(ReplaceFirst);
+        var task = h.Elements.Take(2).Select(e => e.Id).ToArray();
+        var brief = Factory.S2.Teams.Briefs.Task(h, Task("T-1", task), [], null, null, null).Text;
+        Assert.Contains($"  Why: {Why}", brief);
+        Assert.Single(brief.Split('\n'), l => l.TrimStart().StartsWith("Why: ", StringComparison.Ordinal));
+    }
 }

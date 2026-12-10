@@ -89,7 +89,8 @@ module Json =
           CodeAreas = strs path o "codeAreas" |> List.map (pattern $"{path}.codeAreas")
           Risk = risk $"{path}.risk" (str path o "risk")
           InScope = inScope o
-          Repo = optStr o "repo" }
+          Repo = optStr o "repo"
+          Why = optStr o "why" }
 
     let private decodeDecision path n =
         let o = obj path n
@@ -367,7 +368,8 @@ module Json =
                    "codeAreas", strArr (e.CodeAreas |> List.map (fun p -> p.Value))
                    "risk", JsonValue.Create(riskName e.Risk)
                    "inScope", JsonValue.Create e.InScope
-                   match e.Repo with Some r -> "repo", JsonValue.Create r | None -> () ]
+                   match e.Repo with Some r -> "repo", JsonValue.Create r | None -> ()
+                   match e.Why with Some w -> "why", JsonValue.Create w | None -> () ]
         let decision (d: BoundDecision) =
             node [ "id", JsonValue.Create d.Id.Value
                    "statement", JsonValue.Create d.Statement

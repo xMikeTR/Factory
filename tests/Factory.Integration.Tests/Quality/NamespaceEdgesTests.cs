@@ -75,7 +75,8 @@ public class NamespaceEdgesTests
 
     private static ElementSpec El(string id, string area, string? repo = null) =>
         new(ElementId.NewElementId(id), id, FsCore.ToList([PathPatternModule.createOrFail(area)]), RiskLevel.Low, true,
-            repo is null ? Microsoft.FSharp.Core.FSharpOption<string>.None : Microsoft.FSharp.Core.FSharpOption<string>.Some(repo));
+            repo is null ? Microsoft.FSharp.Core.FSharpOption<string>.None : Microsoft.FSharp.Core.FSharpOption<string>.Some(repo),
+            Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     private static async Task<Handover> TwoElements(string? harnessRepo = null)
     {

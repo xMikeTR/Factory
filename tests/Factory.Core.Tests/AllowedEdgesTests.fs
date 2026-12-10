@@ -10,7 +10,7 @@ let private baseHandover =
     | Error es -> failwithf "%A" es
 
 let private el id area repo =
-    { Id = ElementId id; Name = id; CodeAreas = [ PathPattern.createOrFail area ]; Risk = Low; InScope = true; Repo = repo }
+    { Id = ElementId id; Name = id; CodeAreas = [ PathPattern.createOrFail area ]; Risk = Low; InScope = true; Repo = repo; Why = None }
 let private edge a b = { Source = a; Target = b }
 let private rel a b = { From = ElementId a; To = ElementId b }
 let private handover elements rels deps = { baseHandover with Elements = elements; Relationships = rels; Dependencies = deps }

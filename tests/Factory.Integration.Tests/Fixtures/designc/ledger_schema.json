@@ -206,6 +206,56 @@
       "types": {},
       "rules": []
     },
+    "change_reviewed": {
+      "stream": "designc.jsonl",
+      "required": [
+        "change",
+        "by",
+        "commit",
+        "findings"
+      ],
+      "optional": [],
+      "enums": {},
+      "types": {
+        "change": "string",
+        "by": "string",
+        "commit": "string",
+        "findings": "array"
+      },
+      "rules": []
+    },
+    "change_sent": {
+      "stream": "designc.jsonl",
+      "required": [
+        "change",
+        "handover",
+        "merge_commit"
+      ],
+      "optional": [],
+      "enums": {},
+      "types": {
+        "change": "string",
+        "handover": "string",
+        "merge_commit": "string"
+      },
+      "rules": []
+    },
+    "change_started": {
+      "stream": "designc.jsonl",
+      "required": [
+        "change",
+        "base",
+        "commit"
+      ],
+      "optional": [],
+      "enums": {},
+      "types": {
+        "change": "string",
+        "base": "string",
+        "commit": "string"
+      },
+      "rules": []
+    },
     "check": {
       "stream": "checks.jsonl",
       "required": [
@@ -579,13 +629,17 @@
       "optional": [
         "commit",
         "dirty",
-        "item"
+        "item",
+        "change",
+        "units"
       ],
       "enums": {},
       "types": {
         "commit": "string|null",
         "dirty": "boolean",
-        "item": "string"
+        "item": "string",
+        "change": "string",
+        "units": "array"
       },
       "rules": []
     },
@@ -870,6 +924,24 @@
       "rules": [
         "ref_shape"
       ]
+    },
+    "parity_divergence": {
+      "stream": "designc.jsonl",
+      "required": [
+        "scenario",
+        "requirement",
+        "reason",
+        "by"
+      ],
+      "optional": [],
+      "enums": {},
+      "types": {
+        "scenario": "string",
+        "requirement": "string",
+        "reason": "string",
+        "by": "string"
+      },
+      "rules": []
     },
     "parity_result": {
       "stream": "pipeline.jsonl",
