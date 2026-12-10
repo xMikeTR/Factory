@@ -37,7 +37,9 @@ type ElementSpec =
       /// never linked by a task and never written. True for every element of a design handover.
       InScope: bool
       /// The repo the element's code lives in (designc `d.repo`, elements.json `repo`); None when the design declares no repos.
-      Repo: string option }
+      Repo: string option
+      /// The design rationale (elements.json `why`, free text); None when the designer wrote none. Shown to the builder.
+      Why: string option }
 
 /// designc's hash16: two FNV-1a passes over the UTF-16 units, 16 hex. Fingerprints frozen files and names checks.
 [<RequireQualifiedAccess>]

@@ -34,7 +34,11 @@ public static class Briefs
         sb.AppendLine($"# Task {task.Id.Value}: {task.Title}").AppendLine().AppendLine(task.Instructions).AppendLine();
 
         sb.AppendLine("## Elements");
-        foreach (var e in elements) sb.AppendLine($"- {e.Name} (`{e.Id.Value}`), risk {e.Risk}");
+        foreach (var e in elements)
+        {
+            sb.AppendLine($"- {e.Name} (`{e.Id.Value}`), risk {e.Risk}");
+            if (e.Why is { } why) sb.AppendLine($"  Why: {why.Value}");
+        }
 
         // The criteria about this task's elements; the frozen specs that judge them are not yours to change.
         var criteria = handover.AcceptanceCriteria
