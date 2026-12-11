@@ -25,7 +25,7 @@ public static class RegistryProgress
 /// is best effort and never fails the run (no registry folder, or no handover copy yet, projects nothing).
 public sealed class RegistryProgressLedger(ILedger inner, string registryPath, Func<string, HandoverRef> handover, Factory.Core.Limits limits) : ILedger
 {
-    private static readonly HashSet<string> Progress = [LedgerKinds.RunStarted, LedgerKinds.TaskEvent, LedgerKinds.Run, LedgerKinds.RunAborted];
+    private static readonly HashSet<string> Progress = [LedgerKinds.RunStarted, LedgerKinds.RunStage, LedgerKinds.TaskEvent, LedgerKinds.Run, LedgerKinds.RunAborted];
 
     public async ValueTask AppendAsync(LedgerEvent e, CancellationToken ct = default)
     {

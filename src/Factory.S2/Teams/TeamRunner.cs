@@ -71,6 +71,7 @@ internal sealed class TaskLoop(
     private readonly string _taskId = task.Id.Value;
     private readonly Limits _limits = svc.Settings.TaskLimits;
 
+    private string? _stage; // the last stage this loop reported, so a stage is reported once per change
     private string? _approachNote;
     private Selection? _selection; // frozen at the approach turn; contents are read fresh each turn
     private string? _lastFailures;
@@ -123,6 +124,9 @@ internal sealed class TaskLoop(
 
         (_approachNote, _selection) = await LastApproachAsync(ct);
         var answerUsed = false;
+        // "task 3 of 7" counts the whole plan; a run with no stored plan (a bare team) counts its own team.
+        var planTasks = File.Exists(svc.Settings.PlanPath(runId)) ? svc.LoadValidatedPlan(runId).Plan.Tasks.ToList() : team.Tasks.ToList();
+        var position = Math.Max(planTasks.FindIndex(t => t.Id.Value == _taskId), 0) + 1;
 
         while (true)
         {
@@ -179,14 +183,17 @@ internal sealed class TaskLoop(
                             parked.Value.Options.Select(o => new OfferedOption(o.Id, o.Summary, o.Consequence)).ToArray(), parked.Value.Recommended?.Value));
 
                 case TaskState.Reviewing rv:
+                    await StageOnceAsync("review", $"reviewing task {position} of {planTasks.Count}", position, planTasks.Count, ct);
                     state = await ReviewAsync(state, rv.Item1, ct);
                     break;
 
                 case TaskState.Verifying v:
+                    await StageOnceAsync("building", $"building task {position} of {planTasks.Count}", position, planTasks.Count, ct);
                     state = await VerifyingAsync(state, v.Item1, span, ct);
                     break;
 
                 case TaskState.Ready r:
+                    await StageOnceAsync("building", $"building task {position} of {planTasks.Count}", position, planTasks.Count, ct);
                     state = await NextTurnAsync(state, r.Item1, r.Item2, ct);
                     break;
 
@@ -194,6 +201,13 @@ internal sealed class TaskLoop(
                     throw new InvalidOperationException($"unknown task state {state}");
             }
         }
+    }
+
+    private async Task StageOnceAsync(string stage, string detail, int index, int total, CancellationToken ct)
+    {
+        if (_stage == stage) return;
+        _stage = stage;
+        await svc.StageAsync(runId, stage, detail, index, total, ct);
     }
 
     /// One verify of the task: green runs, regression, quality, mutation, UI guard and the implementation-stashed check,

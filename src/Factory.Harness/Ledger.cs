@@ -69,6 +69,7 @@ public static class LedgerKinds
     public const string UnitDropped = "unit_dropped"; // stage unit, outcome dropped, payload {run, unit, reverted:[shas]}: `factory-s2 unit drop` reverted the unit's commits (newest first) on the change branch. Run ledger only: not in RegistryStreams
     public const string Run = "run";
     public const string RunStarted = "run_started"; // an attempt at the run began (a resume is a new attempt)
+    public const string RunStage = "run_stage";     // outcome = the stage name + payload {detail?, index?, total?}: the run entered a stage (planning, building, review, integration, merge). Projected as designc's run_stage so Build shows where a run is
     public const string RunAborted = "run_aborted"; // payload {status, detail}: an attempt ended without reaching Finalize (crash, cancel, workflow error)
 }
 

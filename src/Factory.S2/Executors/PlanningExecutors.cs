@@ -38,6 +38,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         await svc.LogAsync(msg.RunId, "start", LedgerKinds.RunStarted,
             payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath)), ct: cancellationToken);
 
+        await svc.StageAsync(msg.RunId, "planning", "planning the tasks", ct: cancellationToken);
+
         if (Factory.Harness.Policy.QualityPolicyFile.UnknownAllowListRepos(svc.Settings.QualityPolicy, svc.Settings.RepoNames) is { Count: > 0 } badRepos)
             throw new FactoryRejectedException(".factory/policy.yaml quality.allowList is invalid", [.. badRepos]);
 

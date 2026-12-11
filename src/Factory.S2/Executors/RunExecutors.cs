@@ -212,6 +212,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
     private async ValueTask HandleAsync(IntegrationReady msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
         var s = svc.Settings;
+        await svc.StageAsync(msg.RunId, "integration", "verifying the integrated result", ct: cancellationToken);
         // A split project verifies each repo; what judges the UI (acceptance specs, tokens, QA) belongs to the Ui repo.
         var split = svc.RepoGits.Count > 0;
         var integration = (split && svc.RepoGits.GetValueOrDefault("Ui") is { } uiGit ? uiGit : svc.Git).IntegrationPath(msg.RunId);
@@ -540,6 +541,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
     private async ValueTask HandleVerifiedAsync(IntegrationVerified msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
         var s = svc.Settings;
+        await svc.StageAsync(msg.RunId, "merge", "opening the pull request and applying the merge policy", ct: cancellationToken);
         var handover = svc.LoadHandover(msg.RunId);
         var dispatch = svc.LoadDispatch(msg.RunId);
         var teams = dispatch.Waves.SelectMany(w => w.Teams).ToList();

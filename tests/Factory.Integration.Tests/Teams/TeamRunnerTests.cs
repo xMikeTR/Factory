@@ -40,6 +40,10 @@ public class TeamRunnerTests
         Assert.Equal(TeamStatus.Passed, result.Status);
         Assert.Equal(0, model.Remaining);
 
+        // The task loop reports the stage it is in, once per change: building, then review where the harness reviews.
+        var stage = Assert.Single(h.Rows(LedgerKinds.RunStage), e => e.Outcome == "building");
+        Assert.Equal("building task 1 of 1", System.Text.Json.JsonDocument.Parse(stage.Payload!).RootElement.GetProperty("detail").GetString());
+
         Assert.Equal(4, h.Rows(LedgerKinds.ToolCall).Count(e => e.Outcome == "allowed"));
         Assert.Single(h.Rows(LedgerKinds.Configurator), e => e.Outcome == "Plan");
         Assert.All(h.Rows(LedgerKinds.Configurator), e =>

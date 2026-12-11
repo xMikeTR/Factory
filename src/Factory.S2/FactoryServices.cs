@@ -285,6 +285,11 @@ public sealed class FactoryServices(
         await RouteAsync(runId, LoadHandover(runId), LoadValidatedPlan(runId).Plan.Tasks, logRows: true, ct);
     }
 
+    /// The run entered a stage: Build's Runs shows the latest. `index` of `total` counts steps inside the stage (task 3 of 7).
+    public ValueTask StageAsync(string runId, string stage, string? detail = null, int? index = null, int? total = null, CancellationToken ct = default) =>
+        LogAsync(runId, "stage", LedgerKinds.RunStage, outcome: stage,
+            payload: JsonSerializer.Serialize(new { detail, index, total }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }), ct: ct);
+
     public ValueTask LogAsync(string runId, string stage, string kind, string? outcome = null, string? payload = null,
         string? teamId = null, string? taskId = null, CancellationToken ct = default) =>
         Ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, kind, TaskId: taskId, TeamId: teamId, Outcome: outcome, Payload: payload), ct);
