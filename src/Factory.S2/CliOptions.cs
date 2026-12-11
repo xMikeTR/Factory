@@ -42,6 +42,17 @@ public static class CliOptions
         return checkedRefs.Paths;
     }
 
+    /// A new run on a frozen handover directory refuses when the registry holds a newer frozen handover of the same item.
+    /// A resume of a started run (its handover copy exists) and `--allow-stale-handover` pass, the latter with a warning.
+    public static void RequireNewestHandover(string handoverArg, string? registryPath, bool allowStale, bool resuming, TextWriter log)
+    {
+        if (resuming || !Directory.Exists(handoverArg)) return;
+        if (Factory.Harness.Registry.StaleHandover.NewerThan(handoverArg, registryPath) is not { } newer) return;
+        var item = Factory.Harness.Registry.StaleHandover.ItemOf(handoverArg) ?? "the same item";
+        if (allowStale) { log.WriteLine($"warning: a newer handover {newer} exists for {item}; running the older one (--{Factory.Harness.Registry.StaleHandover.Flag})"); return; }
+        throw new FactoryRejectedException("stale handover", [Factory.Harness.Registry.StaleHandover.Message(newer, item)]);
+    }
+
     /// FACTORY_CONTRACTS: `off`, `warn` (the default: say which agents have no contract) or `require` (refuse to start).
     public static void RequireContracts(Handover handover, string? mode, TextWriter warn)
     {
