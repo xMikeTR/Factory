@@ -55,9 +55,9 @@ public static class HandoverInput
     public static string PreviewsFolder(string handoverJson) =>
         Path.Combine(Path.ChangeExtension(handoverJson, null) + ".ui", "previews");
 
-    /// Copies `ui/previews/<screen>/**` out of the handover directory, refusing anything that is not exactly the set `ui.json` names:
-    /// a missing file, an extra file or a file whose sha256 differs. Nothing is left behind on a refusal.
-    public static async Task CopyUiPreviewsAsync(Handover handover, string handoverDir, string target, CancellationToken ct)
+    /// The previews `ui.json` names against what the handover directory holds: a missing file, an extra file or a file whose sha256
+    /// differs is a problem. `Staged` lists the files that are fine, to copy when there are no problems. Shared by `run` and `check`.
+    public static async Task<(List<string> Problems, List<(string From, string To)> Staged)> UiPreviewProblemsAsync(Handover handover, string handoverDir, string target, CancellationToken ct)
     {
         var problems = new List<string>();
         var staged = new List<(string From, string To)>();
@@ -77,6 +77,14 @@ public static class HandoverInput
                 else staged.Add((from, Path.Combine(target, screen.Screen, rel)));
             }
         }
+        return (problems, staged);
+    }
+
+    /// Copies `ui/previews/<screen>/**` out of the handover directory, refusing anything that is not exactly the set `ui.json` names:
+    /// a missing file, an extra file or a file whose sha256 differs. Nothing is left behind on a refusal.
+    public static async Task CopyUiPreviewsAsync(Handover handover, string handoverDir, string target, CancellationToken ct)
+    {
+        var (problems, staged) = await UiPreviewProblemsAsync(handover, handoverDir, target, ct);
         if (problems.Count > 0) throw new FactoryRejectedException("the approved previews in the handover cannot be trusted", problems.ToArray());
         if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
         foreach (var (from, to) in staged)

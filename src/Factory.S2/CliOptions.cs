@@ -32,37 +32,30 @@ public static class CliOptions
     /// Returns the bindings to run with and says on `log` where each came from.
     public static IReadOnlyDictionary<string, string> RequireReferences(Handover handover, string[] a, string repoPath, string? registryPath, TextWriter log)
     {
-        var flags = ReferenceFlags(a);
-        var merged = Factory.Harness.Registry.ReferenceBindings.Merge(handover.References, flags.Bindings, registryPath);
-        var checkedRefs = Factory.Harness.Registry.ReferenceBindings.Check(handover.References, merged.Bindings, repoPath);
-        var errors = flags.Errors.Concat(checkedRefs.Errors).ToList();
-        if (errors.Count > 0) throw new FactoryRejectedException("read-only references rejected", errors.ToArray());
-        foreach (var (key, path) in checkedRefs.Paths.OrderBy(p => p.Key, StringComparer.Ordinal))
-            log.WriteLine($"reference {key}: {path} (from {merged.Sources[key]})");
-        return checkedRefs.Paths;
+        var (errors, paths, sources) = HandoverChecks.References(handover, a, repoPath, registryPath);
+        if (errors.Count > 0) throw new FactoryRejectedException("read-only references rejected", errors.Select(e => e.Message).ToArray());
+        foreach (var (key, path) in paths.OrderBy(p => p.Key, StringComparer.Ordinal))
+            log.WriteLine($"reference {key}: {path} (from {sources[key]})");
+        return paths;
     }
 
     /// A new run on a frozen handover directory refuses when the registry holds a newer frozen handover of the same item.
     /// A resume of a started run (its handover copy exists) and `--allow-stale-handover` pass, the latter with a warning.
     public static void RequireNewestHandover(string handoverArg, string? registryPath, bool allowStale, bool resuming, TextWriter log)
     {
-        if (resuming || !Directory.Exists(handoverArg)) return;
-        if (Factory.Harness.Registry.StaleHandover.NewerThan(handoverArg, registryPath) is not { } newer) return;
-        var item = Factory.Harness.Registry.StaleHandover.ItemOf(handoverArg) ?? "the same item";
-        if (allowStale) { log.WriteLine($"warning: a newer handover {newer} exists for {item}; running the older one (--{Factory.Harness.Registry.StaleHandover.Flag})"); return; }
-        throw new FactoryRejectedException("stale handover", [Factory.Harness.Registry.StaleHandover.Message(newer, item)]);
+        if (resuming || HandoverChecks.Stale(handoverArg, registryPath) is not { } stale) return;
+        if (allowStale) { log.WriteLine($"warning: a newer handover {Factory.Harness.Registry.StaleHandover.NewerThan(handoverArg, registryPath)} exists for {Factory.Harness.Registry.StaleHandover.ItemOf(handoverArg) ?? "the same item"}; running the older one (--{Factory.Harness.Registry.StaleHandover.Flag})"); return; }
+        throw new FactoryRejectedException("stale handover", [stale.Message]);
     }
 
     /// FACTORY_CONTRACTS: `off`, `warn` (the default: say which agents have no contract) or `require` (refuse to start).
     public static void RequireContracts(Handover handover, string? mode, TextWriter warn)
     {
-        mode = string.IsNullOrWhiteSpace(mode) ? "warn" : mode.Trim().ToLowerInvariant();
-        if (mode is not ("off" or "warn" or "require")) throw new ArgumentException($"FACTORY_CONTRACTS must be off, warn or require, not '{mode}'");
-        if (mode == "off" || handover.Uncovered.IsEmpty) return;
-        var uncovered = handover.Uncovered.ToArray();
-        if (mode == "require")
-            throw new FactoryRejectedException("agent contracts required", uncovered.Select(a => $"{a} has no compiled contract: compile contracts in designc and freeze again").ToArray());
-        warn.WriteLine($"warning: no compiled contract for {string.Join(", ", uncovered)} (FACTORY_CONTRACTS=require refuses this)");
+        var (issue, isError) = HandoverChecks.Contracts(handover, mode);
+        if (issue is null) return;
+        if (isError)
+            throw new FactoryRejectedException("agent contracts required", handover.Uncovered.Select(a => $"{a} has no compiled contract: compile contracts in designc and freeze again").ToArray());
+        warn.WriteLine($"warning: {issue.Message}");
     }
 
     /// `--github` (gh CLI) or `--azdo` (az CLI, Azure DevOps Repos); null for neither, a dry run. Both is refused.
@@ -74,6 +67,25 @@ public static class CliOptions
             (false, true) => new AzCliPullRequests(repoPath),
             _ => null,
         };
+
+    /// `check`'s arguments: flags that take a value, the boolean `--json`, and the one positional (the handover). `--reference` repeats and is left to ReferenceFlags.
+    public static HandoverCheck.Input CheckInput(string[] a)
+    {
+        var values = new Dictionary<string, string>();
+        string? positional = null;
+        for (var i = 0; i < a.Length; i++)
+        {
+            if (!a[i].StartsWith("--")) { if (positional is not null) throw new ArgumentException($"unexpected argument '{a[i]}'"); positional = a[i]; continue; }
+            var key = a[i][2..];
+            if (key is "json") continue;
+            if (key is not ("elements" or "handover-yaml" or "registry" or "repo" or "reference")) throw new ArgumentException($"unknown option --{key} for check");
+            if (i + 1 >= a.Length) throw new ArgumentException($"--{key} needs a value");
+            if (key != "reference") values[key] = a[i + 1];
+            i++;
+        }
+        return new HandoverCheck.Input(positional, values.GetValueOrDefault("elements"), values.GetValueOrDefault("handover-yaml"),
+            values.GetValueOrDefault("registry"), values.GetValueOrDefault("repo"), a);
+    }
 
     public static string Required(Dictionary<string, string> opts, string name) =>
         opts.TryGetValue(name, out var v) ? v : throw new ArgumentException($"--{name} is required");

@@ -56,6 +56,9 @@ type Core =
     /// Zero-token checks before the planner: why the handover cannot be planned (empty when it can).
     static member PlanPreflight(handover: Handover) : string[] = PlanPreflight.check handover |> Array.ofList
 
+    /// The same checks, one structured issue each (code, element, decision, message, fix), for `factory-s2 check`.
+    static member PlanPreflightIssues(handover: Handover) : PlanPreflight.Issue[] = PlanPreflight.issues handover |> Array.ofList
+
     /// The planner brief's "## Where you may write" section; null when no element is in scope.
     static member WriteScopeBrief(handover: Handover) : string = PlanPreflight.briefSection handover |> Option.toObj
 

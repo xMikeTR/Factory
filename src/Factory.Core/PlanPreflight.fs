@@ -16,14 +16,55 @@ module PlanPreflight =
         | Some k -> k = "container" || k = "component"
         | None -> true
 
-    /// Why the handover cannot be planned; empty when it can.
-    let check (h: Handover) : string list =
+    /// One reason a handover cannot be planned. `Message` is the whole sentence the run reports; `Fix` is the designc action alone.
+    type Issue =
+        { Code: string
+          Element: string option
+          Decision: string option
+          Message: string
+          Fix: string }
+
+    let private noScopeFix = "Open the work item, add its elements to the scope, freeze again."
+    let private noCodeFix = "Open the work item, Suggest code areas (or give it or its container d.code), freeze again."
+    let private uncoverableFix = "Bind the decision to an element that is in scope and has a code area (give it or its container d.code), then freeze again."
+
+    /// A decision no plan can cover: a task covers a decision only through a linked element the decision binds, and a task
+    /// links only in-scope elements and writes only inside their code areas. When none of the bound elements is in scope with
+    /// a code area, UncoveredDecision is certain, however well the planner plans.
+    let private uncoverable (h: Handover) : Issue list =
+        let plannable = h.Elements |> List.filter (fun e -> e.InScope && not e.CodeAreas.IsEmpty) |> List.map (fun e -> e.Id) |> Set.ofList
+        [ for d in h.Decisions do
+              if not (d.Binds |> List.exists plannable.Contains) then
+                  let why =
+                      if d.Binds.IsEmpty then "binds no element"
+                      else "binds no element that is in scope with a code area"
+                  { Code = "DECISION_NOT_PLANNABLE"
+                    Element = None
+                    Decision = Some d.Id.Value
+                    Message = $"Cannot plan: decision {d.Id.Value} {why}, so no task could cover it and the plan would be refused as UncoveredDecision. In designc: {uncoverableFix}"
+                    Fix = uncoverableFix } ]
+
+    /// Why the handover cannot be planned, one issue each; empty when it can.
+    let issues (h: Handover) : Issue list =
         match inScope h with
-        | [] -> [ "Cannot plan: the work has no elements in scope, so there is nothing to build. In designc: open the work item, add its elements to the scope, freeze again." ]
+        | [] ->
+            [ { Code = "NO_ELEMENTS_IN_SCOPE"
+                Element = None
+                Decision = None
+                Message = $"Cannot plan: the work has no elements in scope, so there is nothing to build. In designc: {noScopeFix}"
+                Fix = noScopeFix } ]
         | els ->
             [ for e in els do
                   if buildable e && e.CodeAreas.IsEmpty then
-                      $"Cannot plan: {e.Name} has no code area, own or inherited from its container, so every write would be outside it. In designc: open the work item, Suggest code areas (or give it or its container d.code), freeze again." ]
+                      { Code = "NO_CODE_AREA"
+                        Element = Some e.Id.Value
+                        Decision = None
+                        Message = $"Cannot plan: {e.Name} has no code area, own or inherited from its container, so every write would be outside it. In designc: {noCodeFix}"
+                        Fix = noCodeFix }
+              yield! uncoverable h ]
+
+    /// Why the handover cannot be planned; empty when it can.
+    let check (h: Handover) : string list = issues h |> List.map (fun i -> i.Message)
 
     /// The planner brief's "## Where you may write" section: each in-scope element and its code-area globs, and the
     /// elements a task may link. None when no element is in scope.
