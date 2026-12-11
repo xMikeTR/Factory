@@ -4,7 +4,7 @@ open Factory.Core
 open Factory.Core.Tests.Support
 
 let private elem id areas inScope : ElementSpec =
-    { Id = ElementId id; Name = id; CodeAreas = areas |> List.map (fun (a: string) -> PathPattern.createOrFail a); Risk = Low; InScope = inScope; Repo = None; Why = None; Gaps = [] }
+    { Id = ElementId id; Name = id; CodeAreas = areas |> List.map (fun (a: string) -> PathPattern.createOrFail a); Risk = Low; InScope = inScope; Repo = None; Why = None; Gaps = []; Kind = None }
 
 let private handover (els: ElementSpec list) : Handover =
     { Id = "H-1"; Digest = ""
@@ -15,6 +15,8 @@ let private handover (els: ElementSpec list) : Handover =
       ScenarioTests = []; ScenarioSkipped = []; Interfaces = []; ApiContractTexts = []; Dependencies = None; ApiScenarios = []
       Entities = []
       PropertyTests = []; Change = None; Units = [] }
+
+let private ofKind kind (e: ElementSpec) = { e with Kind = Some kind }
 
 let tests: (string * (unit -> unit)) list =
     [ "preflight: an in-scope element without a code area is an error that names it and says what to do", fun () ->
@@ -28,6 +30,13 @@ let tests: (string * (unit -> unit)) list =
 
       "preflight: context-only elements are not checked", fun () ->
           equal [] (PlanPreflight.check (handover [ elem "Api" [ "src/api/**" ] true; elem "Stripe" [] false ])) "ok"
+
+      "preflight: a person or system in scope without code passes; a component or container without code fails", fun () ->
+          let h kind = handover [ elem "Api" [ "src/api/**" ] true; ofKind kind (elem "X" [] true) ]
+          equal [] (PlanPreflight.check (h "person")) "person"
+          equal [] (PlanPreflight.check (h "softwareSystem")) "system"
+          check ((PlanPreflight.check (h "component")).Length = 1) "component"
+          check ((PlanPreflight.check (h "container")).Length = 1) "container"
 
       "preflight: nothing in scope is an error", fun () ->
           check ((PlanPreflight.check (handover [ elem "Stripe" [] false ])).Length = 1) "empty scope"

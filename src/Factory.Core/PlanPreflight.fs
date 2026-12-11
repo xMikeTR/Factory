@@ -9,14 +9,20 @@ open System.Text.RegularExpressions
 module PlanPreflight =
     let private inScope (h: Handover) = h.Elements |> List.filter (fun e -> e.InScope)
 
-    /// Why the handover cannot be planned; empty when it can. The handover carries no element kind, so every in-scope
-    /// element counts (the model's context-only elements arrive as InScope = false).
+    /// Only containers and components are built. A person or software system in scope has no code to write; a handover
+    /// that carries no kind (frozen before kinds were carried) checks every in-scope element.
+    let private buildable (e: ElementSpec) =
+        match e.Kind with
+        | Some k -> k = "container" || k = "component"
+        | None -> true
+
+    /// Why the handover cannot be planned; empty when it can.
     let check (h: Handover) : string list =
         match inScope h with
         | [] -> [ "Cannot plan: the work has no elements in scope, so there is nothing to build. In designc: open the work item, add its elements to the scope, freeze again." ]
         | els ->
             [ for e in els do
-                  if e.CodeAreas.IsEmpty then
+                  if buildable e && e.CodeAreas.IsEmpty then
                       $"Cannot plan: {e.Name} has no code area (d.code), so every write would be outside it. In designc: open the work item, Suggest code areas, freeze again." ]
 
     /// The planner brief's "## Where you may write" section: each in-scope element and its code-area globs, and the

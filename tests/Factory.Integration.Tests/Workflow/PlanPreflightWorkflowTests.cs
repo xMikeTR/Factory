@@ -17,7 +17,7 @@ public class PlanPreflightWorkflowTests
     }
 
     private static Handover WithoutCodeAreas(Handover b) =>
-        new(b.Id, b.Digest, ListModule.OfSeq(b.Elements.Select(e => new ElementSpec(e.Id, e.Name, ListModule.Empty<PathPattern>(), e.Risk, e.InScope, e.Repo, e.Why, e.Gaps))),
+        new(b.Id, b.Digest, ListModule.OfSeq(b.Elements.Select(e => new ElementSpec(e.Id, e.Name, ListModule.Empty<PathPattern>(), e.Risk, e.InScope, e.Repo, e.Why, e.Gaps, e.Kind))),
             b.Decisions, b.ProtectedPaths, b.EventVocabulary, b.Relationships, b.AcceptanceSpecs, b.WorkItem, b.DesignTokens, b.DesignVersion, b.AcceptanceCriteria,
             b.LoopSpecs, b.References, b.Contracts, b.Uncovered, b.ApiContracts, b.RequirementRisk, b.RequirementDataClass, b.Ui, b.Tests, b.ScenarioTests,
             b.ScenarioSkipped, b.Interfaces, b.ApiContractTexts, null, b.ApiScenarios, b.Entities, b.PropertyTests, FSharpOption<string>.None, FSharpList<HandoverUnit>.Empty);

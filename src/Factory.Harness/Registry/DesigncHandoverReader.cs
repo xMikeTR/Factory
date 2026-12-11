@@ -570,18 +570,22 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var specs = new List<ElementSpec>();
         foreach (var e in model.Elements)
         {
-            if (e.Code is null) continue;
+            // A container or component the work item may build is kept even without code, so the Factory's preflight can name it.
+            var buildable = e.Kind is "container" or "component" && (e.InScope ?? true);
+            if (e.Code is null && !buildable) continue;
             var risk = e.Risk switch
             {
                 "low" => RiskLevel.Low,
                 "medium" => RiskLevel.Medium,
                 "high" => RiskLevel.High,
+                null when e.Code is null => RiskLevel.Low, // no code: nothing to risk-rate, preflight stops it
                 null => Fail<RiskLevel>($"element '{e.Name}' declares code but no risk"),
                 var other => Fail<RiskLevel>($"element '{e.Name}': risk '{other}' is not low, medium or high"),
             };
-            var areas = Patterns(e.Code, $"element '{e.Name}' code", errors);
+            var areas = Patterns(e.Code ?? [], $"element '{e.Name}' code", errors);
             if (risk is not null) specs.Add(new ElementSpec(ElementId.NewElementId(e.Id), e.Name, Core.ToList(areas), risk, e.InScope ?? true, string.IsNullOrWhiteSpace(e.Repo) ? FSharpOption<string>.None : FSharpOption<string>.Some(e.Repo), string.IsNullOrWhiteSpace(e.Why) ? FSharpOption<string>.None : FSharpOption<string>.Some(e.Why.Trim()),
-                Core.ToList((e.Gaps ?? []).Where(g => !string.IsNullOrWhiteSpace(g.Intent)).Select(g => new ElementGap(g.Intent!.Trim(), g.Missing?.Trim() ?? "")))));
+                Core.ToList((e.Gaps ?? []).Where(g => !string.IsNullOrWhiteSpace(g.Intent)).Select(g => new ElementGap(g.Intent!.Trim(), g.Missing?.Trim() ?? ""))),
+                string.IsNullOrWhiteSpace(e.Kind) ? FSharpOption<string>.None : FSharpOption<string>.Some(e.Kind)));
         }
         return specs;
 

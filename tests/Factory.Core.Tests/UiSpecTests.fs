@@ -29,7 +29,7 @@ let private report =
         {"title":"error placements","status":"failed","failureMessages":["Error: Placement 'hdr' has no element with data-ui-id=\"hdr\" in state 'error'. x"]},
         {"title":"error aria","status":"failed","failureMessages":["AssertionError: tree differs"]}]}]}"""
 
-let private el id name = { Id = ElementId id; Name = name; CodeAreas = []; Risk = Low; InScope = true; Repo = None; Why = None; Gaps = [] }
+let private el id name = { Id = ElementId id; Name = name; CodeAreas = []; Risk = Low; InScope = true; Repo = None; Why = None; Gaps = []; Kind = None }
 let private tk id elements writes =
     { Id = TaskId id; Title = ""; Instructions = ""; Elements = elements |> List.map ElementId; Writes = writes |> List.map PathPattern.createOrFail
       TestWrites = []; DependsOn = []; Covers = []; Verify = []; Unit = None }

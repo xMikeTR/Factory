@@ -71,20 +71,23 @@ public class DesigncHandoverElementsContractTests
     }
 
     [Fact]
-    public async Task Code_backed_elements_become_the_handovers_elements()
+    public async Task Code_backed_elements_and_in_scope_containers_without_code_become_the_handovers_elements()
     {
         var h = await LoadExample();
         Assert.Equal(
             [("Bookings/Bookings API", "Bookings API", RiskLevel.Medium, new[] { "src/Api/**", "src/Shared" }),
-             ("Bookings/Bookings API/Fares", "Fares", RiskLevel.High, new[] { "src/Api/Fares/**" })],
+             ("Bookings/Bookings API/Fares", "Fares", RiskLevel.High, new[] { "src/Api/Fares/**" }),
+             // No code: carried so the preflight can name it (L6a); the person has no buildable kind and is left out.
+             ("Bookings/Bookings DB", "Bookings DB", RiskLevel.Low, Array.Empty<string>())],
             h.Elements.Select(e => (e.Id.Value, e.Name, e.Risk, e.CodeAreas.Select(p => p.Value).ToArray())));
     }
 
     [Fact]
-    public async Task Only_relationships_between_code_backed_elements_are_kept()
+    public async Task Only_relationships_between_carried_elements_are_kept()
     {
-        // The example's relationships both touch an element without code (the person, the DB).
-        Assert.Empty((await LoadExample()).Relationships);
+        // One example relationship touches the person (not carried); the other joins the API and the DB.
+        var r = Assert.Single((await LoadExample()).Relationships);
+        Assert.Equal(("Bookings/Bookings API", "Bookings/Bookings DB"), (r.From.Value, r.To.Value));
     }
 
     [Fact]
