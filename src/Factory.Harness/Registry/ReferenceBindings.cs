@@ -25,6 +25,53 @@ public static class ReferenceBindings
         return new Parsed(bindings, errors);
     }
 
+    public sealed record Merged(IReadOnlyDictionary<string, string> Bindings, IReadOnlyDictionary<string, string> Sources);
+
+    public const string FlagSource = "--reference flag";
+    public const string RegistrySource = "designc.json";
+
+    /// The flags, plus, for each handover key with no flag, `references.<key>.path` from `<registry>/designc.json` (a relative
+    /// path is relative to the registry folder). An explicit flag always wins. A missing or unreadable file, or a missing key,
+    /// binds nothing, so Check reports the key as unbound.
+    public static Merged Merge(IEnumerable<Reference> declared, IReadOnlyDictionary<string, string> flags, string? registryPath)
+    {
+        var bindings = new Dictionary<string, string>(flags, StringComparer.Ordinal);
+        var sources = flags.Keys.ToDictionary(k => k, _ => FlagSource, StringComparer.Ordinal);
+        var missing = declared.Select(r => r.Key).Where(k => !flags.ContainsKey(k)).Distinct(StringComparer.Ordinal).ToList();
+        if (missing.Count == 0 || string.IsNullOrWhiteSpace(registryPath)) return new Merged(bindings, sources);
+        var fromFile = RegistryReferences(registryPath);
+        foreach (var key in missing)
+        {
+            if (!fromFile.TryGetValue(key, out var path)) continue;
+            bindings[key] = Path.GetFullPath(path, Path.GetFullPath(registryPath));
+            sources[key] = RegistrySource;
+        }
+        return new Merged(bindings, sources);
+    }
+
+    /// `references.<key>.path` entries of `<registry>/designc.json`; empty when the file is absent, unreadable or shaped otherwise.
+    private static Dictionary<string, string> RegistryReferences(string registryPath)
+    {
+        var found = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            var file = Path.Combine(registryPath, "designc.json");
+            if (!File.Exists(file)) return found;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file),
+                new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("references", out var refs)
+                || refs.ValueKind != System.Text.Json.JsonValueKind.Object) return found;
+            foreach (var r in refs.EnumerateObject())
+                if (r.Value.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && r.Value.TryGetProperty("path", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(p.GetString()))
+                    found[r.Name] = p.GetString()!.Trim();
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or IOException or UnauthorizedAccessException) { }
+        return found;
+    }
+
     /// The handover's keys against the bindings: every key bound, every binding a key, and each path an existing folder
     /// outside the repo (a reference inside the worktree would be writable through the ordinary tools).
     public static Checked Check(IEnumerable<Reference> declared, IReadOnlyDictionary<string, string> bindings, string repoPath)
@@ -34,7 +81,7 @@ public static class ReferenceBindings
         var keys = declared.Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
         var repo = Real(repoPath);
         foreach (var key in keys.Where(k => !bindings.ContainsKey(k)).Order())
-            errors.Add($"the handover has a read-only reference '{key}' but no path was given; pass --reference {key}=<folder>");
+            errors.Add($"the handover has a read-only reference '{key}' but no path was given; pass --reference {key}=<folder>, or set references.{key}.path in designc.json (designc: Settings → references)");
         foreach (var (key, path) in bindings.OrderBy(b => b.Key, StringComparer.Ordinal))
         {
             if (!keys.Contains(key)) { errors.Add($"--reference {key}: '{key}' is not in the handover's references"); continue; }
