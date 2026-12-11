@@ -52,6 +52,24 @@ public class RegistryProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stage_the_run_enters_reaches_the_registry_as_run_stage_and_validates_against_designc()
+    {
+        var ledger = Ledger();
+        await ledger.AppendAsync(new(RunId, "S2", "start", LedgerKinds.RunStarted));
+        await ledger.AppendAsync(new(RunId, "S2", "stage", LedgerKinds.RunStage, Outcome: "planning", Payload: "{\"detail\":\"planning the tasks\"}"));
+        await ledger.AppendAsync(new(RunId, "S2", "stage", LedgerKinds.RunStage, Outcome: "building", Payload: "{\"detail\":\"building task 3 of 7\",\"index\":3,\"total\":7}"));
+
+        var stages = Pipeline("run_stage");
+        Assert.Equal(["planning", "building"], stages.Select(r => r.GetProperty("stage").GetString()));
+        Assert.Equal(RunId, stages[1].GetProperty("run").GetString());
+        Assert.Equal(Handover.Id, stages[1].GetProperty("handover").GetString());
+        Assert.Equal("building task 3 of 7", stages[1].GetProperty("detail").GetString());
+        Assert.Equal((3, 7), (stages[1].GetProperty("index").GetInt32(), stages[1].GetProperty("total").GetInt32()));
+        Assert.False(stages[0].TryGetProperty("index", out _));
+        foreach (var row in stages) Assert.Empty(Support.DesigncSchema.Validate(row.GetRawText()));
+    }
+
+    [Fact]
     public async Task Every_task_state_projects_so_a_task_in_review_does_not_stop_the_progress()
     {
         var ledger = Ledger();

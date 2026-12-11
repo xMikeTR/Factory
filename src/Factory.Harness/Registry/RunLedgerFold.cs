@@ -11,6 +11,7 @@ public static class RegistryStreams
         ["task"] = "pipeline.jsonl",
         ["run_started"] = "pipeline.jsonl",
         ["run_ended"] = "pipeline.jsonl",
+        ["run_stage"] = "pipeline.jsonl",
         ["needs_decision"] = "pipeline.jsonl",
         ["asbuilt_edge"] = "pipeline.jsonl",
         ["false_positive"] = "pipeline.jsonl",

@@ -249,6 +249,23 @@ public static partial class RegistryLedgerProjector
                     w.WriteString("run", e.RunId);
                     w.WriteString("handover", handover.Id);
                 }));
+            else if (e.Kind == LedgerKinds.RunStage && e.Outcome is { Length: > 0 } stage)
+            {
+                var p = e.Payload is null ? null : TryParse(e.Payload);
+                var detail = p is null ? null : Prop(p.RootElement, "detail");
+                var index = p is null ? null : Prop(p.RootElement, "index");
+                var total = p is null ? null : Prop(p.RootElement, "total");
+                yield return (e.Ts, Row(Pipeline, "run_stage", e, w =>
+                {
+                    w.WriteString("run", e.RunId);
+                    w.WriteString("handover", handover.Id);
+                    w.WriteString("stage", stage);
+                    if (detail is { ValueKind: JsonValueKind.String } d) w.WriteString("detail", d.GetString());
+                    if (index is { ValueKind: JsonValueKind.Number } i && i.TryGetInt32(out var iv)) w.WriteNumber("index", iv);
+                    if (total is { ValueKind: JsonValueKind.Number } t && t.TryGetInt32(out var tv)) w.WriteNumber("total", tv);
+                }));
+                p?.Dispose();
+            }
             else if ((e.Kind == LedgerKinds.Run && e.TaskId is null || e.Kind == LedgerKinds.RunAborted) && e.Outcome is { } s2Status)
             {
                 var (status, reason) = RunEnd(s2Status, e.Payload is null ? null : DetailOf(e.Payload));

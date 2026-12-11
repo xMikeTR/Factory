@@ -64,6 +64,7 @@
     "item_budget",
     "item_judge",
     "run_started",
+    "run_stage",
     "run_ended",
     "parity_result",
     "ui_result",
@@ -1003,6 +1004,29 @@
       "rules": [
         "ended_needs_reason"
       ]
+    },
+    "run_stage": {
+      "stream": "pipeline.jsonl",
+      "required": [
+        "run",
+        "handover",
+        "stage"
+      ],
+      "optional": [
+        "detail",
+        "index",
+        "total"
+      ],
+      "enums": {},
+      "types": {
+        "run": "string",
+        "handover": "string",
+        "stage": "string",
+        "detail": "string",
+        "index": "number",
+        "total": "number"
+      },
+      "rules": []
     },
     "run_started": {
       "stream": "pipeline.jsonl",
