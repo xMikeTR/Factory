@@ -53,6 +53,18 @@ type Core =
         | Ok r -> System.Tuple.Create(r, null)
         | Error why -> System.Tuple.Create(null, why)
 
+    /// Zero-token checks before the planner: why the handover cannot be planned (empty when it can).
+    static member PlanPreflight(handover: Handover) : string[] = PlanPreflight.check handover |> Array.ofList
+
+    /// The planner brief's "## Where you may write" section; null when no element is in scope.
+    static member WriteScopeBrief(handover: Handover) : string = PlanPreflight.briefSection handover |> Option.toObj
+
+    /// Sorted, deduplicated errors: equal arrays mean an attempt repeated the last one.
+    static member NormaliseErrors(errors: string[]) : string[] = PlanPreflight.normalise errors |> Array.ofList
+
+    /// Guidance for errors the planner cannot fix (elements the model lacks); null when none.
+    static member PlanGuidance(errors: string[]) : string = PlanPreflight.guidance errors |> Option.toObj
+
     /// The planner brief's "## Baseline probe" section from probe.json's text; null when there is nothing to say.
     static member ProbeBrief(probeJson: string) : string =
         match Probe.ofJson probeJson with

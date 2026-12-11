@@ -38,6 +38,13 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         await svc.LogAsync(msg.RunId, "start", LedgerKinds.RunStarted,
             payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath)), ct: cancellationToken);
 
+        // Zero model calls: a design that cannot be planned fails here, not after the planner's attempts. A stored plan skips it (the validator decides).
+        if (!File.Exists(svc.Settings.PlanPath(msg.RunId)) && Core.PlanPreflight(handover) is { Length: > 0 } blocked)
+        {
+            await context.SendMessageAsync(new RunFinished(msg.RunId, "plan_preflight", string.Join("\n", blocked)), cancellationToken: cancellationToken);
+            return;
+        }
+
         await svc.StageAsync(msg.RunId, "planning", "planning the tasks", ct: cancellationToken);
 
         if (Factory.Harness.Policy.QualityPolicyFile.UnknownAllowListRepos(svc.Settings.QualityPolicy, svc.Settings.RepoNames) is { Count: > 0 } badRepos)
@@ -70,21 +77,31 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             return;
         }
 
+        File.Delete(LastErrorsPath(msg.RunId)); // a fresh drafting round compares only with its own attempts
         await DraftAsync(msg.RunId, 1, previous: null, errors: null, context, cancellationToken);
     }
 
     private async ValueTask HandleRejectedAsync(PlanRejected msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
-        if (msg.Attempt >= svc.Settings.MaxPlannerAttempts)
+        var errors = Core.NormaliseErrors(msg.Errors);
+        var lastPath = LastErrorsPath(msg.RunId);
+        var repeated = File.Exists(lastPath) && JsonSerializer.Deserialize<string[]>(await File.ReadAllTextAsync(lastPath, cancellationToken))!.SequenceEqual(errors);
+        if (repeated || msg.Attempt >= svc.Settings.MaxPlannerAttempts)
         {
-            await context.SendMessageAsync(new RunFinished(msg.RunId, "plan_rejected",
-                $"planner did not produce a valid plan in {msg.Attempt} attempts:\n- " + string.Join("\n- ", msg.Errors)),
-                cancellationToken: cancellationToken);
+            var head = repeated
+                ? "The planner repeated the same errors, so it stopped early:\n- "
+                : $"planner did not produce a valid plan in {msg.Attempt} attempts:\n- ";
+            var detail = head + string.Join("\n- ", msg.Errors);
+            if (Core.PlanGuidance(msg.Errors) is { } guidance) detail += "\n" + guidance;
+            await context.SendMessageAsync(new RunFinished(msg.RunId, "plan_rejected", detail), cancellationToken: cancellationToken);
             return;
         }
+        await File.WriteAllTextAsync(lastPath, JsonSerializer.Serialize(errors), cancellationToken);
         var previous = File.Exists(svc.Settings.PlanPath(msg.RunId)) ? await File.ReadAllTextAsync(svc.Settings.PlanPath(msg.RunId), cancellationToken) : null;
         await DraftAsync(msg.RunId, msg.Attempt + 1, previous, msg.Errors, context, cancellationToken);
     }
+
+    private string LastErrorsPath(string runId) => Path.Combine(svc.Settings.RunDir(runId), "plan-last-errors.json");
 
     private async Task DraftAsync(string runId, int attempt, string? previous, string[]? errors, IWorkflowContext context, CancellationToken ct)
     {
@@ -98,6 +115,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             {handoverJson}
             ```
             """;
+        if (Core.WriteScopeBrief(handover) is { } writeScope)
+            brief += "\n\n" + writeScope.TrimEnd();
         // Only when something was generated: otherwise the brief is byte-identical to what it always was.
         if (CodegenPhase.BriefSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) is { } generated)
             brief += "\n\n" + generated.TrimEnd();
