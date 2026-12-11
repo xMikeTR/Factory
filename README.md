@@ -412,6 +412,7 @@ Per-command flags are the header comment of `src/Factory.S2/Program.cs`.
 | Command | What it does |
 |---|---|
 | `setup`, `setup profile <name>`, `config show [--profile n]\|set\|unset`, `doctor` | The wizard, the config file and the check; see [Set up](#set-up) |
+| `check` `<handover dir \| h.json> [--registry r] [--repo .] [--reference key=path]... [--json]` | Everything `run` would refuse the handover for, before any run, with no model call; see [Check a handover](#check-a-handover) |
 | `validate`, `dispatch` `--handover h.json --plan plan.json` | Deterministic checks and the wave layout. No agents |
 | `run` `--handover <h\|dir> --repo . [--registry r] [--base main] [--run-id id] [--github \| --azdo] [--since <run>] [--repair <integration_failed run> [--diagnose]]` | A real run; `--since` regenerates, `--repair` fixes a failed integration |
 | `rerun` `--handover h --plan p.json --task T-001 [--k 3] --repo .` | k fresh attempts at one task, nothing merged |
@@ -434,6 +435,31 @@ Per-command flags are the header comment of `src/Factory.S2/Program.cs`.
 | `repro` `--repo . --summary "..."` | Paid, opt-in |
 | `compare-browser` `--repo . --runs a,b` | CLI vs MCP browser tool |
 
+### Check a handover
+
+`factory-s2 check <handover dir>` lists, in one pass, what `run` would refuse a handover for, so a design can be fixed before a run starts. It calls the functions `run` calls (the reader, `--reference` / `designc.json` binding, the stale check, `PlanPreflight`, `FACTORY_CONTRACTS`, the approved previews, the contract codegen targets); there is no second copy of a rule. No model is called.
+
+```
+factory-s2 check handovers/20261211-ab12cd34 --registry ../registry [--repo ../app] [--reference key=path]... [--json]
+factory-s2 check --elements elements.json --handover-yaml handover.yaml [--registry ../registry]   # a draft: staged in a temp dir, then read like a frozen one
+```
+
+`--registry` supplies `designc.json` references and the stale check, so a draft in a temp dir outside the registry is checked against it. `--repo` adds the inside-the-repo rule for references and the repo's codegen policy. A handover JSON file is accepted too (no stale check, no previews). Exit 0 when there are no errors, 1 on errors, 2 on a usage error.
+
+Plain output is one line per issue (`error CODE [element]: message`, then `fix: ...`). With `--json` it prints `{"ok":bool,"errors":[{"code","element"?,"decision"?,"message","fix"}],"warnings":[...]}`. Codes:
+
+| Code | Kind | Meaning |
+|---|---|---|
+| `READER_ERROR` | error | The frozen handover cannot be read (missing or edited file, bad manifest); nothing further is checked |
+| `REFERENCE_UNBOUND`, `REFERENCE_PATH_MISSING`, `REFERENCE_INSIDE_REPO`, `REFERENCE_UNKNOWN_KEY`, `REFERENCE_FLAG_INVALID` | error | A read-only reference has no usable folder (after the `designc.json` fallback); `element` is the reference key |
+| `NO_ELEMENTS_IN_SCOPE` | error | Nothing to build |
+| `NO_CODE_AREA` | error | An in-scope container or component has no code area, own or inherited; `element` is its id |
+| `DECISION_NOT_PLANNABLE` | error | A bound decision binds no in-scope element with a code area, so `UncoveredDecision` is certain; `decision` is its id |
+| `NO_AGENT_CONTRACT` | warning, error under `FACTORY_CONTRACTS=require` | A design agent has no compiled contract |
+| `UI_PREVIEW_UNTRUSTED` | error | An approved preview is missing, extra or changed after the approval |
+| `CODEGEN_CONTRACT_CLASH` | error | Two OpenAPI contracts would generate the same file stem (skipped when `FACTORY_CODEGEN=off`) |
+| `STALE_HANDOVER` | warning | The registry holds a newer frozen handover of the same item (`run` refuses it unless `--allow-stale-handover`) |
+
 ### Split repos
 
 An app in two repositories: freeze a handover whose elements carry `repo` (`Api` / `Ui`, set in designc with `d.repo`), then give the run both: `run --repo Api=../api --repo Ui=../ui`. The first is primary. A task works in one repo (its repo is derived from its elements, never planned). Plan validation rejects a task whose elements span repos (`MixedRepoTask`), an element repo the run was not given (`UnknownRepo`), and a dependency cycle through the other repo among tasks whose writes overlap (`CrossRepoCycle`), because the dispatcher would have to merge them into one team and a team never spans repos. With OpenAPI files pinned in the handover (`contracts_api`) Api and Ui tasks run in parallel; with none, every Ui task waits for every Api task.
@@ -448,7 +474,7 @@ Ledger to Jira, never the other way. Each work item's state is compared with its
 
 ## Status
 
-Tests: Core 538/0 (`dotnet run --project tests/Factory.Core.Tests`), Integration 1680/0 (`dotnet test tests/Factory.Integration.Tests`). Opt-in suites (live model, Langfuse, GitHub, Docker, PObserve) are off unless their `FACTORY_LIVE_*` / `FACTORY_TEST_DOCKER` variable is set. Nothing paid runs without you asking; no live Jira, UX-judge, diagnosis, repro or Playwright-CLI-with-a-model run has been made yet.
+Tests: Core 562/0 (`dotnet run --project tests/Factory.Core.Tests`), Integration 1745/0 (`dotnet test tests/Factory.Integration.Tests`). Opt-in suites (live model, Langfuse, GitHub, Docker, PObserve) are off unless their `FACTORY_LIVE_*` / `FACTORY_TEST_DOCKER` variable is set. Nothing paid runs without you asking; no live Jira, UX-judge, diagnosis, repro or Playwright-CLI-with-a-model run has been made yet.
 
 | Area | Where | State |
 |---|---|---|

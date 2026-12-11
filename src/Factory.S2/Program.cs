@@ -17,6 +17,7 @@ using static Factory.S2.ServiceWiring;
 // factory-s2 config show | set <NAME> <value> | unset <NAME>   the config file's FACTORY_* values, with their source (env / file / default)
 // factory-s2 doctor   checks the effective configuration and the tools a run needs; one line per problem with its fix; exit 0 fine, 1 problems; no model call
 // factory-s2 validate --handover h.json --plan plan.json      deterministic, no agents, no git
+// factory-s2 check <handover dir | handover.json> [--registry ../registry] [--repo .] [--reference key=path]... [--json]   everything `run` would refuse the handover for, before any run, from the same functions; no model call; exit 0 ok, 1 errors, 2 usage. Also `check --elements e.json --handover-yaml h.yaml` (a draft: staged in a temp dir). --json prints {"ok","errors":[{"code","element"?,"decision"?,"message","fix"}],"warnings":[...]}
 // factory-s2 dispatch --handover h.json --plan plan.json      prints teams and waves
 // factory-s2 run --handover <h.json | designc handover dir> --repo . [--registry ../registry] [--base main] [--run-id id] [--github | --azdo] [--since <previous run id>] [--repair <integration_failed run id> [--diagnose]]
 // factory-s2 unit drop <run id> <unit id> --repo . [--base main] [--github | --azdo]   ship a change without one unit: reverts its factory-unit commits on the change branch (new commits, newest first), re-runs the later units' gates, marks the unit "dropped" in the PR body, pushes (with a PR host) and records unit_dropped; refuses an unknown unit or a merged PR; exit 0 done, 1 refused
@@ -64,6 +65,15 @@ try
             Console.WriteLine("plan rejected:");
             foreach (var e in validation.Errors) Console.WriteLine($"  - {e}");
             return 1;
+        }
+
+        case "check":
+        {
+            var report = await HandoverCheck.RunAsync(CheckInput(args.Skip(1).ToArray()),
+                Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
+                CancellationToken.None);
+            Console.Write(args.Contains("--json") ? report.ToJson() + "\n" : report.ToText());
+            return report.Ok ? 0 : 1;
         }
 
         case "dispatch":
@@ -701,7 +711,7 @@ try
         }
 
         default:
-            Console.WriteLine("usage: factory-s2 setup|config|doctor|validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
+            Console.WriteLine("usage: factory-s2 setup|config|doctor|check|validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
             return 2;
     }
 }

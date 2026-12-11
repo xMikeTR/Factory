@@ -91,4 +91,15 @@ let tests: (string * (unit -> unit)) list =
           check (text.Contains "has no code area (own or inherited from its container)") "write error"
           check (not ((es |> List.filter (function WriteElementWithoutCode _ -> true | _ -> false) |> List.map PlanError.describe |> String.concat "").Contains "narrow the path")) "no misleading advice"
           check (text.Contains "is not in the handover package. If the element is in the design, it has no code area (own or inherited)") "unknown element"
-          equal [ "Loss/Person" ] (PlanPreflight.missingElements (es |> List.map PlanError.describe)) "still recognised as missing" ]
+          equal [ "Loss/Person" ] (PlanPreflight.missingElements (es |> List.map PlanError.describe)) "still recognised as missing"
+
+      "plan-ability: a decision that binds no in-scope element with a code area can never be covered", fun () ->
+          let d id binds : BoundDecision = { Id = DecisionId id; Statement = "s"; Binds = binds |> List.map ElementId; Checks = [] }
+          let h decisions = { handover [ elem "Api" [ "src/api/**" ] true; ofKind "person" (elem "Bare" [] true); elem "Stripe" [ "x/**" ] false ] with Decisions = decisions }
+          equal [] (PlanPreflight.check (h [ d "D-1" [ "Api" ]; d "D-2" [ "Bare"; "Api" ] ])) "one plannable element is enough"
+          let issues = PlanPreflight.issues (h [ d "D-3" [ "Bare" ]; d "D-4" [ "Stripe" ]; d "D-5" [ "Gone" ]; d "D-6" [] ])
+          equal [ "D-3"; "D-4"; "D-5"; "D-6" ] (issues |> List.choose (fun i -> i.Decision)) "each unplannable decision"
+          check (issues |> List.forall (fun i -> i.Code = "DECISION_NOT_PLANNABLE")) "code"
+          // And the validator agrees: whatever the plan, nothing can cover D-3.
+          let t = task "T-1" [ "Api" ] [ "src/api/x.cs" ] [ ]
+          check (errs (validate (h [ d "D-3" [ "Bare" ] ]) [ t ]) |> List.contains (UncoveredDecision (DecisionId "D-3"))) "UncoveredDecision is certain" ]
