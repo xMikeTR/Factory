@@ -119,7 +119,7 @@ try
 
             var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(Required(opts, "handover"), settings.StateDir, cts.Token));
             var parsed = Core.ParseHandover(await File.ReadAllTextAsync(handoverPath, cts.Token));
-            settings = settings with { References = RequireReferences(parsed, args, settings.RepoPath, settings.RegistryPath, Console.Out) };
+            settings = settings with { References = RequireReferences(parsed, args, settings.RepoPath, settings.RegistryPath, Console.Error) };
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
             // Traces leave the process only when OTEL_EXPORTER_OTLP_ENDPOINT is set (Langfuse or any
@@ -619,7 +619,7 @@ try
                 await HandoverInput.ResolveAsync(Required(opts, "handover"), settings.StateDir, cts.Token), cts.Token));
             settings = settings with
             {
-                References = RequireReferences(handover, args, settings.RepoPath, settings.RegistryPath, Console.Out),
+                References = RequireReferences(handover, args, settings.RepoPath, settings.RegistryPath, Console.Error),
                 Repos = repoMap.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)),
             };
             var validation = Core.ValidatePlan(handover, await File.ReadAllTextAsync(Required(opts, "plan"), cts.Token));
