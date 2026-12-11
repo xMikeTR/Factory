@@ -99,7 +99,6 @@ try
                 repairOf is null ? opts.GetValueOrDefault("base") : GitWorkspace.IntegrationBranch(repairOf));
             settings = settings with
             {
-                References = ReferenceFlags(args).Bindings,
                 Repos = repoMap.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)),
             };
             var runId = opts.GetValueOrDefault("run-id") ?? (repairOf is null ? $"{DateTime.UtcNow:yyyyMMdd-HHmmss}" : $"{repairOf}-r1");
@@ -115,6 +114,12 @@ try
             Task Ended(RunOutcome o) => Factory.Harness.Registry.RunAttempt.EndAsync(ProgressLedger(settings), runId, o.Status, o.Reason, CancellationToken.None);
             return await RunOutcomeFile.RecordAsync(settings.RunDir(runId), runId, async () =>
             {
+            using var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+
+            var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(Required(opts, "handover"), settings.StateDir, cts.Token));
+            var parsed = Core.ParseHandover(await File.ReadAllTextAsync(handoverPath, cts.Token));
+            settings = settings with { References = RequireReferences(parsed, args, settings.RepoPath, settings.RegistryPath, Console.Out) };
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
             // Traces leave the process only when OTEL_EXPORTER_OTLP_ENDPOINT is set (Langfuse or any
@@ -126,12 +131,6 @@ try
                 (name, path) => PullRequestHost(opts, path) as IPullRequests
                     ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId, name)));
 
-            using var cts = new CancellationTokenSource();
-            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-
-            var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(Required(opts, "handover"), settings.StateDir, cts.Token));
-            var parsed = Core.ParseHandover(await File.ReadAllTextAsync(handoverPath, cts.Token));
-            RequireReferences(parsed, args, settings.RepoPath);
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
 
             // A new run for an item already over its token budget is refused (a resume of a started run is not new;
@@ -618,10 +617,9 @@ try
 
             var handover = Core.ParseHandover(await File.ReadAllTextAsync(
                 await HandoverInput.ResolveAsync(Required(opts, "handover"), settings.StateDir, cts.Token), cts.Token));
-            RequireReferences(handover, args, settings.RepoPath);
             settings = settings with
             {
-                References = ReferenceFlags(args).Bindings,
+                References = RequireReferences(handover, args, settings.RepoPath, settings.RegistryPath, Console.Out),
                 Repos = repoMap.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)),
             };
             var validation = Core.ValidatePlan(handover, await File.ReadAllTextAsync(Required(opts, "plan"), cts.Token));

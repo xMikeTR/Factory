@@ -82,4 +82,78 @@ public sealed class ReferenceBindingsTests : IDisposable
         Assert.Contains(ReferenceBindings.Check([Wpf], new Dictionary<string, string> { ["wpf"] = inside }, Repo).Errors, e => e.Contains("inside the repo"));
         Assert.Contains(ReferenceBindings.Check([Wpf], new Dictionary<string, string> { ["wpf"] = Repo }, Repo).Errors, e => e.Contains("inside the repo"));
     }
+
+    private string Registry => Path.Combine(_root, "registry");
+
+    private void WriteDesigncJson(string json)
+    {
+        Directory.CreateDirectory(Registry);
+        File.WriteAllText(Path.Combine(Registry, "designc.json"), json);
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> NoFlags = new Dictionary<string, string>();
+
+    [Fact]
+    public void A_key_with_no_flag_falls_back_to_designc_json_and_passes_the_same_checks()
+    {
+        WriteDesigncJson($$"""{ "references": { "wpf": { "kind": "legacy", "path": {{System.Text.Json.JsonSerializer.Serialize(Legacy)}} } } }""");
+
+        var merged = ReferenceBindings.Merge([Wpf], NoFlags, Registry);
+        var r = ReferenceBindings.Check([Wpf], merged.Bindings, Repo);
+
+        Assert.Empty(r.Errors);
+        Assert.Equal(Path.GetFullPath(Legacy), r.Paths["wpf"]);
+        Assert.Equal(ReferenceBindings.RegistrySource, merged.Sources["wpf"]);
+    }
+
+    [Fact]
+    public void A_relative_path_in_designc_json_is_resolved_against_the_registry()
+    {
+        WriteDesigncJson("""{ "references": { "wpf": { "kind": "legacy", "path": "../legacy" } } }""");
+
+        var merged = ReferenceBindings.Merge([Wpf], NoFlags, Registry);
+        var r = ReferenceBindings.Check([Wpf], merged.Bindings, Repo);
+
+        Assert.Empty(r.Errors);
+        Assert.Equal(Path.GetFullPath(Legacy), r.Paths["wpf"]);
+    }
+
+    [Fact]
+    public void A_flag_wins_over_designc_json()
+    {
+        var other = Path.Combine(_root, "other");
+        Directory.CreateDirectory(other);
+        WriteDesigncJson("""{ "references": { "wpf": { "kind": "legacy", "path": "../legacy" } } }""");
+
+        var merged = ReferenceBindings.Merge([Wpf], new Dictionary<string, string> { ["wpf"] = other }, Registry);
+
+        Assert.Equal(other, merged.Bindings["wpf"]);
+        Assert.Equal(ReferenceBindings.FlagSource, merged.Sources["wpf"]);
+    }
+
+    [Fact]
+    public void A_designc_json_path_inside_the_repo_is_refused()
+    {
+        WriteDesigncJson($$"""{ "references": { "wpf": { "kind": "legacy", "path": {{System.Text.Json.JsonSerializer.Serialize(Repo)}} } } }""");
+
+        var r = ReferenceBindings.Check([Wpf], ReferenceBindings.Merge([Wpf], NoFlags, Registry).Bindings, Repo);
+
+        Assert.Contains(r.Errors, e => e.Contains("inside the repo"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json {")]
+    [InlineData("""{ "references": { "other": { "kind": "legacy", "path": "../legacy" } } }""")]
+    [InlineData("""{ "references": [] }""")]
+    public void A_missing_unreadable_or_keyless_designc_json_keeps_the_error_and_points_at_the_setting(string? json)
+    {
+        if (json is not null) WriteDesigncJson(json);
+
+        var r = ReferenceBindings.Check([Wpf], ReferenceBindings.Merge([Wpf], NoFlags, Registry).Bindings, Repo);
+
+        var error = Assert.Single(r.Errors);
+        Assert.Contains("pass --reference wpf=<folder>", error);
+        Assert.Contains("set references.wpf.path in designc.json (designc: Settings", error);
+    }
 }

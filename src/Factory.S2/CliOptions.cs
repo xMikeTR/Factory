@@ -28,12 +28,18 @@ public static class CliOptions
             a.Select((x, i) => (x, i)).Where(t => t.x == "--reference" && t.i + 1 < a.Length).Select(t => a[t.i + 1]));
 
     /// A run whose handover names references starts only when each is bound to a folder outside the repo, and no other is.
-    public static void RequireReferences(Handover handover, string[] a, string repoPath)
+    /// A key with no `--reference` flag falls back to `references.<key>.path` in the registry's designc.json; a flag wins.
+    /// Returns the bindings to run with and says on `log` where each came from.
+    public static IReadOnlyDictionary<string, string> RequireReferences(Handover handover, string[] a, string repoPath, string? registryPath, TextWriter log)
     {
         var flags = ReferenceFlags(a);
-        var checkedRefs = Factory.Harness.Registry.ReferenceBindings.Check(handover.References, flags.Bindings, repoPath);
+        var merged = Factory.Harness.Registry.ReferenceBindings.Merge(handover.References, flags.Bindings, registryPath);
+        var checkedRefs = Factory.Harness.Registry.ReferenceBindings.Check(handover.References, merged.Bindings, repoPath);
         var errors = flags.Errors.Concat(checkedRefs.Errors).ToList();
         if (errors.Count > 0) throw new FactoryRejectedException("read-only references rejected", errors.ToArray());
+        foreach (var (key, path) in checkedRefs.Paths.OrderBy(p => p.Key, StringComparer.Ordinal))
+            log.WriteLine($"reference {key}: {path} (from {merged.Sources[key]})");
+        return checkedRefs.Paths;
     }
 
     /// FACTORY_CONTRACTS: `off`, `warn` (the default: say which agents have no contract) or `require` (refuse to start).
