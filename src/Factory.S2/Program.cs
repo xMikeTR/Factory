@@ -119,6 +119,8 @@ try
 
             var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(Required(opts, "handover"), settings.StateDir, cts.Token));
             var parsed = Core.ParseHandover(await File.ReadAllTextAsync(handoverPath, cts.Token));
+            RequireNewestHandover(Required(opts, "handover"), settings.RegistryPath, opts.ContainsKey(Factory.Harness.Registry.StaleHandover.Flag),
+                resuming: File.Exists(settings.HandoverCopyPath(runId)), Console.Error);
             settings = settings with { References = RequireReferences(parsed, args, settings.RepoPath, settings.RegistryPath, Console.Error) };
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");

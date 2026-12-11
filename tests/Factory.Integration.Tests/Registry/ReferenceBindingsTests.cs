@@ -156,4 +156,44 @@ public sealed class ReferenceBindingsTests : IDisposable
         Assert.Contains("pass --reference wpf=<folder>", error);
         Assert.Contains("set references.wpf.path in designc.json (designc: Settings", error);
     }
+
+    private static Reference Amun => new("AmunRA", "legacy", Microsoft.FSharp.Core.FSharpOption<string>.None);
+
+    [Fact]
+    public void The_exact_shape_designc_writes_binds_a_key_of_another_case_and_a_second_key()
+    {
+        // designc Settings writes references as a map of {kind, path, label}; the handover key may differ in case from the config key.
+        WriteDesigncJson("""
+            {
+              "model": "model/workspace.dsl",
+              "references": {
+                "AmunRa": { "kind": "legacy", "path": "../legacy", "label": "Amun RA UI" },
+                "PricingSharp": { "kind": "legacy", "path": "../legacy" }
+              }
+            }
+            """);
+        var pricing = new Reference("PricingSharp", "legacy", Microsoft.FSharp.Core.FSharpOption<string>.None);
+
+        var merged = ReferenceBindings.Merge([Amun, pricing], NoFlags, Registry);
+        var r = ReferenceBindings.Check([Amun, pricing], merged.Bindings, Repo);
+
+        Assert.Empty(r.Errors);
+        Assert.Equal(Path.GetFullPath(Legacy), r.Paths["AmunRA"]);
+        Assert.Equal(Path.GetFullPath(Legacy), r.Paths["PricingSharp"]);
+    }
+
+    [Theory]
+    [InlineData("""{ "references": { "wpf": "../legacy" } }""")]
+    [InlineData("""{ "references": { "wpf": { "folder": "../legacy" } } }""")]
+    [InlineData("""{ "references": [ { "key": "wpf", "path": "../legacy" } ] }""")]
+    [InlineData("""{ "references": [ { "name": "WPF", "folder": "../legacy" } ] }""")]
+    public void Hand_edited_shapes_also_bind(string json)
+    {
+        WriteDesigncJson(json);
+
+        var r = ReferenceBindings.Check([Wpf], ReferenceBindings.Merge([Wpf], NoFlags, Registry).Bindings, Repo);
+
+        Assert.Empty(r.Errors);
+        Assert.Equal(Path.GetFullPath(Legacy), r.Paths["wpf"]);
+    }
 }

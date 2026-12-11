@@ -49,10 +49,12 @@ public static class ReferenceBindings
         return new Merged(bindings, sources);
     }
 
-    /// `references.<key>.path` entries of `<registry>/designc.json`; empty when the file is absent, unreadable or shaped otherwise.
+    /// The references of `<registry>/designc.json`, keyed ignoring case; empty when the file is absent, unreadable or shaped otherwise.
+    /// designc writes `"references": {"<key>": {"kind": "legacy", "path": "../folder", "label": "..."}}`. Also read, for hand-edited
+    /// files: a plain string path as the value, `folder` or `dir` for `path`, and an array of `{key|name, path}` rows.
     private static Dictionary<string, string> RegistryReferences(string registryPath)
     {
-        var found = new Dictionary<string, string>(StringComparer.Ordinal);
+        var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var file = Path.Combine(registryPath, "designc.json");
@@ -60,16 +62,31 @@ public static class ReferenceBindings
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file),
                 new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
             if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
-                || !doc.RootElement.TryGetProperty("references", out var refs)
-                || refs.ValueKind != System.Text.Json.JsonValueKind.Object) return found;
-            foreach (var r in refs.EnumerateObject())
-                if (r.Value.ValueKind == System.Text.Json.JsonValueKind.Object
-                    && r.Value.TryGetProperty("path", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.String
-                    && !string.IsNullOrWhiteSpace(p.GetString()))
-                    found[r.Name] = p.GetString()!.Trim();
+                || !doc.RootElement.TryGetProperty("references", out var refs)) return found;
+            if (refs.ValueKind == System.Text.Json.JsonValueKind.Object)
+                foreach (var r in refs.EnumerateObject()) Add(found, r.Name, r.Value);
+            else if (refs.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var r in refs.EnumerateArray())
+                    if (r.ValueKind == System.Text.Json.JsonValueKind.Object && Text(r, "key", "name") is { } k) Add(found, k, r);
         }
         catch (Exception e) when (e is System.Text.Json.JsonException or IOException or UnauthorizedAccessException) { }
         return found;
+    }
+
+    private static void Add(Dictionary<string, string> found, string key, System.Text.Json.JsonElement value)
+    {
+        var path = value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString()?.Trim()
+            : value.ValueKind == System.Text.Json.JsonValueKind.Object ? Text(value, "path", "folder", "dir") : null;
+        if (!string.IsNullOrWhiteSpace(path)) found.TryAdd(key, path);
+    }
+
+    private static string? Text(System.Text.Json.JsonElement obj, params string[] names)
+    {
+        foreach (var n in names)
+            foreach (var p in obj.EnumerateObject())
+                if (string.Equals(p.Name, n, StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(p.Value.GetString())) return p.Value.GetString()!.Trim();
+        return null;
     }
 
     /// The handover's keys against the bindings: every key bound, every binding a key, and each path an existing folder
