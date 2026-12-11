@@ -31,7 +31,7 @@ public class PlanPreflightWorkflowTests
         var result = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), new NoHuman(), default);
 
         Assert.Equal("plan_preflight", result!.Status);
-        Assert.Contains("has no code area (d.code)", result.Detail);
+        Assert.Contains("has no code area, own or inherited from its container", result.Detail);
         Assert.Contains("Suggest code areas", result.Detail);
         Assert.Empty(model.Requests);
         Assert.DoesNotContain(h.Rows(LedgerKinds.Plan), e => e.Outcome == "drafted");

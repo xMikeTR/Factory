@@ -23,7 +23,7 @@ module PlanPreflight =
         | els ->
             [ for e in els do
                   if buildable e && e.CodeAreas.IsEmpty then
-                      $"Cannot plan: {e.Name} has no code area (d.code), so every write would be outside it. In designc: open the work item, Suggest code areas, freeze again." ]
+                      $"Cannot plan: {e.Name} has no code area, own or inherited from its container, so every write would be outside it. In designc: open the work item, Suggest code areas (or give it or its container d.code), freeze again." ]
 
     /// The planner brief's "## Where you may write" section: each in-scope element and its code-area globs, and the
     /// elements a task may link. None when no element is in scope.
@@ -55,4 +55,4 @@ module PlanPreflight =
         | [] -> None
         | names ->
             let joined = String.Join(", ", names)
-            Some $"The plan needs elements the model doesn't have: {joined}. Add them in designc (or to this item's scope) and freeze again."
+            Some $"The plan needs elements the handover does not carry: {joined}. Either they are not in the design (add them in designc, or to this item's scope), or they are but have no code area, own or inherited from their container (give them or their container d.code). Then freeze again."

@@ -31,6 +31,17 @@
       "risk": "high"
     },
     {
+      "id": "Bookings/Bookings API/Rates",
+      "name": "Rates",
+      "kind": "component",
+      "code": [
+        "src/Api/**",
+        "src/Shared"
+      ],
+      "risk": "medium",
+      "code_from": "Bookings/Bookings API"
+    },
+    {
       "id": "Bookings/Bookings DB",
       "name": "Bookings DB",
       "kind": "container"
