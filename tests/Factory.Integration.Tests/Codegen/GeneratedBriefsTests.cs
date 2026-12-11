@@ -95,7 +95,10 @@ public sealed class GeneratedBriefsTests
 
         var without = await PlannerBriefAsync(codegen: false);
         Assert.DoesNotContain("Generated contract code", without);
-        Assert.EndsWith("```", without.TrimEnd());
+        // Only the write-scope section (L6a) follows the handover block.
+        var scope = without.IndexOf("## Where you may write", StringComparison.Ordinal);
+        Assert.True(scope > 0, without);
+        Assert.EndsWith("```", without[..scope].TrimEnd());
     }
 
     private sealed class Approver : IHumanChannel

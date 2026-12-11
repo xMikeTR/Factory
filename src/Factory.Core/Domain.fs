@@ -44,7 +44,9 @@ type ElementSpec =
       /// The design rationale (elements.json `why`, free text); None when the designer wrote none. Shown to the builder.
       Why: string option
       /// Open model gaps (elements.json `gaps`); empty when none. Shown to the builder as must-hold intent.
-      Gaps: ElementGap list }
+      Gaps: ElementGap list
+      /// The model's element kind (elements.json `kind`: person, softwareSystem, container, component); None for a handover that does not carry it.
+      Kind: string option }
 
 /// designc's hash16: two FNV-1a passes over the UTF-16 units, 16 hex. Fingerprints frozen files and names checks.
 [<RequireQualifiedAccess>]

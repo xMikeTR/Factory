@@ -38,7 +38,7 @@ let private reasons r =
     | Error rs -> rs
 
 let private elem id risk : ElementSpec =
-    { Id = ElementId id; Name = id; CodeAreas = []; Risk = risk; InScope = true; Repo = None; Why = None; Gaps = [] }
+    { Id = ElementId id; Name = id; CodeAreas = []; Risk = risk; InScope = true; Repo = None; Why = None; Gaps = []; Kind = None }
 
 let private specHandover: Handover =
     { Id = "h"
