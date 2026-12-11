@@ -15,6 +15,8 @@ type PlanError =
     | UnknownDependency of TaskId * TaskId
     | DependencyCycle of TaskId list
     | WriteOutsideElement of TaskId * PathPattern
+    /// A write outside the areas, where a linked element has no code area at all: narrowing the path cannot help.
+    | WriteElementWithoutCode of TaskId * PathPattern * ElementId list
     | ProtectedWrite of TaskId * PathPattern
     | UnknownDecision of TaskId * DecisionId
     | CoverWithoutBinding of TaskId * DecisionId
@@ -50,12 +52,15 @@ module PlanError =
         | NoWrites t -> $"Task {t.Value} declares no `writes` paths."
         | NoElements t -> $"Task {t.Value} is not linked to any C4 element."
         | NoAutomatedVerify t -> $"Task {t.Value} has no automated verify entry; manual checks alone cannot pass a task."
-        | UnknownElement(t, e) -> $"Task {t.Value} references element '{e.Value}', which is not in the handover package."
+        | UnknownElement(t, e) -> $"Task {t.Value} references element '{e.Value}', which is not in the handover package. If the element is in the design, it has no code area (own or inherited), so it can't be planned; give it or its container d.code in designc."
         | OutOfScopeElement(t, e) -> $"Task {t.Value} references element '{e.Value}', which is context only in this work item. Link only the elements in scope."
         | NoUnit t -> $"Task {t.Value} belongs to no unit of this change: none of the units touches, names or has in scope any of its elements. Link the task to the elements of one unit."
         | UnknownDependency(t, d) -> $"Task {t.Value} depends on {d.Value}, which does not exist."
         | DependencyCycle ids -> "Tasks depend on each other in a cycle: " + String.Join(" -> ", ids |> List.map (fun (TaskId v) -> v))
         | WriteOutsideElement(t, p) -> $"Task {t.Value} writes '{p.Value}', which is outside the code areas of its elements. Link the right element or narrow the path."
+        | WriteElementWithoutCode(t, p, es) ->
+            let names = String.Join(", ", es |> List.map (fun e -> $"'{e.Value}'"))
+            $"Task {t.Value} writes '{p.Value}', but its element {names} has no code area (own or inherited from its container), so no path is inside it. Narrowing the path cannot fix this; give the element or its container d.code in designc."
         | ProtectedWrite(t, p) -> $"Task {t.Value} writes '{p.Value}', which overlaps a protected path. Tasks may not change the registry, CI, or verify scripts."
         | UnknownDecision(t, d) -> $"Task {t.Value} covers decision {d.Value}, which is not bound in this package."
         | CoverWithoutBinding(t, d) -> $"Task {t.Value} covers {d.Value} but touches none of the elements that decision binds."
@@ -250,6 +255,8 @@ module PlanValidator =
         // An out-of-scope element is rejected at the link (OutOfScopeElement), so its code areas
         // count here and a write into them is not reported a second time.
         let codeAreas = known |> List.collect (fun e -> e.CodeAreas)
+        let bare = known |> List.filter (fun e -> e.CodeAreas.IsEmpty) |> List.map (fun e -> e.Id)
+        let writeOutside w = if bare.IsEmpty then WriteOutsideElement(t.Id, w) else WriteElementWithoutCode(t.Id, w, bare)
         [ if repos.Length > 1 then MixedRepoTask(t.Id, repos)
           if not knownRepos.IsEmpty then
               for r in repos do
@@ -263,7 +270,7 @@ module PlanValidator =
               | Some el -> if not el.InScope then OutOfScopeElement(t.Id, e)
           for w in t.Writes do
               if handover.ProtectedPaths |> List.exists (PathPattern.mayOverlap w) then ProtectedWrite(t.Id, w)
-              elif not (codeAreas |> List.exists (PathPattern.isWithin w)) then WriteOutsideElement(t.Id, w)
+              elif not (codeAreas |> List.exists (PathPattern.isWithin w)) then writeOutside w
           for tw in t.TestWrites do
               if handover.ProtectedPaths |> List.exists (PathPattern.mayOverlap tw) then ProtectedWrite(t.Id, tw)
               elif not (codeAreas |> List.exists (PathPattern.isWithin tw)) then TestWriteOutsideElement(t.Id, tw)

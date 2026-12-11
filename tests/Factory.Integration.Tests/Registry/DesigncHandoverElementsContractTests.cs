@@ -77,6 +77,8 @@ public class DesigncHandoverElementsContractTests
         Assert.Equal(
             [("Bookings/Bookings API", "Bookings API", RiskLevel.Medium, new[] { "src/Api/**", "src/Shared" }),
              ("Bookings/Bookings API/Fares", "Fares", RiskLevel.High, new[] { "src/Api/Fares/**" }),
+             // L7: designc gives a component with no d.code of its own its container's code and risk (code_from names the container).
+             ("Bookings/Bookings API/Rates", "Rates", RiskLevel.Medium, new[] { "src/Api/**", "src/Shared" }),
              // No code: carried so the preflight can name it (L6a); the person has no buildable kind and is left out.
              ("Bookings/Bookings DB", "Bookings DB", RiskLevel.Low, Array.Empty<string>())],
             h.Elements.Select(e => (e.Id.Value, e.Name, e.Risk, e.CodeAreas.Select(p => p.Value).ToArray())));

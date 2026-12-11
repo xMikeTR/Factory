@@ -508,7 +508,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
 
     /// One end of a typed relationship (/3 `interfaces`). `schema`/`fields` are not read: codegen reads the OpenAPI file.
     private sealed record InterfaceJson(string? Role, RelationshipJson? Rel, string? Kind, string? Id, string? Method, string? Path, string? File, string? Pack, string? Name, string? Version);
-    private sealed record ElementJson(string Id, string Name, string Kind, List<string>? Code, string? Risk, [property: JsonPropertyName("in_scope")] bool? InScope, string? Repo = null, List<InterfaceJson>? Interfaces = null, string? Why = null, List<GapJson>? Gaps = null);
+    private sealed record ElementJson(string Id, string Name, string Kind, List<string>? Code, string? Risk, [property: JsonPropertyName("in_scope")] bool? InScope, string? Repo = null, List<InterfaceJson>? Interfaces = null, string? Why = null, List<GapJson>? Gaps = null, [property: JsonPropertyName("code_from")] string? CodeFrom = null);
     private sealed record GapJson(string? Intent, string? Missing);
     private sealed record RelationshipJson(string From, string To);
     private sealed record ElementsJson(string? Schema, List<ElementJson>? Elements, List<RelationshipJson>? Relationships, List<string>? Events, List<string>? Reserved);
@@ -568,8 +568,13 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
     private static List<ElementSpec> Elements(ResolvedModel model, List<string> errors)
     {
         var specs = new List<ElementSpec>();
+        var ids = model.Elements.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var e in model.Elements)
         {
+            // L7: an element whose code is inherited (designc `code_from`) carries its container's areas. Parent and child sharing areas is
+            // by design, and nothing here rejects overlapping areas between elements; only a code_from that names nothing is refused.
+            if (e.CodeFrom is not null && !ids.Contains(e.CodeFrom)) errors.Add($"elements.json: '{e.Id}' takes its code from '{e.CodeFrom}', which is not an element of the handover");
+            if (e.CodeFrom is not null && e.Code is null) errors.Add($"elements.json: '{e.Id}' names code_from '{e.CodeFrom}' but carries no code");
             // A container or component the work item may build is kept even without code, so the Factory's preflight can name it.
             var buildable = e.Kind is "container" or "component" && (e.InScope ?? true);
             if (e.Code is null && !buildable) continue;
