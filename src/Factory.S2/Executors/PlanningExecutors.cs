@@ -37,6 +37,14 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         // A resume is a new attempt, and names the procedures it runs with: each trace says which prompts and policies ran it.
         await svc.LogAsync(msg.RunId, "start", LedgerKinds.RunStarted,
             payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath)), ct: cancellationToken);
+        // Once per run: a resume reads the row back and does not write it again.
+        if (!handover.UiUnchecked.IsEmpty)
+        {
+            var written = false;
+            await foreach (var e in svc.Ledger.ReadAsync(msg.RunId, cancellationToken))
+                if (e.Kind == LedgerKinds.UiSkipped) { written = true; break; }
+            if (!written) await svc.LogAsync(msg.RunId, "start", LedgerKinds.UiSkipped, payload: HandoverChecks.UiSkippedPayload(handover), ct: cancellationToken);
+        }
 
         // Zero model calls: a design that cannot be planned fails here, not after the planner's attempts. A stored plan skips it (the validator decides).
         if (!File.Exists(svc.Settings.PlanPath(msg.RunId)) && Core.PlanPreflight(handover) is { Length: > 0 } blocked)

@@ -555,7 +555,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var deferred = ManualChecks.Deferred(policy.Enforcement, manual);
 
         var branch = GitWorkspace.IntegrationBranch(msg.RunId);
-        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken);
+        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken) + await UiSkippedSectionAsync(msg.RunId, cancellationToken);
         IReadOnlyList<SplitMerge.RepoPr> prs = [];
         string url;
         if (svc.IsSplit)
@@ -706,6 +706,14 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             if (e is { Kind: LedgerKinds.Verify, Stage: "quality" or "mutation", TaskId: not null, Outcome: not null, Payload: not null })
                 rows.Add(new QualityRow(e.Stage, e.TaskId, e.Outcome, e.Payload));
         return QualityReport.Section(rows) is { } section ? "\n" + section : "";
+    }
+
+    private async Task<string> UiSkippedSectionAsync(string runId, CancellationToken ct)
+    {
+        var rows = new List<LedgerEvent>();
+        await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
+            if (e.Kind == LedgerKinds.UiSkipped) rows.Add(e);
+        return HandoverChecks.UiSkippedSection(rows) is { } section ? "\n" + section : "";
     }
 
     private async Task<string> InstallScriptsSectionAsync(string runId, CancellationToken ct)

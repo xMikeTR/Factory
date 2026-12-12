@@ -144,6 +144,7 @@ try
                     ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId, name)));
 
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
+            RequireUiContract(parsed, Console.Error);
 
             // A new run for an item already over its token budget is refused (a resume of a started run is not new;
             // started means the workflow copied the handover, so a refused attempt's result.json does not count).

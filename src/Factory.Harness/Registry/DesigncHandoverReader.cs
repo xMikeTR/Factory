@@ -81,6 +81,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var dependencies = Dependencies(manifest, files, elements, errors);
         var propertyTests = PropertyTests(manifest, elements, errors);
         var (change, units) = Change(manifest, errors);
+        var (uiUnchecked, uiRequired) = UiContractGaps(manifest, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -122,9 +123,30 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(entities),
             Core.ToList(propertyTests),
             change is null ? FSharpOption<string>.None : FSharpOption<string>.Some(change),
-            Core.ToList(units));
+            Core.ToList(units),
+            Core.ToList(uiUnchecked),
+            uiRequired);
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
+    }
+
+    /// `ui_unchecked` (element ids with UI and no screen in ui.json, never empty) and `ui_required` (true): both optional, written by designc only when
+    /// they apply. A value of another shape is a reader error, like the other keys.
+    private static (List<string> Unchecked, bool Required) UiContractGaps(Dictionary<string, object?> manifest, List<string> errors)
+    {
+        var unchecked_ = new List<string>();
+        if (manifest.TryGetValue("ui_unchecked", out var raw))
+        {
+            if (raw is List<object?> list && list.Count > 0 && list.All(x => x is string { Length: > 0 })) unchecked_.AddRange(list.Cast<string>());
+            else errors.Add("handover.yaml: ui_unchecked must be a non-empty list of element ids");
+        }
+        var required = false;
+        if (manifest.TryGetValue("ui_required", out var req))
+        {
+            if (req is string s && bool.TryParse(s, out var b)) required = b;
+            else errors.Add("handover.yaml: ui_required must be true or false");
+        }
+        return (unchecked_, required);
     }
 
     private static readonly string[] UnitKinds = ["requirement", "item"];

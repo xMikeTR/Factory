@@ -20,6 +20,7 @@ public static class RegistryStreams
         ["wip_limit_changed"] = "pipeline.jsonl",
         ["ui_acceptance_failed"] = "pipeline.jsonl",
         ["ui_result"] = "pipeline.jsonl",
+        ["ui_skipped"] = "pipeline.jsonl", // designc accepts it from its U3 slice on; RunLedgerFoldTests allows the fixture to lack it until then
         ["stage_verdict"] = "pipeline.jsonl",
         ["item_budget"] = "pipeline.jsonl",
         ["item_judge"] = "pipeline.jsonl",

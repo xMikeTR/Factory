@@ -12,6 +12,8 @@ public static class DesigncSchema
     /// A top-level list of the pinned schema (`caught_by`, `origins`, `escape_buckets`).
     public static List<string> StringList(string key) => Strings(Schema.GetProperty(key));
 
+    public static bool Knows(string kind) => Schema.GetProperty("kinds").TryGetProperty(kind, out _);
+
     public static string StreamOf(string kind) => Schema.GetProperty("kinds").GetProperty(kind).GetProperty("stream").GetString()!;
 
     public static List<string> Validate(string line)

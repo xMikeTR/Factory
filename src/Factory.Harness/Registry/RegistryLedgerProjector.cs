@@ -50,6 +50,7 @@ public static partial class RegistryLedgerProjector
         }
         rows.AddRange(AcceptanceFailures(run, handover));
         rows.AddRange(UiResults(run, handover));
+        rows.AddRange(UiSkipped(run, handover));
         rows.AddRange(StageVerdicts(run, handover));
         rows.AddRange(Outcomes(run));
         if (HandoverClosed(run, handover) is { } closed) rows.Add(closed);
@@ -364,6 +365,25 @@ public static partial class RegistryLedgerProjector
                 w.WriteString("outcome", outcome);
                 if (handover.WorkItem is { } item) w.WriteString("item", item);
             }));
+    }
+
+    /// `ui_skipped {elements, reason}`: in-scope UI elements no `ui:` check ran for, because the handover had no screen for them. One row per run.
+    private static IEnumerable<(DateTimeOffset, RegistryEvent)> UiSkipped(IReadOnlyList<LedgerEvent> run, HandoverRef handover)
+    {
+        var e = run.FirstOrDefault(e => e.Kind == LedgerKinds.UiSkipped && e.Payload is not null);
+        if (e is null) yield break;
+        using var doc = TryParse(e.Payload!);
+        if (doc is null || Prop(doc.RootElement, "elements") is not { ValueKind: JsonValueKind.Array } list) yield break;
+        var elements = list.EnumerateArray().Select(x => x.GetString()).OfType<string>().Where(s => s.Length > 0).ToList();
+        if (elements.Count == 0) yield break;
+        yield return (e.Ts, Row(Pipeline, "ui_skipped", e, w =>
+        {
+            w.WriteStartArray("elements");
+            foreach (var el in elements) w.WriteStringValue(el);
+            w.WriteEndArray();
+            w.WriteString("reason", Prop(doc.RootElement, "reason")?.GetString() is { Length: > 0 } reason ? reason : "no_contract");
+            if (handover.WorkItem is { } item) w.WriteString("item", item);
+        }));
     }
 
     /// Run ends that are a verdict on the work, and the evidence kind designc's `outcome.ref` names. Other failed ends
