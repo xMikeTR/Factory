@@ -58,6 +58,15 @@ public static class CliOptions
         warn.WriteLine($"warning: {issue.Message}");
     }
 
+    /// A handover with in-scope UI elements and no screen for them runs no `ui:` check for those: say so (warning), or refuse when the registry
+    /// requires UI. Called before any model call; the same rule `check` applies (HandoverChecks.UiContract).
+    public static void RequireUiContract(Handover handover, TextWriter warn)
+    {
+        if (HandoverChecks.UiContract(handover) is not var (issue, isError)) return;
+        if (isError) throw new FactoryRejectedException("UI contract required", [$"{issue.Message}. {issue.Fix}"]);
+        warn.WriteLine($"warning: {issue.Message}");
+    }
+
     /// `--github` (gh CLI) or `--azdo` (az CLI, Azure DevOps Repos); null for neither, a dry run. Both is refused.
     public static IMergedPullRequests? PullRequestHost(Dictionary<string, string> opts, string repoPath) =>
         (opts.ContainsKey("github"), opts.ContainsKey("azdo")) switch

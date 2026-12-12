@@ -257,7 +257,11 @@ type Handover =
       /// The change this handover sends (handover.yaml `change`); the code branch is `change/<name>`. None for a one-item or design handover.
       Change: string option
       /// The change's units in build order (handover.yaml `units`); empty for a one-item or design handover, where `WorkItem` is the one unit.
-      Units: HandoverUnit list }
+      Units: HandoverUnit list
+      /// In-scope UI elements (ids as in elements.json) that have no screen in ui.json (handover.yaml `ui_unchecked`); empty when absent.
+      UiUnchecked: string list
+      /// The registry requires UI (handover.yaml `ui_required: true`); false when absent.
+      UiRequired: bool }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 

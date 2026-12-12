@@ -43,13 +43,14 @@
             ]
           },
           "code": {
-            "description": "d.code: where this element's code lives, as normalised repo path patterns (docs/path-patterns.json). Present only when declared.",
+            "description": "d.code: where this element's code lives, as normalised repo path patterns (docs/path-patterns.json). Own, or inherited from the nearest ancestor that declares it (see code_from). Present only when declared or inherited.",
             "type": "array",
             "items": {
               "type": "string"
             },
             "minItems": 1
           },
+          "code_from": { "description": "Present only when this element declares no d.code of its own and its code and risk are inherited: the id of the nearest ancestor that declares d.code. A container or component never carries code_from alongside a d.code of its own; a person or software system never inherits (DC009 lets d.code sit on the container or its components, not both).", "type": "string", "minLength": 1 },
           "repo": {
             "description": "d.repo, from the element or its nearest container: the repo its code lives in (a key of designc.json repos). Present only when declared.",
             "type": "string",

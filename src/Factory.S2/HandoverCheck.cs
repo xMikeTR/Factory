@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.Core;
+using Factory.Harness;
 using Factory.Harness.Policy;
 using Factory.Harness.Registry;
 using YamlDotNet.Serialization;
@@ -58,6 +59,8 @@ public static class HandoverChecks
     public const string NoAgentContract = "NO_AGENT_CONTRACT";
     public const string UiPreviewUntrusted = "UI_PREVIEW_UNTRUSTED";
     public const string CodegenClash = "CODEGEN_CONTRACT_CLASH";
+    public const string UiContractMissing = "UI_CONTRACT_MISSING";
+    public const string UiSkippedReason = "no_contract";
 
     /// A newer frozen handover of the same item exists in the registry (null when this is the newest, names no item or is not under one).
     public static CheckIssue? Stale(string handoverArg, string? registryPath)
@@ -104,6 +107,34 @@ public static class HandoverChecks
         return mode == "require"
             ? (new CheckIssue(NoAgentContract, null, null, string.Join("; ", uncovered.Select(a => $"{a} has no compiled contract")), fix), true)
             : (new CheckIssue(NoAgentContract, null, null, $"no compiled contract for {string.Join(", ", uncovered)} (FACTORY_CONTRACTS=require refuses this)", fix), false);
+    }
+
+    /// In-scope UI elements the handover has no screen for (`ui_unchecked`), so no `ui:` check will run for them: a warning, or an error when the
+    /// registry requires UI (`ui_required`). Judged by `ui_unchecked` itself: a handover with some screens can still leave other elements unchecked.
+    /// `check` and `run` both call this, so they cannot disagree. Null when every UI element has a screen (or the handover names none).
+    public static (CheckIssue Issue, bool IsError)? UiContract(Handover handover)
+    {
+        if (handover.UiUnchecked.IsEmpty) return null;
+        var elements = string.Join(", ", handover.UiUnchecked);
+        return handover.UiRequired
+            ? (new CheckIssue(UiContractMissing, null, null, $"UI is required by the registry, but the handover has no UI contract for {elements}",
+                "In designc: add the screen spec for these elements, then freeze again."), true)
+            : (new CheckIssue(UiContractMissing, null, null, $"UI checks will not run: the handover has no UI contract for {elements}",
+                "In designc: add the screen spec for these elements, then freeze again."), false);
+    }
+
+    /// The `ui_skipped` ledger payload (one row per run): the elements no page was checked for.
+    public static string UiSkippedPayload(Handover handover) =>
+        JsonSerializer.Serialize(new { elements = handover.UiUnchecked.ToArray(), reason = UiSkippedReason });
+
+    /// The run report's section for the `ui_skipped` row, or null when the run has none.
+    public static string? UiSkippedSection(IEnumerable<LedgerEvent> rows)
+    {
+        var row = rows.FirstOrDefault(r => r.Kind == LedgerKinds.UiSkipped && r.Payload is not null);
+        if (row is null) return null;
+        using var doc = JsonDocument.Parse(row.Payload!);
+        var elements = doc.RootElement.TryGetProperty("elements", out var e) ? e.EnumerateArray().Select(x => x.GetString()).OfType<string>().ToArray() : [];
+        return $"### UI checks did not run\nNo UI contract for {string.Join(", ", elements)}: no page of these was checked.\n";
     }
 
     /// Generated contract code that would clash (two OpenAPI files with one stem in a repo): `run` refuses it before the planner.
@@ -163,6 +194,7 @@ public static class HandoverCheck
             errors.AddRange(HandoverChecks.Preflight(handover));
             var (contract, contractIsError) = HandoverChecks.Contracts(handover, env.GetValueOrDefault("FACTORY_CONTRACTS"));
             if (contract is not null) (contractIsError ? errors : warnings).Add(contract);
+            if (HandoverChecks.UiContract(handover) is var (uiIssue, uiIsError)) (uiIsError ? errors : warnings).Add(uiIssue);
 
             if (isDir && !handover.Ui.IsEmpty)
             {

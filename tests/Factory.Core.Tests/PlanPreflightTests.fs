@@ -14,7 +14,7 @@ let private handover (els: ElementSpec list) : Handover =
       Uncovered = []; ApiContracts = []; RequirementRisk = None; RequirementDataClass = None; Ui = []; Tests = None
       ScenarioTests = []; ScenarioSkipped = []; Interfaces = []; ApiContractTexts = []; Dependencies = None; ApiScenarios = []
       Entities = []
-      PropertyTests = []; Change = None; Units = [] }
+      PropertyTests = []; Change = None; Units = []; UiUnchecked = []; UiRequired = false }
 
 let private ofKind kind (e: ElementSpec) = { e with Kind = Some kind }
 

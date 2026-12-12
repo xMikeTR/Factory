@@ -285,7 +285,9 @@ module Json =
                       Requirements = strs p uo "requirements"
                       Elements = strs p uo "elements"
                       InScope = strs p uo "inScope"
-                      Touches = strs p uo "touches" }) })
+                      Touches = strs p uo "touches" })
+              UiUnchecked = strs "$" o "uiUnchecked"
+              UiRequired = (match o.["uiRequired"] with null -> false | v -> (try v.GetValue<bool>() with _ -> fail "$.uiRequired: expected a boolean")) })
 
     // ---------- plan ----------
 
@@ -531,6 +533,8 @@ module Json =
                                   "inScope", strArr u.InScope
                                   "touches", strArr u.Touches ]
                        "units", JsonArray(h.Units |> List.map unitNode |> Array.ofList)
+                   if not h.UiUnchecked.IsEmpty then "uiUnchecked", strArr h.UiUnchecked
+                   if h.UiRequired then "uiRequired", JsonValue.Create true
                    if not h.ApiContractTexts.IsEmpty then
                        "apiContractTexts", JsonArray(h.ApiContractTexts |> List.map (fun t -> node [ "path", JsonValue.Create t.Path; "sha256", JsonValue.Create t.Sha256; "text", JsonValue.Create t.Text ]) |> Array.ofList) ]
         root.ToJsonString(JsonSerializerOptions(WriteIndented = true))

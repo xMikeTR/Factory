@@ -68,6 +68,7 @@
     "run_ended",
     "parity_result",
     "ui_result",
+    "ui_skipped",
     "feature_result",
     "stage_verdict",
     "trace",
@@ -1351,6 +1352,23 @@
         "screen": "string",
         "commit": "string|null",
         "outcome": "string",
+        "item": "string"
+      },
+      "rules": []
+    },
+    "ui_skipped": {
+      "stream": "pipeline.jsonl",
+      "required": [
+        "elements",
+        "reason"
+      ],
+      "optional": [
+        "item"
+      ],
+      "enums": {},
+      "types": {
+        "elements": "array",
+        "reason": "string",
         "item": "string"
       },
       "rules": []

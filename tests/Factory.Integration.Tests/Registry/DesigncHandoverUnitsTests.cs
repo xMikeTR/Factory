@@ -1,7 +1,6 @@
 using Factory.Core;
 using Factory.Harness.Registry;
 using Xunit;
-using Xunit;
 
 namespace Factory.Integration.Tests.Registry;
 

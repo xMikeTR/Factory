@@ -25,7 +25,7 @@ public class UnitDropTests
         new(b.Id, b.Digest, b.Elements, b.Decisions, b.ProtectedPaths, b.EventVocabulary, b.Relationships, b.AcceptanceSpecs, b.WorkItem, b.DesignTokens, b.DesignVersion,
             b.AcceptanceCriteria, b.LoopSpecs, b.References, b.Contracts, b.Uncovered, b.ApiContracts, b.RequirementRisk, b.RequirementDataClass, b.Ui, b.Tests,
             b.ScenarioTests, b.ScenarioSkipped, b.Interfaces, b.ApiContractTexts, b.Dependencies, b.ApiScenarios, b.Entities, b.PropertyTests,
-            FSharpOption<string>.Some("orders-module"), ListModule.OfSeq(units));
+            FSharpOption<string>.Some("orders-module"), ListModule.OfSeq(units), FSharpList<string>.Empty, false);
 
     private static string Plan(Handover h, string verifyOfSecond) => JsonSerializer.Serialize(new
     {
