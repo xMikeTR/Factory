@@ -165,4 +165,79 @@ public class RestoreGateFeedTests : IDisposable
         Assert.Equal([".npmrc", "web/.npmrc"], found.Select(f => f.Path).Order().ToArray());
         Assert.DoesNotContain(found, f => f.Text.Contains("tampered"));
     }
+
+    // Symlinked restore inputs: the plan reads files host-side, so a link out of the worktree must be refused before any read.
+    private string Outside(string text)
+    {
+        var f = Path.Combine(_own, "secret.txt");
+        File.WriteAllText(f, text);
+        return f;
+    }
+
+    [Fact]
+    public async Task A_symlinked_package_json_pointing_outside_is_refused_without_reading_it()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var target = Outside("TOP-SECRET-CONTENT");
+        File.Delete(Path.Combine(_dir, "web/package.json"));
+        File.CreateSymbolicLink(Path.Combine(_dir, "web/package.json"), target);
+        foreach (var feed in new NpmFeed?[] { null, Feed() })
+        {
+            var plan = await RestoreGate.PlanAsync(_dir, default, feed);
+            Assert.Contains(plan.Refusals, r => r.StartsWith("web/package.json:") && r.Contains("link"));
+            Assert.DoesNotContain(plan.Refusals, r => r.Contains("TOP-SECRET") || r.Contains("invalid"));
+            Assert.DoesNotContain("web", plan.NpmDirs);
+        }
+    }
+
+    [Fact]
+    public async Task A_symlinked_lockfile_pointing_outside_is_refused()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var target = Outside("TOP-SECRET-CONTENT");
+        File.Delete(Path.Combine(_dir, "web/package-lock.json"));
+        File.CreateSymbolicLink(Path.Combine(_dir, "web/package-lock.json"), target);
+        var plan = await RestoreGate.PlanAsync(_dir, default);
+        Assert.Contains(plan.Refusals, r => r.StartsWith("web/package-lock.json:"));
+        Assert.Empty(plan.NpmDirs);
+        Assert.Empty(await RestoreGate.SkippedInstallScriptsAsync(_dir, ["web"], [], default));
+    }
+
+    [Fact]
+    public async Task A_symlinked_directory_pointing_outside_is_not_walked()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var outside = Directory.CreateDirectory(Path.Combine(_own, "elsewhere")).FullName;
+        File.WriteAllText(Path.Combine(outside, "package.json"), "TOP-SECRET-CONTENT");
+        File.WriteAllText(Path.Combine(outside, "x.csproj"), "TOP-SECRET-CONTENT");
+        File.CreateSymbolicLink(Path.Combine(_dir, "linked"), outside);
+        var plan = await RestoreGate.PlanAsync(_dir, default);
+        Assert.Contains(plan.Refusals, r => r.StartsWith("linked:") && r.Contains("outside"));
+        Assert.DoesNotContain(plan.Refusals, r => r.Contains("TOP-SECRET"));
+        Assert.Empty(plan.Projects);
+        Assert.DoesNotContain("linked", plan.NpmDirs);
+    }
+
+    [Fact]
+    public async Task A_symlink_HEAD_tracks_unchanged_and_inside_the_worktree_is_kept()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Write("web/real.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        File.CreateSymbolicLink(Path.Combine(_dir, "web/alias.csproj"), "real.csproj");
+        Commit();
+        var plan = await RestoreGate.PlanAsync(_dir, default);
+        Assert.DoesNotContain(plan.Refusals, r => r.StartsWith("web/alias.csproj:"));
+        Assert.Contains("web/alias.csproj", plan.Projects);
+    }
+
+    [Fact]
+    public async Task A_new_symlink_inside_the_worktree_is_still_refused()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Write("web/real.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        Commit();
+        File.CreateSymbolicLink(Path.Combine(_dir, "web/alias.csproj"), "real.csproj");
+        var plan = await RestoreGate.PlanAsync(_dir, default);
+        Assert.Contains(plan.Refusals, r => r.StartsWith("web/alias.csproj:") && r.Contains("link"));
+    }
 }

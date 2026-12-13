@@ -647,3 +647,36 @@ public class DockerSandboxPreflightTests : SetupTestBase
         Assert.DoesNotContain("needs WSL", o.ToString());
     }
 }
+
+public class NpmrcWithLocalSandboxTests : SetupTestBase
+{
+    [Fact]
+    public async Task Doctor_warns_when_FACTORY_NPMRC_is_set_and_the_sandbox_includes_local_but_does_not_fail()
+    {
+        var f = Path.Combine(Path.GetTempPath(), "s2-localwarn-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(f, "registry=https://pkgs.example.test/npm/\n");
+        try
+        {
+            Env["FACTORY_NPMRC"] = f;
+            Env["FACTORY_SANDBOX"] = "docker,local";
+            var o = new StringWriter();
+            await SetupCommands.RunAsync("doctor", [], Ctx(), new StringReader(""), o, new StringWriter(), CancellationToken.None);
+            Assert.Contains("note     " + Factory.Harness.Sandbox.NpmFeed.LocalWarning, o.ToString());
+            Env["FACTORY_SANDBOX"] = "docker";
+            var o2 = new StringWriter();
+            await SetupCommands.RunAsync("doctor", [], Ctx(), new StringReader(""), o2, new StringWriter(), CancellationToken.None);
+            Assert.DoesNotContain(Factory.Harness.Sandbox.NpmFeed.LocalWarning, o2.ToString());
+        }
+        finally { File.Delete(f); }
+    }
+
+    [Fact]
+    public void The_warning_applies_only_with_a_feed_and_local_in_the_list()
+    {
+        var local = Factory.Harness.Sandbox.FallbackSandboxFactory.Parse("docker,local");
+        var docker = Factory.Harness.Sandbox.FallbackSandboxFactory.Parse("docker");
+        Assert.Equal(Factory.Harness.Sandbox.NpmFeed.LocalWarning, Factory.Harness.Sandbox.NpmFeed.LocalProblem(true, local));
+        Assert.Null(Factory.Harness.Sandbox.NpmFeed.LocalProblem(false, local));
+        Assert.Null(Factory.Harness.Sandbox.NpmFeed.LocalProblem(true, docker));
+    }
+}

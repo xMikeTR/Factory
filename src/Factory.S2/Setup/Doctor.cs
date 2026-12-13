@@ -87,6 +87,8 @@ public static class Doctor
             var feedProblems = feed.Problems();
             if (feedProblems.Count == 0) Ok($"private npm feed: {feed.Path} (mounted read-only into the npm install's own container; where agents' code can read is checked at each run)");
             foreach (var why in feedProblems) Problem(why, "factory-s2 config set FACTORY_NPMRC <path of your npmrc>   (or factory-s2 config unset FACTORY_NPMRC)");
+            try { if (NpmFeed.LocalProblem(true, FallbackSandboxFactory.Parse(Get("FACTORY_SANDBOX") is { Length: > 0 } sb ? sb : null)) is { } warn) Note(warn); }
+            catch (ArgumentException) { /* reported above */ }
         }
 
         var contracts = Get("FACTORY_CONTRACTS");

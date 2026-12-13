@@ -269,7 +269,7 @@ Docker contract tests are opt-in: `FACTORY_TEST_DOCKER=1 dotnet test --filter Do
 
 ### Private npm feed
 
-By default npm restores from npmjs.org only. If your packages live on a private feed (Azure Artifacts, Artifactory), point `FACTORY_NPMRC` at your own npmrc file: `factory-s2 config set FACTORY_NPMRC ~/factory.npmrc` (or `factory-s2 setup --section npm`). Only the path is stored; with it unset nothing changes.
+By default npm restores from npmjs.org only. If your packages live on a private feed (Azure Artifacts, Artifactory), point `FACTORY_NPMRC` at your own npmrc file: `factory-s2 config set FACTORY_NPMRC ~/factory.npmrc` (or `factory-s2 setup --section npm`). Only the path is stored; with it unset nothing changes. Use `FACTORY_SANDBOX=docker` only with it: the `local` sandbox has no filesystem isolation, so code the agents write can read that file there (`local` never uses the login itself; `doctor` and `run` warn when both are set).
 
 ```
 # ~/factory.npmrc   (chmod 600; a read-only token, never your personal full-access one)

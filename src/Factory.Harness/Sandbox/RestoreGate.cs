@@ -34,8 +34,16 @@ public static partial class RestoreGate
             foreach (var tracked in await TrackedNpmrcsAsync(worktree, ct))
                 if (!File.Exists(Path.Combine(worktree, tracked)))
                     refusals.Add($"{tracked}: this task deleted it; the npm restore uses HEAD's .npmrc, because it outranks the login's own settings");
-        foreach (var path in Inputs(worktree, worktree))
+        var outside = new List<string>();
+        var inputs = Inputs(worktree, worktree, outside).ToList();
+        refusals.AddRange(outside.Select(d => $"{d}: a link to a folder outside the worktree; the restore does not read through it"));
+        foreach (var path in inputs)
         {
+            if (await LinkProblemAsync(worktree, path, ct) is { } linked)
+            {
+                refusals.Add(linked);
+                continue;
+            }
             var before = await HeadAsync(worktree, path, ct);
             var after = await File.ReadAllTextAsync(Path.Combine(worktree, path), ct);
             var errors = feed is null
@@ -49,6 +57,9 @@ public static partial class RestoreGate
             if (Path.GetFileName(path) == "package.json")
             {
                 var dir = Path.GetDirectoryName(path)!.Replace('\\', '/');
+                var lockPath = (dir.Length == 0 ? "" : dir + "/") + "package-lock.json";
+                if (File.Exists(Path.Combine(worktree, lockPath)) && await LinkProblemAsync(worktree, lockPath, ct) is not null)
+                    continue; // refused under its own name, above
                 if (!File.Exists(Path.Combine(worktree, dir, "package-lock.json")))
                     refusals.Add($"{path}: no package-lock.json next to it; npm ci installs only with a lockfile beside it (nothing else pins what would install)");
                 else if (dir.Length > 0 && !SafePath().IsMatch(dir))
@@ -113,8 +124,12 @@ public static partial class RestoreGate
     {
         var skipped = new List<string>();
         foreach (var dir in directories)
+        {
+            var lockPath = (dir is "" or "." ? "" : dir + "/") + "package-lock.json";
+            if (await LinkProblemAsync(worktree, lockPath, ct) is not null) continue;
             skipped.AddRange(SkippedInstallScripts(await File.ReadAllTextAsync(Path.Combine(worktree, dir, "package-lock.json"), ct), allowed)
                 .Select(p => $"{dir}: {p}"));
+        }
         return skipped;
     }
 
@@ -122,7 +137,7 @@ public static partial class RestoreGate
     public static string FullCommand(RestorePlan plan) =>
         string.Join(" && ", new[] { plan.Projects.Count > 0 ? "(" + Command(plan.Projects) + ")" : null, plan.NpmDirs.Count > 0 ? "(" + NpmCommand(plan.NpmDirs) + ")" : null }.OfType<string>());
 
-    private static IEnumerable<string> Inputs(string root, string dir)
+    private static IEnumerable<string> Inputs(string root, string dir, List<string> outside)
     {
         foreach (var file in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal))
         {
@@ -133,8 +148,51 @@ public static partial class RestoreGate
         {
             var name = Path.GetFileName(sub);
             if (name.StartsWith('.') || Skipped.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
-            foreach (var rel in Inputs(root, sub)) yield return rel;
+            if (new DirectoryInfo(sub).LinkTarget is not null && !Inside(root, RealPath(sub)))
+            {
+                outside.Add(Path.GetRelativePath(root, sub).Replace('\\', '/'));
+                continue;
+            }
+            foreach (var rel in Inputs(root, sub, outside)) yield return rel;
         }
+    }
+
+    /// Why this restore input must not be read, or null. The plan reads these files in the Factory process, so a link that leaves the worktree is
+    /// refused before any read, and the message never holds content. A file that is a link is refused too, unless HEAD tracks the same link and it stays inside.
+    private static async Task<string?> LinkProblemAsync(string worktree, string path, CancellationToken ct)
+    {
+        var full = Path.Combine(worktree, path);
+        var real = RealPath(full);
+        if (!Inside(worktree, real)) return $"{path}: a link to a file outside the worktree; the restore does not read through it";
+        var target = new FileInfo(full).LinkTarget;
+        if (target is null) return null;
+        var tree = await ProcessRunner.RunAsync("git", ["ls-tree", "HEAD", "--", path], worktree, TimeSpan.FromSeconds(30), ct: ct);
+        if (tree.Succeeded && tree.Output.StartsWith("120000 ", StringComparison.Ordinal) && await HeadAsync(worktree, path, ct) is { } head && head.TrimEnd('\n') == target)
+            return null;
+        return $"{path}: a symbolic link the base does not have; the restore reads only real files";
+    }
+
+    private static bool Inside(string root, string real)
+    {
+        var r = RealPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return (real.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).StartsWith(r, StringComparison.Ordinal);
+    }
+
+    /// The path with every link in it followed, one component at a time (a missing tail stays as written).
+    private static string RealPath(string path, int depth = 0)
+    {
+        var full = Path.GetFullPath(path);
+        var cur = Path.GetPathRoot(full)!;
+        foreach (var part in full[cur.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            cur = Path.Combine(cur, part);
+            FileSystemInfo info = Directory.Exists(cur) ? new DirectoryInfo(cur) : new FileInfo(cur);
+            if (info.LinkTarget is null) continue;
+            if (depth > 20) return Path.Combine(cur, "?loop");
+            var t = info.LinkTarget;
+            cur = RealPath(Path.IsPathRooted(t) ? t : Path.Combine(Path.GetDirectoryName(cur)!, t), depth + 1);
+        }
+        return cur;
     }
 
     /// The registries named by the .npmrc files HEAD has in the folder of `path` and above it (the nearest first): the ones npm reads for a package there.

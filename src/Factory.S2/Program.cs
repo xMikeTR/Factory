@@ -66,6 +66,8 @@ try
             Console.Error.WriteLine(sandboxProblem);
             return 2;
         }
+        if (cmd == "run" && NpmFeed.LocalProblem(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FACTORY_NPMRC")), sandboxNames) is { } localWarning)
+            Console.Error.WriteLine("warning: " + localWarning);
     }
     switch (cmd)
     {
