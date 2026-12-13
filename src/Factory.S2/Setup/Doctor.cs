@@ -74,14 +74,10 @@ public static class Doctor
 
         try
         {
-            if (FallbackSandboxFactory.Parse(Get("FACTORY_SANDBOX") is { Length: > 0 } s ? s : null).Contains("docker"))
-            {
-                var engine = Get("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } e ? e : "podman";
-                if (ctx.OnPath(engine)) Ok($"container engine {engine} is on the PATH");
-                else Problem($"the sandbox needs a container engine and {engine} is not on the PATH",
-                    engine == "podman" ? "factory-s2 config set FACTORY_CONTAINER_ENGINE docker   (if you use docker), or install podman" : $"install {engine}",
-                    "or run without containers: factory-s2 config set FACTORY_SANDBOX local   (see README, Sandbox)");
-            }
+            var names = FallbackSandboxFactory.Parse(Get("FACTORY_SANDBOX") is { Length: > 0 } s ? s : null);
+            var engine = Get("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } e ? e : "podman";
+            if (SandboxPreflight.Problem(names, localFallbackOk: false, ctx.IsWindows, ctx.OnPath, engine) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
+            else if (names.Contains("docker")) Ok($"container engine {engine} is on the PATH");
         }
         catch (ArgumentException e) { Problem(e.Message, "factory-s2 config set FACTORY_SANDBOX docker"); }
 

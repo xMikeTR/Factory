@@ -284,6 +284,8 @@ Where the login goes: mounted read-only (`/run/factory/npmrc`) into a separate s
 
 It is refused, before any container starts, when the file is missing; is inside the repo, the worktree or the registry (symlinks are resolved); contains `${VAR}` (the variable is named); or names a registry that is not https. npm reads the project's `.npmrc` over yours, so a task cannot add or change a `.npmrc` at any level, or delete HEAD's, and the restore uses HEAD's. A new or changed lockfile entry may resolve from npmjs.org or from an https registry named in HEAD's `.npmrc` or your file (scheme, host and path prefix on a segment boundary); a `@scope` whose registry is set may resolve only from that one. A restore that fails with 401, 403 or E404 on a scoped package says so in one line and points here. Docker case: `FACTORY_TEST_DOCKER=1 FACTORY_CONTAINER_ENGINE=docker dotnet test --filter PrivateNpmFeedDocker`.
 
+On native Windows the docker sandbox needs WSL (preview, replay, run and `doctor` say so); `FACTORY_SANDBOX=local` still works there.
+
 ### PObserve
 
 PObserve runs as an integration verify step: the runner image carries the PObserve CLI (built

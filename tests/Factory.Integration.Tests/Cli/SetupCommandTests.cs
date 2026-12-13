@@ -626,3 +626,24 @@ public class PrivateFeedSettingTests : SetupTestBase
         Assert.Contains("does not exist", bad);
     }
 }
+
+public class DockerSandboxPreflightTests : SetupTestBase
+{
+    [Fact]
+    public async Task Doctor_on_native_Windows_with_the_docker_sandbox_says_it_needs_WSL()
+    {
+        var o = new StringWriter();
+        var exit = await SetupCommands.RunAsync("doctor", [], Ctx() with { IsWindows = true }, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        Assert.NotEqual(0, exit);
+        Assert.Contains("needs WSL", o.ToString());
+    }
+
+    [Fact]
+    public async Task Doctor_on_Windows_with_the_local_sandbox_has_no_such_complaint()
+    {
+        Env["FACTORY_SANDBOX"] = "local";
+        var o = new StringWriter();
+        await SetupCommands.RunAsync("doctor", [], Ctx() with { IsWindows = true }, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        Assert.DoesNotContain("needs WSL", o.ToString());
+    }
+}
