@@ -137,4 +137,32 @@ public class RestoreGateFeedTests : IDisposable
         Assert.Contains("--globalconfig /etc/factory/npmrc --userconfig /run/factory/npmrc", login);
         Assert.Contains("--ignore-scripts", login);
     }
+
+    [Fact]
+    public async Task HEADs_npmrc_with_a_variable_in_a_login_line_is_fine_but_in_a_registry_line_or_with_http_it_is_refused_naming_it()
+    {
+        Write("web/.npmrc", "@acme-test:registry=" + FeedUrl + "\n//pkgs.example.test/npm/:_authToken=${NPM_TOKEN}\n");
+        Commit();
+        Assert.Empty((await RestoreGate.PlanAsync(_dir, default, Feed())).Refusals);
+
+        Write("web/.npmrc", "@acme-test:registry=https://${FEED_HOST}/npm/\n");
+        Commit();
+        Assert.Contains((await RestoreGate.PlanAsync(_dir, default, Feed())).Refusals, r => r.StartsWith("web/.npmrc:") && r.Contains("${FEED_HOST}"));
+
+        Write("web/.npmrc", "registry=http://pkgs.example.test/npm/\n");
+        Commit();
+        Assert.Contains((await RestoreGate.PlanAsync(_dir, default, Feed())).Refusals, r => r.StartsWith("web/.npmrc:") && r.Contains("not https"));
+    }
+
+    [Fact]
+    public async Task The_head_npmrcs_the_restore_would_read_are_found_in_the_dir_and_its_parents_from_HEAD()
+    {
+        Write(".npmrc", "registry=https://pkgs.example.test/\n");
+        Write("web/.npmrc", "@acme-test:registry=" + FeedUrl + "\n");
+        Commit();
+        File.WriteAllText(Path.Combine(_dir, "web/.npmrc"), "tampered");
+        var found = await RestoreGate.HeadNpmrcsAsync(_dir, ["web"], default);
+        Assert.Equal([".npmrc", "web/.npmrc"], found.Select(f => f.Path).Order().ToArray());
+        Assert.DoesNotContain(found, f => f.Text.Contains("tampered"));
+    }
 }

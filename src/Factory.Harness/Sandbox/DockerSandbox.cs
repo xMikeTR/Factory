@@ -52,6 +52,9 @@ public sealed class DockerSandbox : ICommandSandbox
     /// Whether the person's npmrc was mounted in a restore container (never its content).
     public bool UsedNpmLogin { get; private set; }
 
+    /// Real logins written into a repo .npmrc (not `${NAME}` references): removed from the restore output too.
+    private IReadOnlyList<string> HeadSecrets { get; set; } = [];
+
     /// The result of the offline npm rebuild of the policy's packages; null when none was due.
     public ProcessResult? Rebuild { get; private set; }
 
@@ -85,7 +88,7 @@ public sealed class DockerSandbox : ICommandSandbox
                     sandbox.Restore = o.NpmFeed is not null && plan.NpmDirs.Count > 0
                         ? await sandbox.RestoreWithLoginAsync(plan, user, o, ct)
                         : await sandbox.RestoreWindowAsync(RestoreGate.FullCommand(plan), user, o, withLogin: false, ct);
-                    sandbox.Restore = Finish(sandbox.Restore, o.NpmFeed);
+                    sandbox.Restore = Finish(sandbox.Restore, o.NpmFeed, sandbox.HeadSecrets);
                     if (sandbox.Restore.Succeeded && plan.NpmDirs.Count > 0)
                     {
                         var allowed = o.NpmRebuild ?? [];
@@ -126,10 +129,10 @@ public sealed class DockerSandbox : ICommandSandbox
 
     /// The restore runs in its own short-lived container on the bridge, sharing the worktree and the NuGet cache; this container
     /// keeps its network (none) the whole time. Podman cannot swap a container off `none`, and this works the same on Docker.
-    private async Task<ProcessResult> RestoreWindowAsync(string command, string user, DockerSandboxOptions o, bool withLogin, CancellationToken ct)
+    private async Task<ProcessResult> RestoreWindowAsync(string command, string user, DockerSandboxOptions o, bool withLogin, CancellationToken ct, IReadOnlyList<(string Host, string Container)>? overlays = null)
     {
         var name = $"{_container}-restore{(withLogin ? "-npm" : "")}";
-        var args = RestoreWindowArgs(name, _worktree, user, o, command, withLogin);
+        var args = RestoreWindowArgs(name, _worktree, user, o, command, withLogin, overlays);
         try
         {
             return await ProcessRunner.RunAsync(ContainerEngine.Name, args, _worktree, RestoreTimeout + TimeSpan.FromSeconds(15), ct: ct,
@@ -151,15 +154,34 @@ public sealed class DockerSandbox : ICommandSandbox
         // The file may have changed since start-up: checked again right before it is mounted.
         if (o.NpmFeed!.Problems(("the worktree", _worktree)) is { Count: > 0 } problems) throw new ArgumentException(string.Join("\n", problems));
         UsedNpmLogin = true;
-        var npm = await RestoreWindowAsync(RestoreGate.NpmCommand(plan.NpmDirs, login: true), user, o, withLogin: true, ct);
+        // npm reads the project's .npmrc over the login's file, so a `_authToken=${NPM_TOKEN}` in it would be sent as that literal text. Over each .npmrc
+        // HEAD has, the npm container gets a read-only copy without any login line; the worktree's own file is never written.
+        var heads = await RestoreGate.HeadNpmrcsAsync(_worktree, plan.NpmDirs, ct);
+        HeadSecrets = [.. heads.SelectMany(h => NpmFeed.LiteralSecrets(h.Text))];
+        var temp = Directory.CreateTempSubdirectory("factory-npmrc-").FullName;
+        ProcessResult npm;
+        try
+        {
+            var overlays = new List<(string Host, string Container)>();
+            foreach (var (rel, text) in heads)
+            {
+                var container = Path.Combine(_worktree, rel);
+                if (!File.Exists(container) || new FileInfo(container).LinkTarget is not null) continue;
+                var copy = Path.Combine(temp, overlays.Count + ".npmrc");
+                await File.WriteAllTextAsync(copy, NpmFeed.StripLogin(text), ct);
+                overlays.Add((copy, container));
+            }
+            npm = await RestoreWindowAsync(RestoreGate.NpmCommand(plan.NpmDirs, login: true), user, o, withLogin: true, ct, overlays);
+        }
+        finally { try { Directory.Delete(temp, true); } catch (IOException) { } }
         return dotnet is null ? npm : new ProcessResult(npm.ExitCode, dotnet.Output + npm.Output, dotnet.Duration + npm.Duration, npm.TimedOut);
     }
 
     /// What may be stored or shown of a restore: the feed's secrets (and their decoded forms) removed, and one line pointing at FACTORY_NPMRC
     /// when a scoped package got a 401, 403 or E404.
-    private static ProcessResult Finish(ProcessResult r, NpmFeed? feed)
+    private static ProcessResult Finish(ProcessResult r, NpmFeed? feed, IReadOnlyList<string> headSecrets)
     {
-        var output = feed is null ? r.Output : NpmFeed.Redact(r.Output, NpmFeed.Secrets(feed.Text()));
+        var output = feed is null ? r.Output : NpmFeed.Redact(r.Output, NpmFeed.Secrets(feed.Text()).Concat(headSecrets));
         if (!r.Succeeded && NpmFeed.LoginHint(output, feed is not null) is { } hint) output = output.TrimEnd('\n') + "\n" + hint + "\n";
         return r with { Output = output };
     }
@@ -170,12 +192,14 @@ public sealed class DockerSandbox : ICommandSandbox
 
     /// `docker run` for a restore container, on the bridge. Only with `withLogin` does it get the person's npmrc, read-only, at NpmFeed.MountPath
     /// (and then not the NuGet cache); the file's content is never an argument or an environment variable.
-    public static IReadOnlyList<string> RestoreWindowArgs(string name, string worktree, string user, DockerSandboxOptions o, string command, bool withLogin)
+    public static IReadOnlyList<string> RestoreWindowArgs(string name, string worktree, string user, DockerSandboxOptions o, string command, bool withLogin, IReadOnlyList<(string Host, string Container)>? overlays = null)
     {
         var secs = Math.Max(1, (int)Math.Ceiling(RestoreTimeout.TotalSeconds));
         var args = new List<string> { "run", "--rm", "--name", name, "--network", RestoreNetwork };
         args.AddRange(LimitArgs(o, user, worktree, withLogin ? null : o.NuGetCacheDir));
         if (withLogin) args.AddRange(["-v", $"{Path.GetFullPath(o.NpmFeed!.Path)}:{NpmFeed.MountPath}:ro"]);
+        // Login-free copies over the repo's own .npmrc files (see RestoreWithLoginAsync); only ever in the npm container.
+        if (withLogin) foreach (var (host, container) in overlays ?? []) args.AddRange(["-v", $"{host}:{container}:ro"]);
         foreach (var (k, v) in BaseEnv("/nuget")) { args.Add("-e"); args.Add($"{k}={v}"); }
         args.AddRange([o.Image, "timeout", "-k", "5", secs.ToString(), "bash", "-c", command]);
         return args;

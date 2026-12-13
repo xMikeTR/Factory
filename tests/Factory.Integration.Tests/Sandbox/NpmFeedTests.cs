@@ -160,4 +160,48 @@ public class NpmFeedTests : IDisposable
         var e = Assert.Throws<ArgumentException>(() => DockerSandbox.StartAsync("t", wt, new DockerSandboxOptions(NpmFeed: new NpmFeed(inside, [])), default).GetAwaiter().GetResult());
         Assert.Contains("is inside the worktree", e.Message);
     }
+
+    [Fact]
+    public void StripLogin_drops_every_auth_line_keyed_or_not_and_keeps_the_rest()
+    {
+        var text = "registry=https://pkgs.example.test/npm/\n@acme-test:registry=https://pkgs.example.test/npm/\n"
+            + "//pkgs.example.test/npm/:_authToken=${NPM_TOKEN}\n//pkgs.example.test:8443/npm/:_auth=abc\n//h/:_password=abc\n//h/:username=ann\n//h/:email=a@b.test\n"
+            + "//h/:always-auth=true\n//h/:certfile=/x\n//h/:keyfile=/y\npassword=pw\n_authToken=raw\nusername=ann\n; comment\nstrict-ssl=true\n";
+        var clean = NpmFeed.StripLogin(text);
+        foreach (var gone in new[] { "_authToken", "_auth", "_password", "username", "email", "always-auth", "certfile", "keyfile", "password=pw" })
+            Assert.DoesNotContain(gone, clean);
+        Assert.Contains("registry=https://pkgs.example.test/npm/", clean);
+        Assert.Contains("@acme-test:registry=https://pkgs.example.test/npm/", clean);
+        Assert.Contains("strict-ssl=true", clean);
+        Assert.Contains("; comment", clean);
+    }
+
+    [Fact]
+    public void A_registry_line_with_a_variable_or_without_https_in_a_repo_npmrc_is_named_with_the_file()
+    {
+        var withVar = NpmFeed.RegistryProblems("web/.npmrc", "@acme-test:registry=https://${FEED_HOST}/npm/\n");
+        Assert.Contains(withVar, p => p.StartsWith("web/.npmrc:") && p.Contains("${FEED_HOST}"));
+        Assert.Contains(NpmFeed.RegistryProblems("web/.npmrc", "registry=http://pkgs.example.test/\n"), p => p.StartsWith("web/.npmrc:") && p.Contains("not https"));
+        Assert.Empty(NpmFeed.RegistryProblems("web/.npmrc", "registry=https://pkgs.example.test/\n//pkgs.example.test/:_authToken=${NPM_TOKEN}\n"));
+    }
+
+    [Fact]
+    public void The_repos_npmrc_goes_over_with_a_login_free_copy_only_in_the_npm_container()
+    {
+        var path = NpmrcAt(Own, Good);
+        var o = new DockerSandboxOptions(NpmFeed: new NpmFeed(path, []));
+        var wt = Path.Combine(_root, "wt");
+        var overlay = new[] { (Path.Combine(_root, "tmp", "0.npmrc"), Path.Combine(wt, "web", ".npmrc")) };
+        var npm = DockerSandbox.RestoreWindowArgs("t-restore-npm", wt, "1000:1000", o, "npm i", withLogin: true, overlay);
+        Assert.Contains($"{overlay[0].Item1}:{overlay[0].Item2}:ro", npm);
+        var dotnet = DockerSandbox.RestoreWindowArgs("t-restore", wt, "1000:1000", o, "dotnet restore", withLogin: false, overlay);
+        Assert.DoesNotContain(dotnet, a => a.Contains(".npmrc"));
+    }
+
+    [Fact]
+    public void A_literal_login_in_a_repo_npmrc_is_a_secret_to_redact_but_a_variable_reference_is_not()
+    {
+        var text = "//h.example.test/:_authToken=tok-literal-in-repo\n//g.example.test/:_authToken=${NPM_TOKEN}\n";
+        Assert.Equal(["tok-literal-in-repo"], NpmFeed.LiteralSecrets(text));
+    }
 }

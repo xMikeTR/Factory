@@ -77,4 +77,12 @@ let tests: (string * (unit -> unit)) list =
           check (Result.isError (PackageJsonChange.reviewWith registries "web/.npmrc" (Some head) (Some(head + "registry=https://evil.example.test/\n")))) "line added"
           check (Result.isError (PackageJsonChange.reviewWith registries "web/.npmrc" None (Some head))) "added"
           check (Result.isError (PackageJsonChange.review "web/.npmrc" (Some head) (Some head))) "no feed: as today, any .npmrc stops the restore"
+      "npm feed: an unchanged .npmrc without a feed is still refused, and says how to use it", fun () ->
+          let head = "@acme:registry=https://pkgs.example.test/npm/\n"
+          match PackageJsonChange.review "web/.npmrc" (Some head) (Some head) with
+          | Error [ m ] -> check (m.Contains "FACTORY_NPMRC" && m.Contains "Private npm feed" && m.StartsWith "web/.npmrc:") "points to the setting"
+          | _ -> check false "refused with one message"
+          match PackageJsonChange.review "web/.npmrc" (Some head) (Some "registry=https://evil.example.test/\n") with
+          | Error [ m ] -> check (m.Contains "cannot change") "an edit still says cannot change"
+          | _ -> check false "refused"
     ]

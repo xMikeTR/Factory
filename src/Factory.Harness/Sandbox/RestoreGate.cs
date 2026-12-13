@@ -60,6 +60,10 @@ public static partial class RestoreGate
             if (SafePath().IsMatch(path)) projects.Add(path);
             else refusals.Add($"{path}: the project path has characters the restore command does not carry (letters, digits, . _ - + / only)");
         }
+        // A repo .npmrc outranks the login; its registry lines must be usable in the container (the login lines in it are cut out there).
+        if (feed is not null)
+            foreach (var (file, text) in await HeadNpmrcsAsync(worktree, npm, ct))
+                refusals.AddRange(NpmFeed.RegistryProblems(file, text));
         return new RestorePlan(projects, refusals, npm);
     }
 
@@ -142,6 +146,24 @@ public static partial class RestoreGate
             if (await HeadAsync(worktree, dir.Length == 0 ? ".npmrc" : dir + "/.npmrc", ct) is { } text) found.AddRange(NpmFeed.Registries(text));
             if (dir.Length == 0) return found;
         }
+    }
+
+    /// The .npmrc files HEAD has in each of these npm directories and their parents (the ones npm could read there), as HEAD has them.
+    public static async Task<IReadOnlyList<(string Path, string Text)>> HeadNpmrcsAsync(string worktree, IEnumerable<string> npmDirs, CancellationToken ct)
+    {
+        var found = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var d in npmDirs)
+        {
+            var dir = d == "." ? "" : d;
+            while (true)
+            {
+                var file = dir.Length == 0 ? ".npmrc" : dir + "/.npmrc";
+                if (!found.ContainsKey(file) && await HeadAsync(worktree, file, ct) is { } text) found[file] = text;
+                if (dir.Length == 0) break;
+                dir = dir.Contains('/') ? dir[..dir.LastIndexOf('/')] : "";
+            }
+        }
+        return [.. found.Select(f => (f.Key, f.Value))];
     }
 
     /// Every .npmrc HEAD tracks.

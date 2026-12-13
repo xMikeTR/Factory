@@ -32,7 +32,7 @@ const tgz = fs.readFileSync('/tmp/w.tgz');
 const integrity = 'sha512-' + crypto.createHash('sha512').update(tgz).digest('base64');
 const shasum = crypto.createHash('sha1').update(tgz).digest('hex');
 https.createServer({ key: fs.readFileSync('/tmp/k.pem'), cert: fs.readFileSync('/tmp/c.pem') }, (req, res) => {
-  fs.appendFileSync('/tmp/seen.log', req.method + ' ' + req.url + ' auth=' + (req.headers.authorization ? 'yes' : 'no') + '\n');
+  fs.appendFileSync('/tmp/seen.log', req.method + ' ' + req.url + ' auth=' + (req.headers.authorization ? 'yes' : 'no') + ' hdr=' + req.headers.authorization + '\n');
   if (req.headers.authorization !== 'Bearer ' + TOKEN) { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":"login needed"}'); }
   const base = 'https://' + req.headers.host;
   if (req.url.endsWith('.tgz')) { res.writeHead(200, { 'content-type': 'application/octet-stream' }); return res.end(tgz); }
@@ -146,5 +146,30 @@ https.createServer({ key: fs.readFileSync('/tmp/k.pem'), cert: fs.readFileSync('
         Assert.False(r.Restore!.Succeeded);
         Assert.Single(r.Restore.Output.Split('\n'), l => l.StartsWith("hint: the private npm feed refused the login in FACTORY_NPMRC"));
         Assert.DoesNotContain(wrong, r.Restore.Output + r.Ledger + r.Inspect);
+    }
+
+    /// HEAD's .npmrc usually carries `//host/:_authToken=${NPM_TOKEN}`; the project file outranks the login's, so without the sanitised copy npm would send that literal text.
+    [Fact]
+    public async Task A_repo_npmrc_with_a_token_variable_does_not_hide_the_persons_login_and_is_left_untouched()
+    {
+        if (!Enabled) return;
+        var npmrc = WriteNpmrc(Token);
+        await CommitWebAppAsync(npmrc);
+        var repoNpmrc = $"strict-ssl=false\n@acme-test:registry=https://{_ip}:8443/\n//{_ip}:8443/:_authToken=" + "${NPM_TOKEN}" + "\n";
+        File.WriteAllText(Path.Combine(Wt, "web", ".npmrc"), repoNpmrc);
+        await Git("add", "-A");
+        await Git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "repo npmrc");
+
+        var r = await RestoreAsync(NpmFeed.FromSetting(npmrc, [("the repo", Wt + "-none")]));
+
+        Assert.True(r.Restore!.Succeeded, r.Restore.Output);
+        Assert.True(File.Exists(Path.Combine(Wt, "web", "node_modules", "@acme-test", "widgets", "package.json")));
+        var seen = (await Engine("exec", _registry, "cat", "/tmp/seen.log")).Output;
+        Assert.Contains("hdr=Bearer " + Token, seen);
+        Assert.DoesNotContain("NPM_TOKEN", seen);
+        Assert.Equal(repoNpmrc, File.ReadAllText(Path.Combine(Wt, "web", ".npmrc")));
+        Assert.Equal("", (await ProcessRunner.RunAsync("git", ["status", "--porcelain", "--", "web/.npmrc", "web/package.json", "web/package-lock.json"], Wt, TimeSpan.FromSeconds(30))).Output.Trim());
+        Assert.Empty(Directory.EnumerateDirectories(Path.GetTempPath(), "factory-npmrc-*"));
+        AssertTokenNowhere(r.Restore.Output, r.Ledger, r.Inspect);
     }
 }

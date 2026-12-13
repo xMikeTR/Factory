@@ -72,6 +72,37 @@ public sealed record NpmFeed(string Path, IReadOnlyList<(string Label, string Di
         return text;
     }
 
+    private static readonly HashSet<string> LoginKeys = ["_authtoken", "_auth", "_password", "password", "username", "email", "always-auth", "certfile", "keyfile"];
+
+    /// The npmrc text without any login line, host-keyed (`//host/:_authToken`) or not. Registry lines and everything else stay as they were.
+    public static string StripLogin(string text) => string.Join("\n", text.Split('\n').Where(l => !IsLoginLine(l)));
+
+    private static bool IsLoginLine(string line)
+    {
+        var t = line.Trim();
+        if (t.Length == 0 || t[0] is ';' or '#') return false;
+        var key = (t.IndexOf('=') is var i and >= 0 ? t[..i] : t).Trim();
+        return LoginKeys.Contains((key[(key.LastIndexOf(':') + 1)..]).ToLowerInvariant());
+    }
+
+    /// Why a repo's own .npmrc cannot be used with a login: a registry line that needs an environment variable or is not https. Names the file.
+    public static IReadOnlyList<string> RegistryProblems(string file, string text)
+    {
+        var problems = new List<string>();
+        foreach (var (scope, url) in NpmRc.registries(text))
+        {
+            var what = scope.Length == 0 ? "registry" : scope + " registry";
+            if (NpmRc.variables("registry=" + url) is { IsEmpty: false } vars)
+                problems.Add($"{file}: the {what} line uses ${{{vars.Head}}}, which will not exist in the container; write the registry URL into the file");
+            else if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps)
+                problems.Add($"{file}: the {what} {Redact(url, Secrets(text))} is not https; the login is only sent over https");
+        }
+        return problems;
+    }
+
+    /// Secrets in a repo's .npmrc that are real values (a `${NAME}` reference is not one).
+    public static IReadOnlyList<string> LiteralSecrets(string text) => [.. Secrets(text).Where(s => !s.Contains("${"))];
+
     /// One line for a restore that failed with 401, 403 or E404 on a scoped package; null for anything else.
     public static string? LoginHint(string output, bool feedSet)
     {
