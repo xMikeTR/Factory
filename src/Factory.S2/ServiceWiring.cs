@@ -36,16 +36,25 @@ public static class ServiceWiring
         catch (Exception e) when (e is System.Text.Json.JsonException or IOException) { return null; }
     }
 
+    /// FACTORY_NPMRC as a feed (null when unset), refused with a plain message when the file is missing, in a place agent code can read, uses ${VAR} or names a registry that is not https.
+    public static NpmFeed? NpmFeedFromEnvironment(params (string Label, string? Dir)[] keepOut) =>
+        NpmFeed.FromSetting(Environment.GetEnvironmentVariable("FACTORY_NPMRC"), keepOut);
+
     public static FactoryServices Services(FactorySettings settings, string runId, Dictionary<string, string> env, IPullRequests pullRequests,
         Func<string, string, IPullRequests>? repoPullRequests = null)
     {
         var ledger = ProgressLedger(settings);
         // FACTORY_SANDBOX is an ordered list (docker,local); the first that starts is used. Default docker only;
         // local is the explicit, unisolated fallback and runs only when named.
+        // The private npm feed's login (FACTORY_NPMRC) is checked before anything starts; it may be nowhere an agent's code can read.
+        var npmFeed = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")).Contains("docker")
+            ? NpmFeedFromEnvironment([("the repo", settings.RepoPath), .. (settings.Repos ?? new Dictionary<string, string>()).Select(r => ($"the repo {r.Key}", (string?)r.Value)),
+                ("the registry", settings.RegistryPath), ("the factory's state folder", settings.StateDir)])
+            : null;
         ISandboxFactory SandboxNamed(string name) => name switch
         {
             "docker" => new DockerSandboxFactory(new DockerSandboxOptions(
-                Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Npm?.Rebuild), ledger, runId),
+                Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Npm?.Rebuild, NpmFeed: npmFeed), ledger, runId),
             _ => new LocalSandboxFactory(),
         };
         ISandboxFactory inner = new FallbackSandboxFactory(
@@ -89,7 +98,7 @@ public static class ServiceWiring
         FactoryServices? built = null;
         var qaEnv = QaEnvFile.Load(settings.RepoPath);
         var dockerOptions = new DockerSandboxOptions(
-            Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Npm?.Rebuild);
+            Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Npm?.Rebuild, NpmFeed: npmFeed);
         // The qa-env.yaml services run on their own docker network for the length of one QA run; the QA sandboxes join it (docker only).
         IQaRunner? qa = qaEnv is null ? null
             : new AgentQaRunner(agents, git, sandboxes, settings.BaseBranch,

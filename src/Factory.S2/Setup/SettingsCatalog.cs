@@ -28,7 +28,7 @@ public static class SettingsCatalog
             "FACTORY_GATEWAY_URL", "FACTORY_HEAVY_SLOTS", "FACTORY_HOLDOUT_RETRIES", "FACTORY_IDLE_HANDOFF_SECONDS", "FACTORY_INTEGRATION_TEST_CMD",
             "FACTORY_LINT_REPORT", "FACTORY_MAX_FIX_ROUNDS", "FACTORY_MAX_PLANNER_ATTEMPTS", "FACTORY_MAX_TURNS", "FACTORY_MAX_VERIFY_ATTEMPTS",
             "FACTORY_MERGE_APPROVERS", "FACTORY_MERGE_ENFORCEMENT", "FACTORY_MODEL_FAMILY", "FACTORY_MODEL_FRONTIER", "FACTORY_MODEL_SMALL",
-            "FACTORY_MODEL_STANDARD", "FACTORY_MUTATION_FULL_TIMEOUT_MIN", "FACTORY_OTEL_CAPTURE_CONTENT", "FACTORY_P2P_AFFECTED", "FACTORY_PLAYWRIGHT_CLI",
+            "FACTORY_MODEL_STANDARD", "FACTORY_MUTATION_FULL_TIMEOUT_MIN", "FACTORY_NPMRC", "FACTORY_OTEL_CAPTURE_CONTENT", "FACTORY_P2P_AFFECTED", "FACTORY_PLAYWRIGHT_CLI",
             "FACTORY_POBSERVE_CMD", "FACTORY_POLICY_DIR", "FACTORY_PROBE", "FACTORY_PROBE_TIMEOUT_MIN", "FACTORY_PROVIDER", "FACTORY_REGISTRY",
             "FACTORY_REVIEWER_GATEWAY_CACHE_CONTROL", "FACTORY_REVIEWER_GATEWAY_KEY", "FACTORY_REVIEWER_GATEWAY_URL", "FACTORY_REVIEWER_MODEL_FAMILY",
             "FACTORY_REVIEWER_MODEL_FRONTIER", "FACTORY_REVIEWER_MODEL_SMALL", "FACTORY_REVIEWER_MODEL_STANDARD", "FACTORY_REVIEWER_PROVIDER",
@@ -64,8 +64,16 @@ public static class SettingsCatalog
             return $"{name} must be {string.Join("|", allowed)}, not '{value}'";
         if (name == "FACTORY_CONTAINER_ENGINE" && value is not ("podman" or "docker")) return "must be podman or docker";
         if (name == "FACTORY_SANDBOX" && SandboxProblem(value) is { } sandbox) return sandbox;
+        if (name == "FACTORY_NPMRC" && value.Length > 0 && NpmFeedProblem(value) is { } npmrc) return npmrc;
         if (value.Length == 0) return $"{name} needs a value (factory-s2 config unset {name} removes it)";
         return null;
+    }
+
+    /// null for a usable FACTORY_NPMRC value (a readable file with no ${VAR} and only https registries), else the first reason. Where agent code can read is checked at run time.
+    public static string? NpmFeedProblem(string value)
+    {
+        var problems = new Factory.Harness.Sandbox.NpmFeed(Factory.Harness.Sandbox.NpmFeed.Expand(value), []).Problems();
+        return problems.Count == 0 ? null : problems[0];
     }
 
     /// null for a valid FACTORY_SANDBOX value (docker, local, or both in order), else why not.

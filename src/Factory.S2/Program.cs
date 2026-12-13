@@ -56,6 +56,19 @@ try
         FactoryConfigFile.ApplyToProcess(SetupContext.ConfigPathFrom(
             Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+    // The docker sandbox needs WSL on Windows and a container engine on the PATH: one line and the fix, exit 2, before anything starts.
+    if (cmd is "preview" or "replay" or "run")
+    {
+        var sandboxNames = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX"));
+        if (SandboxPreflight.Problem(sandboxNames, localFallbackOk: cmd == "run" && sandboxNames.Contains("local"), OperatingSystem.IsWindows(),
+                n => ExecutableLookup.FindOnProcessPath(n) is not null, ContainerEngine.Name) is { } sandboxProblem)
+        {
+            Console.Error.WriteLine(sandboxProblem);
+            return 2;
+        }
+        if (cmd == "run" && NpmFeed.LocalProblem(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FACTORY_NPMRC")), sandboxNames) is { } localWarning)
+            Console.Error.WriteLine("warning: " + localWarning);
+    }
     switch (cmd)
     {
         case "validate":
@@ -472,7 +485,8 @@ try
                 ?? throw new ArgumentException("--designc <designc app dir> (or FACTORY_DESIGNC_DIR) is required");
             var image = Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest";
             ISandboxFactory previewSandboxes = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")).Contains("docker")
-                ? new DockerSandboxFactory(new DockerSandboxOptions(Image: image))
+                ? new DockerSandboxFactory(new DockerSandboxOptions(Image: image, NpmFeed: NpmFeedFromEnvironment(("the repo", opts.GetValueOrDefault("repo") ?? "."),
+                    ("the registry", Required(opts, "registry")), ("the designc folder", designc))))
                 : new LocalSandboxFactory();
             var result = await new Factory.S2.Verify.UiPreviewRunner(previewSandboxes).RunAsync(new Factory.S2.Verify.UiPreviewRequest(
                 Required(opts, "registry"), Required(opts, "screen"), opts.GetValueOrDefault("repo") ?? ".", Path.GetFullPath(designc), image,
@@ -486,7 +500,8 @@ try
             // Not an agent run, no ledger row: the page against the legacy HAR in a scratch copy of the repo's HEAD (docs/ui-contract-verify.md §7).
             var image = Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest";
             ISandboxFactory replaySandboxes = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")).Contains("docker")
-                ? new DockerSandboxFactory(new DockerSandboxOptions(Image: image))
+                ? new DockerSandboxFactory(new DockerSandboxOptions(Image: image, NpmFeed: NpmFeedFromEnvironment(("the repo", opts.GetValueOrDefault("repo") ?? "."),
+                    ("the registry", Required(opts, "registry")))))
                 : new LocalSandboxFactory();
             var result = await new Factory.S2.Verify.UiReplayRunner(replaySandboxes).RunAsync(new Factory.S2.Verify.UiReplayRequest(
                 Required(opts, "registry"), Required(opts, "scenario"), opts.GetValueOrDefault("repo") ?? ".",

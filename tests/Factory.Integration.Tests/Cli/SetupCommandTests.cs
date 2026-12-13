@@ -569,3 +569,114 @@ public class WindowsSupportTests : SetupTestBase
         Assert.Contains("~/.config/gcloud/application_default_credentials.json", u.ToString());
     }
 }
+
+public class PrivateFeedSettingTests : SetupTestBase
+{
+    private string NpmrcFile(string text = "@acme-test:registry=https://pkgs.example.test/npm/\n//pkgs.example.test/npm/:_authToken=tok-invented-777\n")
+    {
+        var p = Path.Combine(Root, "mine.npmrc");
+        File.WriteAllText(p, text);
+        return p;
+    }
+
+    [Fact]
+    public async Task The_setting_is_known_stores_only_the_path_and_is_not_a_secret()
+    {
+        Assert.False(SettingsCatalog.IsSecret("FACTORY_NPMRC"));
+        var p = NpmrcFile();
+        Assert.Equal(0, (await Run("config", "", "set", "FACTORY_NPMRC", p)).Exit);
+        Assert.Equal(p, Saved().Env["FACTORY_NPMRC"]);
+        Assert.DoesNotContain("tok-invented-777", File.ReadAllText(Config));
+        var (_, shown, _) = await Run("config", "", "show");
+        Assert.Contains("FACTORY_NPMRC", shown);
+        Assert.DoesNotContain("tok-invented-777", shown);
+    }
+
+    [Fact]
+    public async Task A_missing_file_or_an_env_reference_or_http_is_refused_at_set_time()
+    {
+        Assert.Equal(2, (await Run("config", "", "set", "FACTORY_NPMRC", Path.Combine(Root, "nope"))).Exit);
+        Assert.Equal(2, (await Run("config", "", "set", "FACTORY_NPMRC", NpmrcFile("//h.example.test/:_authToken=${X_TOKEN}\n"))).Exit);
+        Assert.Equal(2, (await Run("config", "", "set", "FACTORY_NPMRC", NpmrcFile("registry=http://h.example.test/\n"))).Exit);
+    }
+
+    [Fact]
+    public async Task The_wizard_asks_for_the_path_only_when_named_and_never_echoes_the_content()
+    {
+        var p = NpmrcFile();
+        var (exit, o, e) = await Run("setup", p + "\ny\n", "--section", "npm");
+        Assert.True(exit == 0, o + e);
+        Assert.Equal(p, Saved().Env["FACTORY_NPMRC"]);
+        Assert.DoesNotContain("tok-invented-777", o + e);
+        File.Delete(Config);
+        var (_, o2, _) = await Run("setup", "docker\n\n", "--section", "sandbox");
+        Assert.DoesNotContain("npmrc", o2, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Doctor_reports_the_file_or_the_problem_with_a_fix()
+    {
+        Env["FACTORY_NPMRC"] = NpmrcFile();
+        var (_, ok, _) = await Run("doctor", "");
+        Assert.Contains("private npm feed", ok);
+        Assert.DoesNotContain("tok-invented-777", ok);
+        Env["FACTORY_NPMRC"] = Path.Combine(Root, "gone");
+        var (exit, bad, _) = await Run("doctor", "");
+        Assert.NotEqual(0, exit);
+        Assert.Contains("does not exist", bad);
+    }
+}
+
+public class DockerSandboxPreflightTests : SetupTestBase
+{
+    [Fact]
+    public async Task Doctor_on_native_Windows_with_the_docker_sandbox_says_it_needs_WSL()
+    {
+        var o = new StringWriter();
+        var exit = await SetupCommands.RunAsync("doctor", [], Ctx() with { IsWindows = true }, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        Assert.NotEqual(0, exit);
+        Assert.Contains("needs WSL", o.ToString());
+    }
+
+    [Fact]
+    public async Task Doctor_on_Windows_with_the_local_sandbox_has_no_such_complaint()
+    {
+        Env["FACTORY_SANDBOX"] = "local";
+        var o = new StringWriter();
+        await SetupCommands.RunAsync("doctor", [], Ctx() with { IsWindows = true }, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        Assert.DoesNotContain("needs WSL", o.ToString());
+    }
+}
+
+public class NpmrcWithLocalSandboxTests : SetupTestBase
+{
+    [Fact]
+    public async Task Doctor_warns_when_FACTORY_NPMRC_is_set_and_the_sandbox_includes_local_but_does_not_fail()
+    {
+        var f = Path.Combine(Path.GetTempPath(), "s2-localwarn-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(f, "registry=https://pkgs.example.test/npm/\n");
+        try
+        {
+            Env["FACTORY_NPMRC"] = f;
+            Env["FACTORY_SANDBOX"] = "docker,local";
+            var o = new StringWriter();
+            await SetupCommands.RunAsync("doctor", [], Ctx(), new StringReader(""), o, new StringWriter(), CancellationToken.None);
+            Assert.Contains("note     " + Factory.Harness.Sandbox.NpmFeed.LocalWarning, o.ToString());
+            Env["FACTORY_SANDBOX"] = "docker";
+            var o2 = new StringWriter();
+            await SetupCommands.RunAsync("doctor", [], Ctx(), new StringReader(""), o2, new StringWriter(), CancellationToken.None);
+            Assert.DoesNotContain(Factory.Harness.Sandbox.NpmFeed.LocalWarning, o2.ToString());
+        }
+        finally { File.Delete(f); }
+    }
+
+    [Fact]
+    public void The_warning_applies_only_with_a_feed_and_local_in_the_list()
+    {
+        var local = Factory.Harness.Sandbox.FallbackSandboxFactory.Parse("docker,local");
+        var docker = Factory.Harness.Sandbox.FallbackSandboxFactory.Parse("docker");
+        Assert.Equal(Factory.Harness.Sandbox.NpmFeed.LocalWarning, Factory.Harness.Sandbox.NpmFeed.LocalProblem(true, local));
+        Assert.Null(Factory.Harness.Sandbox.NpmFeed.LocalProblem(false, local));
+        Assert.Null(Factory.Harness.Sandbox.NpmFeed.LocalProblem(true, docker));
+    }
+}

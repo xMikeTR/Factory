@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Factory.Core;
 using Factory.Harness;
 using Factory.Harness.Policy;
+using Factory.Harness.Sandbox;
 using Factory.Harness.Registry;
 using YamlDotNet.Serialization;
 
@@ -58,6 +59,19 @@ public static class HandoverChecks
     public const string StaleCode = "STALE_HANDOVER";
     public const string NoAgentContract = "NO_AGENT_CONTRACT";
     public const string UiPreviewUntrusted = "UI_PREVIEW_UNTRUSTED";
+    public const string RepoNpmrc = "REPO_NPMRC_UNUSED";
+
+    /// The docker sandbox refuses a restore when the repo has its own .npmrc and FACTORY_NPMRC is not set; saying so before a run costs nothing.
+    public static async Task<CheckIssue?> RepoNpmrcAsync(string repo, IReadOnlyDictionary<string, string> env, CancellationToken ct)
+    {
+        if (env.GetValueOrDefault("FACTORY_NPMRC") is { Length: > 0 }) return null;
+        if (!FallbackSandboxFactory.Parse(env.GetValueOrDefault("FACTORY_SANDBOX") is { Length: > 0 } s ? s : null).Contains("docker")) return null;
+        var r = await ProcessRunner.RunAsync("git", ["ls-files", "--", ".npmrc", "*/.npmrc"], repo, TimeSpan.FromSeconds(30), ct: ct);
+        var files = r.Succeeded ? r.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => Path.GetFileName(l) == ".npmrc").ToList() : [];
+        return files.Count == 0 ? null : new CheckIssue(RepoNpmrc, null, null,
+            $"the repo has its own .npmrc ({string.Join(", ", files)}); the sandbox's restore does not use it and refuses it unless FACTORY_NPMRC is set",
+            "factory-s2 config set FACTORY_NPMRC <path of your npmrc>   (see README, Private npm feed)");
+    }
     public const string CodegenClash = "CODEGEN_CONTRACT_CLASH";
     public const string UiContractMissing = "UI_CONTRACT_MISSING";
     public const string UiSkippedReason = "no_contract";
@@ -195,6 +209,8 @@ public static class HandoverCheck
             var (contract, contractIsError) = HandoverChecks.Contracts(handover, env.GetValueOrDefault("FACTORY_CONTRACTS"));
             if (contract is not null) (contractIsError ? errors : warnings).Add(contract);
             if (HandoverChecks.UiContract(handover) is var (uiIssue, uiIsError)) (uiIsError ? errors : warnings).Add(uiIssue);
+
+            if (input.Repo is { } npmrcRepo && Directory.Exists(npmrcRepo) && await HandoverChecks.RepoNpmrcAsync(npmrcRepo, env, ct) is { } npmrcIssue) warnings.Add(npmrcIssue);
 
             if (isDir && !handover.Ui.IsEmpty)
             {
