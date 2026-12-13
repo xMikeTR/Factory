@@ -22,15 +22,26 @@ public static partial class RestoreGate
 
     /// HEAD is trusted: every commit the factory makes in a worktree follows a gated restore of
     /// exactly that content, and the base is what the repo's owners merged.
-    public static async Task<RestorePlan> PlanAsync(string worktree, CancellationToken ct)
+    /// With a private npm `feed`: a lockfile may also resolve from the registries HEAD's .npmrc and the person's file name, and a .npmrc is
+    /// accepted only exactly as HEAD has it. A .npmrc HEAD has and the worktree lost is refused too: the restore uses HEAD's, never a task's.
+    public static async Task<RestorePlan> PlanAsync(string worktree, CancellationToken ct, NpmFeed? feed = null)
     {
         var projects = new List<string>();
         var refusals = new List<string>();
         var npm = new List<string>();
+        var person = feed is null ? [] : NpmFeed.Registries(feed.Text());
+        if (feed is not null)
+            foreach (var tracked in await TrackedNpmrcsAsync(worktree, ct))
+                if (!File.Exists(Path.Combine(worktree, tracked)))
+                    refusals.Add($"{tracked}: this task deleted it; the npm restore uses HEAD's .npmrc, because it outranks the login's own settings");
         foreach (var path in Inputs(worktree, worktree))
         {
             var before = await HeadAsync(worktree, path, ct);
-            if (Factory.Core.Core.ReviewRestoreInput(path, before, await File.ReadAllTextAsync(Path.Combine(worktree, path), ct)) is { IsEmpty: false } errors)
+            var after = await File.ReadAllTextAsync(Path.Combine(worktree, path), ct);
+            var errors = feed is null
+                ? Factory.Core.Core.ReviewRestoreInput(path, before, after)
+                : Factory.Core.Core.ReviewRestoreInput(path, before, after, (await HeadRegistriesAsync(worktree, path, ct)).Concat(person).Select(r => Tuple.Create(r.Scope, r.Url)));
+            if (errors is { IsEmpty: false })
             {
                 refusals.AddRange(errors);
                 continue;
@@ -63,10 +74,11 @@ public static partial class RestoreGate
     /// One `npm i` per directory: no install scripts, the registry from the image's config. `npm i` may rewrite the
     /// lockfile, so the lockfile as the worktree has it is saved first; if the install changes it, it is put back and the
     /// restore fails (drift is a decision for the repo's owners, never left behind silently).
-    public static string NpmCommand(IReadOnlyList<string> directories) =>
+    /// With a private feed (`login`) the person's npmrc is mounted at NpmFeed.MountPath as the user config, over the image's as the global one.
+    public static string NpmCommand(IReadOnlyList<string> directories, bool login = false) =>
         $"rc=0; for d in {string.Join(' ', directories.Select(d => $"'{d}'"))}; do "
         + "(cd \"$d\" && L=$(mktemp) && cp package-lock.json \"$L\" && "
-        + $"npm i --ignore-scripts --no-audit --no-fund --userconfig {NpmConfigFile} && "
+        + $"npm i --ignore-scripts --no-audit --no-fund {(login ? $"--globalconfig {NpmConfigFile} --userconfig {NpmFeed.MountPath}" : $"--userconfig {NpmConfigFile}")} && "
         + "{ cmp -s package-lock.json \"$L\" || { cp \"$L\" package-lock.json; echo \"$d: npm i changed package-lock.json: package-lock.json drifted from package.json; restored it. Fix the lockfile and commit it.\" >&2; false; }; }) || rc=1; done; exit $rc";
 
     /// After the restore, offline: only the allow-listed packages run their install script. Names are validated by NpmPolicyFile.
@@ -119,6 +131,24 @@ public static partial class RestoreGate
             if (name.StartsWith('.') || Skipped.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
             foreach (var rel in Inputs(root, sub)) yield return rel;
         }
+    }
+
+    /// The registries named by the .npmrc files HEAD has in the folder of `path` and above it (the nearest first): the ones npm reads for a package there.
+    private static async Task<IEnumerable<(string Scope, string Url)>> HeadRegistriesAsync(string worktree, string path, CancellationToken ct)
+    {
+        var found = new List<(string, string)>();
+        for (var dir = Path.GetDirectoryName(path)!.Replace('\\', '/'); ; dir = dir.Contains('/') ? dir[..dir.LastIndexOf('/')] : "")
+        {
+            if (await HeadAsync(worktree, dir.Length == 0 ? ".npmrc" : dir + "/.npmrc", ct) is { } text) found.AddRange(NpmFeed.Registries(text));
+            if (dir.Length == 0) return found;
+        }
+    }
+
+    /// Every .npmrc HEAD tracks.
+    private static async Task<IEnumerable<string>> TrackedNpmrcsAsync(string worktree, CancellationToken ct)
+    {
+        var r = await ProcessRunner.RunAsync("git", ["ls-tree", "-r", "--name-only", "HEAD"], worktree, TimeSpan.FromSeconds(30), ct: ct);
+        return r.Succeeded ? r.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => Path.GetFileName(l) == ".npmrc") : [];
     }
 
     /// The file as HEAD has it; null when it is new, or the worktree is not a git checkout.

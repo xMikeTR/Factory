@@ -267,6 +267,23 @@ Idle handoff: the prompt cache lives five minutes from its last use. If one tool
 An agent's `run_command` gets at most 3 minutes in total (`ScopedWorkspace.DefaultCommandCap`), waiting for a free heavy-command slot and a flaky re-run included. Anthropic's prompt cache lasts 5 minutes from the last model call, and a longer tool call would make the next call pay for the whole conversation again. Longer checks belong to the verify gate, which runs between agent turns.
 Docker contract tests are opt-in: `FACTORY_TEST_DOCKER=1 dotnet test --filter DockerSandbox`.
 
+### Private npm feed
+
+By default npm restores from npmjs.org only. If your packages live on a private feed (Azure Artifacts, Artifactory), point `FACTORY_NPMRC` at your own npmrc file: `factory-s2 config set FACTORY_NPMRC ~/factory.npmrc` (or `factory-s2 setup --section npm`). Only the path is stored; with it unset nothing changes.
+
+```
+# ~/factory.npmrc   (chmod 600; a read-only token, never your personal full-access one)
+@acme:registry=https://pkgs.dev.azure.com/acme-org/_packaging/acme-feed/npm/registry/
+//pkgs.dev.azure.com/acme-org/_packaging/acme-feed/npm/registry/:_authToken=<read-only-token>
+# Artifactory
+@acme:registry=https://acme.jfrog.io/artifactory/api/npm/acme-npm/
+//acme.jfrog.io/artifactory/api/npm/acme-npm/:_authToken=<read-only-token>
+```
+
+Where the login goes: mounted read-only (`/run/factory/npmrc`) into a separate short-lived container that runs only `npm i --ignore-scripts`, for at most the 10-minute restore limit. Not the dotnet restore container, not the team container, not the offline rebuild. With the setting on, dotnet and npm restore in two containers. It is never an argument, environment variable, ledger row, brief, log or error: the file's token, password and auth values and their base64 forms are removed from restore output before anything stores or prints it, and the ledger row says only `npm_login: true`.
+
+It is refused, before any container starts, when the file is missing; is inside the repo, the worktree or the registry (symlinks are resolved); contains `${VAR}` (the variable is named); or names a registry that is not https. npm reads the project's `.npmrc` over yours, so a task cannot add or change a `.npmrc` at any level, or delete HEAD's, and the restore uses HEAD's. A new or changed lockfile entry may resolve from npmjs.org or from an https registry named in HEAD's `.npmrc` or your file (scheme, host and path prefix on a segment boundary); a `@scope` whose registry is set may resolve only from that one. A restore that fails with 401, 403 or E404 on a scoped package says so in one line and points here. Docker case: `FACTORY_TEST_DOCKER=1 FACTORY_CONTAINER_ENGINE=docker dotnet test --filter PrivateNpmFeedDocker`.
+
 ### PObserve
 
 PObserve runs as an integration verify step: the runner image carries the PObserve CLI (built

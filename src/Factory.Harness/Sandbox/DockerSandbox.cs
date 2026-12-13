@@ -1,7 +1,8 @@
 namespace Factory.Harness.Sandbox;
 
 /// Image built from docker/runner. `Network` is an existing (internal) docker network to live on instead of none, e.g. the QA environment's. NuGetCache is a host directory (owned by the host user)
-/// shared by every team container, so restores after the first are local.
+/// shared by every team container, so restores after the first are local. `NpmFeed` (FACTORY_NPMRC) is the person's npmrc for a private npm feed: it is mounted read-only into the npm
+/// install's own restore container and nowhere else.
 public sealed record DockerSandboxOptions(
     string Image = "factory-s2-runner:latest",
     string Memory = "4g",
@@ -10,7 +11,8 @@ public sealed record DockerSandboxOptions(
     string? NuGetCache = null,
     bool RestoreOnStart = true,
     IReadOnlyList<string>? NpmRebuild = null,
-    string? Network = null)
+    string? Network = null,
+    NpmFeed? NpmFeed = null)
 {
     public string NuGetCacheDir => NuGetCache ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "factory-s2", "nuget");
@@ -47,6 +49,9 @@ public sealed class DockerSandbox : ICommandSandbox
     /// The gate's reasons when it refused the window; the network was never attached.
     public IReadOnlyList<string>? RestoreRefusal { get; private set; }
 
+    /// Whether the person's npmrc was mounted in a restore container (never its content).
+    public bool UsedNpmLogin { get; private set; }
+
     /// The result of the offline npm rebuild of the policy's packages; null when none was due.
     public ProcessResult? Rebuild { get; private set; }
 
@@ -59,23 +64,28 @@ public sealed class DockerSandbox : ICommandSandbox
     public static async Task<DockerSandbox> StartAsync(string teamId, string worktree, DockerSandboxOptions o, CancellationToken ct)
     {
         worktree = Path.GetFullPath(worktree);
+        // Before any container exists: the login's file is checked against the worktree too.
+        if (o.NpmFeed?.Problems(("the worktree", worktree)) is { Count: > 0 } feedProblems) throw new ArgumentException(string.Join("\n", feedProblems));
         Directory.CreateDirectory(o.NuGetCacheDir);
         var team = Sanitize(teamId);
         var name = $"s2-{team[..Math.Min(24, team.Length)]}-{Guid.NewGuid():N}";
         var user = $"{await IdAsync("-u", ct)}:{await IdAsync("-g", ct)}";
-        await DockerAsync(ct, [.. new[] { "run", "-d", "--rm", "--name", name, "--network", o.Network ?? "none" },
-            .. LimitArgs(o, user, worktree, o.NuGetCacheDir), o.Image, "sleep", "infinity"]);
+        await DockerAsync(ct, [.. TeamArgs(name, user, worktree, o)]);
         var sandbox = new DockerSandbox(name, worktree, "/nuget");
         try
         {
             if (o.RestoreOnStart)
             {
-                var plan = await RestoreGate.PlanAsync(worktree, ct);
+                var plan = await RestoreGate.PlanAsync(worktree, ct, o.NpmFeed);
                 if (plan.Refusals.Count > 0) sandbox.RestoreRefusal = plan.Refusals;
                 else if (plan.Projects.Count > 0 || plan.NpmDirs.Count > 0)
                 {
                     sandbox.Restored = plan.Projects;
-                    sandbox.Restore = await sandbox.RestoreWindowAsync(RestoreGate.FullCommand(plan), user, o, ct);
+                    // With a private feed, npm restores in a container of its own (the only one that sees the login); dotnet never does.
+                    sandbox.Restore = o.NpmFeed is not null && plan.NpmDirs.Count > 0
+                        ? await sandbox.RestoreWithLoginAsync(plan, user, o, ct)
+                        : await sandbox.RestoreWindowAsync(RestoreGate.FullCommand(plan), user, o, withLogin: false, ct);
+                    sandbox.Restore = Finish(sandbox.Restore, o.NpmFeed);
                     if (sandbox.Restore.Succeeded && plan.NpmDirs.Count > 0)
                     {
                         var allowed = o.NpmRebuild ?? [];
@@ -116,14 +126,10 @@ public sealed class DockerSandbox : ICommandSandbox
 
     /// The restore runs in its own short-lived container on the bridge, sharing the worktree and the NuGet cache; this container
     /// keeps its network (none) the whole time. Podman cannot swap a container off `none`, and this works the same on Docker.
-    private async Task<ProcessResult> RestoreWindowAsync(string command, string user, DockerSandboxOptions o, CancellationToken ct)
+    private async Task<ProcessResult> RestoreWindowAsync(string command, string user, DockerSandboxOptions o, bool withLogin, CancellationToken ct)
     {
-        var name = $"{_container}-restore";
-        var secs = Math.Max(1, (int)Math.Ceiling(RestoreTimeout.TotalSeconds));
-        var args = new List<string> { "run", "--rm", "--name", name, "--network", RestoreNetwork };
-        args.AddRange(LimitArgs(o, user, _worktree, o.NuGetCacheDir));
-        foreach (var (k, v) in BaseEnv()) { args.Add("-e"); args.Add($"{k}={v}"); }
-        args.AddRange([o.Image, "timeout", "-k", "5", secs.ToString(), "bash", "-c", command]);
+        var name = $"{_container}-restore{(withLogin ? "-npm" : "")}";
+        var args = RestoreWindowArgs(name, _worktree, user, o, command, withLogin);
         try
         {
             return await ProcessRunner.RunAsync(ContainerEngine.Name, args, _worktree, RestoreTimeout + TimeSpan.FromSeconds(15), ct: ct,
@@ -132,18 +138,63 @@ public sealed class DockerSandbox : ICommandSandbox
         finally { await DockerAsync(CancellationToken.None, check: false, "rm", "-f", name); }
     }
 
-    /// Limits, user and mounts shared by the team container and the restore container.
-    private static string[] LimitArgs(DockerSandboxOptions o, string user, string worktree, string nugetDir) =>
+    /// Two containers: dotnet restore as today (no login), then, only when that succeeded, the npm install with the person's npmrc mounted read-only.
+    /// The npm container runs `npm i --ignore-scripts` and nothing else; nothing an agent wrote is run in it.
+    private async Task<ProcessResult> RestoreWithLoginAsync(RestorePlan plan, string user, DockerSandboxOptions o, CancellationToken ct)
+    {
+        ProcessResult? dotnet = null;
+        if (plan.Projects.Count > 0)
+        {
+            dotnet = await RestoreWindowAsync(RestoreGate.Command(plan.Projects), user, o, withLogin: false, ct);
+            if (!dotnet.Succeeded) return dotnet;
+        }
+        // The file may have changed since start-up: checked again right before it is mounted.
+        if (o.NpmFeed!.Problems(("the worktree", _worktree)) is { Count: > 0 } problems) throw new ArgumentException(string.Join("\n", problems));
+        UsedNpmLogin = true;
+        var npm = await RestoreWindowAsync(RestoreGate.NpmCommand(plan.NpmDirs, login: true), user, o, withLogin: true, ct);
+        return dotnet is null ? npm : new ProcessResult(npm.ExitCode, dotnet.Output + npm.Output, dotnet.Duration + npm.Duration, npm.TimedOut);
+    }
+
+    /// What may be stored or shown of a restore: the feed's secrets (and their decoded forms) removed, and one line pointing at FACTORY_NPMRC
+    /// when a scoped package got a 401, 403 or E404.
+    private static ProcessResult Finish(ProcessResult r, NpmFeed? feed)
+    {
+        var output = feed is null ? r.Output : NpmFeed.Redact(r.Output, NpmFeed.Secrets(feed.Text()));
+        if (!r.Succeeded && NpmFeed.LoginHint(output, feed is not null) is { } hint) output = output.TrimEnd('\n') + "\n" + hint + "\n";
+        return r with { Output = output };
+    }
+
+    /// `docker run` for the team container: no network (or the QA one), the worktree and the NuGet cache, never the login.
+    public static IReadOnlyList<string> TeamArgs(string name, string user, string worktree, DockerSandboxOptions o) =>
+        [.. new[] { "run", "-d", "--rm", "--name", name, "--network", o.Network ?? "none" }, .. LimitArgs(o, user, worktree, o.NuGetCacheDir), o.Image, "sleep", "infinity"];
+
+    /// `docker run` for a restore container, on the bridge. Only with `withLogin` does it get the person's npmrc, read-only, at NpmFeed.MountPath
+    /// (and then not the NuGet cache); the file's content is never an argument or an environment variable.
+    public static IReadOnlyList<string> RestoreWindowArgs(string name, string worktree, string user, DockerSandboxOptions o, string command, bool withLogin)
+    {
+        var secs = Math.Max(1, (int)Math.Ceiling(RestoreTimeout.TotalSeconds));
+        var args = new List<string> { "run", "--rm", "--name", name, "--network", RestoreNetwork };
+        args.AddRange(LimitArgs(o, user, worktree, withLogin ? null : o.NuGetCacheDir));
+        if (withLogin) args.AddRange(["-v", $"{Path.GetFullPath(o.NpmFeed!.Path)}:{NpmFeed.MountPath}:ro"]);
+        foreach (var (k, v) in BaseEnv("/nuget")) { args.Add("-e"); args.Add($"{k}={v}"); }
+        args.AddRange([o.Image, "timeout", "-k", "5", secs.ToString(), "bash", "-c", command]);
+        return args;
+    }
+
+    /// Limits, user and mounts shared by the team container and the restore containers.
+    private static string[] LimitArgs(DockerSandboxOptions o, string user, string worktree, string? nugetDir) =>
     [
         "--memory", o.Memory, "--cpus", o.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
         "--pids-limit", o.Pids.ToString(), "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
         "--user", user, "--tmpfs", "/tmp:exec,mode=1777",
-        "-v", $"{worktree}:{worktree}", "-v", $"{nugetDir}:/nuget", "-w", worktree,
+        "-v", $"{worktree}:{worktree}", .. (nugetDir is null ? [] : new[] { "-v", $"{nugetDir}:/nuget" }), "-w", worktree,
     ];
 
-    private IEnumerable<KeyValuePair<string, string>> BaseEnv() =>
+    private IEnumerable<KeyValuePair<string, string>> BaseEnv() => BaseEnv(_nuget);
+
+    private static IEnumerable<KeyValuePair<string, string>> BaseEnv(string nuget) =>
     [
-        new("HOME", "/tmp/home"), new("DOTNET_CLI_HOME", "/tmp/home"), new("NUGET_PACKAGES", _nuget),
+        new("HOME", "/tmp/home"), new("DOTNET_CLI_HOME", "/tmp/home"), new("NUGET_PACKAGES", nuget),
         new("DOTNET_CLI_TELEMETRY_OPTOUT", "1"), new("DOTNET_NOLOGO", "1"),
     ];
 
@@ -197,7 +248,7 @@ public sealed class DockerSandboxFactory(DockerSandboxOptions options, ILedger? 
                 {
                     command = "dotnet restore", projects = sandbox.Restored, ExitCode = r.ExitCode, ms = (long)r.Duration.TotalMilliseconds, sandbox = sandbox.Kind,
                     network = "bridge", tail = r.Tail(2000),
-                    skipped_install_scripts = sandbox.SkippedScripts,
+                    skipped_install_scripts = sandbox.SkippedScripts, npm_login = sandbox.UsedNpmLogin,
                     rebuild = sandbox.Rebuild is { } rb ? new { ExitCode = rb.ExitCode, tail = rb.Tail(1000) } : null,
                 })), ct);
         return sandbox;

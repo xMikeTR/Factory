@@ -19,6 +19,7 @@
     <Compile Include="TraceTests.fs" />
     <Compile Include="ProofTests.fs" />
     <Compile Include="AssertionGuardTests.fs" />
+    <Compile Include="NpmFeedTests.fs" />
     <Compile Include="SuiteTests.fs" />
     <Compile Include="MetricsTests.fs" />
     <Compile Include="BoardTests.fs" />

@@ -139,6 +139,13 @@ type Core =
         | Ok() -> []
         | Error errors -> errors
 
+    /// The same with a private npm feed: `registries` are (scope or "", url), the ones HEAD's .npmrc names first, then the person's.
+    static member ReviewRestoreInput(path: string, before: string, after: string, registries: (string * string) seq) : string list =
+        let review = if PackageJsonChange.affects path then PackageJsonChange.reviewWith (Some(List.ofSeq registries)) else ProjectFileChange.review
+        match review path (Option.ofObj before) (Some after) with
+        | Ok() -> []
+        | Error errors -> errors
+
     /// Errors in the options of a raised decision; empty when they make a real choice. Null recommended = none.
     static member DecisionOptionErrors(options: DecisionOption seq, recommended: string) : string list =
         NeedsDecision.optionErrors (List.ofSeq options) (Option.ofObj recommended)

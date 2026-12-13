@@ -85,6 +85,14 @@ public static class Doctor
         }
         catch (ArgumentException e) { Problem(e.Message, "factory-s2 config set FACTORY_SANDBOX docker"); }
 
+        if (Get("FACTORY_NPMRC") is { Length: > 0 } npmrc)
+        {
+            var feed = new NpmFeed(NpmFeed.Expand(npmrc), []);
+            var feedProblems = feed.Problems();
+            if (feedProblems.Count == 0) Ok($"private npm feed: {feed.Path} (mounted read-only into the npm install's own container; where agents' code can read is checked at each run)");
+            foreach (var why in feedProblems) Problem(why, "factory-s2 config set FACTORY_NPMRC <path of your npmrc>   (or factory-s2 config unset FACTORY_NPMRC)");
+        }
+
         var contracts = Get("FACTORY_CONTRACTS");
         if (contracts.Length > 0 && SettingsCatalog.Refusal("FACTORY_CONTRACTS", contracts) is { } contractsWhy)
             Problem(contractsWhy, "factory-s2 config set FACTORY_CONTRACTS warn");
