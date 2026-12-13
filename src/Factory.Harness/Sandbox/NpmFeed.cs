@@ -103,13 +103,13 @@ public sealed record NpmFeed(string Path, IReadOnlyList<(string Label, string Di
     /// Secrets in a repo's .npmrc that are real values (a `${NAME}` reference is not one).
     public static IReadOnlyList<string> LiteralSecrets(string text) => [.. Secrets(text).Where(s => !s.Contains("${"))];
 
-    /// One line for a restore that failed with 401, 403 or E404 on a scoped package; null for anything else.
     /// Said by doctor and at the start of `run`: the local sandbox has no filesystem isolation.
     public const string LocalWarning = "FACTORY_NPMRC is set and FACTORY_SANDBOX includes local: code the agents write runs on this machine under the local sandbox and can read that file; use FACTORY_SANDBOX=docker only (local never uses the login itself)";
 
     public static string? LocalProblem(bool feedSet, IReadOnlyList<string> sandboxes) =>
         feedSet && sandboxes.Contains("local") ? LocalWarning : null;
 
+    /// One line for a restore that failed with 401, 403 or E404 on a scoped package; null for anything else.
     public static string? LoginHint(string output, bool feedSet)
     {
         if (!Regex.IsMatch(output, @"\b(E401|E403|E404|401 Unauthorized|403 Forbidden|404 Not Found)\b") || !Regex.IsMatch(output, @"@[a-z0-9][a-z0-9._~-]*(/|%2[fF])[a-z0-9]")) return null;
