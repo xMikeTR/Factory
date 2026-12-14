@@ -66,22 +66,34 @@ module UiCodeCheck =
         for kv in found do
             if not (known.Contains kv.Key) then add "unspecified-id" $"<{kv.Value} data-ui-id=\"{kv.Key}\"> is not in the spec"
 
-        let importedFrom =
-            [ for m in Regex.Matches(code, """import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+["']([^"']+)["']""") do
-                  for n in m.Groups[1].Value.Split(',') do
-                      let name = (Regex.Split(n.Trim(), @"\s+as\s+") |> Array.last).Trim()
-                      if name <> "" then yield name, m.Groups[2].Value ]
-            |> dict
+        // Value imports as (local name, imported export, module); export None is the default export.
+        // Type-only imports (`import type`, inline `type X`) bring no component. Namespace imports are not read.
+        let imports =
+            [ for m in Regex.Matches(code, """import\s+(type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*["']([^"']+)["']""") do
+                  if not m.Groups[1].Success then
+                      let md = m.Groups[4].Value
+                      if m.Groups[2].Success then yield m.Groups[2].Value, None, md
+                      if m.Groups[3].Success then
+                          for n in m.Groups[3].Value.Split(',') do
+                              let n = n.Trim()
+                              if n <> "" && not (Regex.IsMatch(n, @"^type\s")) then
+                                  let parts = Regex.Split(n, @"\s+as\s+")
+                                  let exp = parts[0].Trim()
+                                  yield (Array.last parts).Trim(), (if exp = "default" then None else Some exp), md ]
         let used = Regex.Matches(code, @"<([A-Z][A-Za-z0-9]*)\b") |> Seq.map (fun m -> m.Groups[1].Value) |> Seq.distinct |> Seq.toList
         for tag in used do
-            match importedFrom.TryGetValue tag with
-            | true, md ->
-                if catalogued.Contains tag && not (List.contains md allowed) then
-                    let expectedMods = String.Join(" | ", allowed)
-                    add "import" $"{tag} imported from '{md}', expected {expectedMods}"
-                if not (catalogued.Contains tag) && List.contains md allowed then
+            let own = manifests |> List.filter (fun (n, _) -> n = tag) |> List.map snd |> List.distinct
+            for (_, exp, md) in imports |> List.filter (fun (l, _, _) -> l = tag) do
+                if catalogued.Contains tag then
+                    if not (List.contains md own) then
+                        let expectedMods = String.Join(" | ", own)
+                        add "import" $"{tag} imported from '{md}', expected {expectedMods}"
+                    else
+                        match exp with
+                        | Some e when e <> tag -> add "import" $"<{tag}> is the export '{e}' imported as {tag} from '{md}', not {tag}"
+                        | _ -> ()
+                elif List.contains md allowed then
                     add "uncatalogued" $"<{tag}> comes from the UI library but has no approved manifest"
-            | _ -> ()
         let raws = Regex.Matches(code, @"<(button|table|input|select|h[1-6])\b") |> Seq.map (fun m -> m.Groups[1].Value) |> Seq.distinct |> Seq.toList
         if not raws.IsEmpty then add "raw-element" ("raw elements: <" + String.Join(">, <", raws) + ">")
         if Regex.IsMatch(code, @"style=\{\{") then add "inline-style" "inline style={{...}} found"
