@@ -24,7 +24,8 @@ public static class ProcessRunner
 
     public static async Task<ProcessResult> RunAsync(
         string file, IEnumerable<string> args, string workDir, TimeSpan timeout,
-        IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true)
+        IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true,
+        Action<string>? onLine = null)
     {
         var (startFile, startArgs) = ExecutableLookup.ForProcess(file, args);
         var psi = new ProcessStartInfo(startFile)
@@ -42,8 +43,8 @@ public static class ProcessRunner
         var output = new StringBuilder();
         var sw = Stopwatch.StartNew();
         using var proc = new Process { StartInfo = psi };
-        proc.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (output) output.AppendLine(e.Data); };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (output) output.AppendLine(e.Data); };
+        proc.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) output.AppendLine(e.Data); onLine?.Invoke(e.Data); } };
+        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) output.AppendLine(e.Data); onLine?.Invoke(e.Data); } };
         proc.Start();
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();

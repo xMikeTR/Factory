@@ -1,0 +1,246 @@
+using Factory.Harness;
+using Factory.S2.Setup;
+using Xunit;
+
+namespace Factory.Integration.Tests.Cli;
+
+/// The sandbox section with every outside call faked: the engine's answers, the clone, designc's folder and the probe. Nothing starts, builds or installs.
+public class SandboxSetupTests : SetupTestBase
+{
+    private readonly List<string> _calls = [];
+    private readonly HashSet<string> _present = ["podman", "wsl", "powershell"];
+    private Func<string, ProcessResult> _engine = _ => Ok("");
+    private Func<string, IReadOnlyList<ProbeStep>> _probe = _ => [new("write", true, TimeSpan.FromSeconds(1), "")];
+    private string? _repo = "/repo";
+    private readonly HashSet<string> _dirs = ["/dc/python"];
+
+    private static ProcessResult Ok(string output) => new(0, output, TimeSpan.FromSeconds(1), false);
+    private static ProcessResult Bad(string output, int code = 1) => new(code, output, TimeSpan.FromSeconds(1), false);
+
+    private SetupContext Wired(bool windows = true)
+    {
+        var env = new SandboxSetupEnv
+        {
+            Find = n => _present.Contains(n) ? "/bin/" + n : null,
+            Run = (file, args, _, _, line, _) =>
+            {
+                var key = file + " " + string.Join(" ", args);
+                _calls.Add(key);
+                line?.Invoke("STEP 1/2: FROM docker.io/library/node");
+                return Task.FromResult(_engine(key));
+            },
+            RepoRoot = () => _repo,
+            InputsHash = _ => "H1",
+            DirExists = _dirs.Contains,
+            Probe = (_, _, user, _) => Task.FromResult(_probe(user ?? "default")),
+        };
+        var c = Ctx();
+        return new SetupContext(c.Env, c.ConfigPath, c.Home, c.GcloudProject, c.OnPath, c.TestConnection) { IsWindows = windows, SandboxSetup = env };
+    }
+
+    private async Task<(int Exit, string Out)> Section(SetupContext ctx, string stdin = "", params string[] extra)
+    {
+        var o = new StringWriter();
+        var err = new StringWriter();
+        var exit = await SetupCommands.RunAsync("setup", ["--section", "sandbox", "--sandbox", "docker", "--designc-dir", "/dc", .. extra], ctx, new StringReader(stdin + "y\n"), o, err, CancellationToken.None);
+        return (exit, o.ToString() + err);
+    }
+
+    private ProcessResult Healthy(string call) => call switch
+    {
+        var c when c.Contains("info") => Ok("8589934592"),
+        var c when c.Contains("image inspect") && c.Contains("factory.inputs") => Ok("H1"),
+        _ => Ok(""),
+    };
+
+    [Fact]
+    public async Task A_healthy_machine_with_a_current_image_runs_the_probe_without_starting_or_building()
+    {
+        _engine = Healthy;
+        var (exit, o) = await Section(Wired());
+        Assert.True(exit == 0, o);
+        Assert.Contains("ok    podman is running", o);
+        Assert.Contains("is current", o);
+        Assert.Contains("the sandbox works as user 0:0; FACTORY_CONTAINER_USER=0:0 is saved", o);
+        Assert.DoesNotContain(_calls, c => c.Contains("machine") || c.Contains("build"));
+        Assert.Equal("0:0", Saved().Env["FACTORY_CONTAINER_USER"]);
+        Assert.Equal("/dc", Saved().Env["FACTORY_DESIGNC_DIR"]);
+    }
+
+    [Fact]
+    public async Task A_stopped_machine_is_started_only_after_a_yes_and_never_when_the_answer_is_no()
+    {
+        var started = false;
+        ProcessResult Started() { started = true; return Ok(""); }
+        _engine = c => c.Contains("machine list") ? Ok("podman-machine-default*\n") : c.Contains("machine start") ? Started()
+            : c.Contains("info") ? (started ? Ok("8589934592") : Bad("cannot connect")) : Healthy(c);
+        var (exit, o) = await Section(Wired(), "n\n");
+        Assert.Equal(1, exit);
+        Assert.Contains("the podman machine was not started", o);
+        Assert.DoesNotContain(_calls, c => c.Contains("machine start"));
+
+        _calls.Clear();
+        (exit, o) = await Section(Wired(), "y\n\n");
+        Assert.Equal(0, exit);
+        Assert.Contains(_calls, c => c.Contains("machine start"));
+    }
+
+    [Fact]
+    public async Task Under_yes_a_stopped_machine_is_started_by_the_default_and_the_output_says_so()
+    {
+        var started = false;
+        ProcessResult Started() { started = true; return Ok(""); }
+        _engine = c => c.Contains("machine list") ? Ok("m\n") : c.Contains("machine start") ? Started()
+            : c.Contains("info") ? (started ? Ok("8589934592") : Bad("x")) : Healthy(c);
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(0, exit);
+        Assert.Contains("--yes: The podman machine is not running. Start it now (podman machine start)? -> yes (the default)", o);
+    }
+
+    [Fact]
+    public async Task No_machine_is_created_under_yes_and_the_output_says_what_to_run()
+    {
+        _engine = c => c.Contains("info") ? Bad("x") : c.Contains("machine list") ? Ok("") : Ok("");
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(1, exit);
+        Assert.Contains("-> no (the default)", o);
+        Assert.Contains("podman machine init --memory 6144", o);
+        Assert.DoesNotContain(_calls, c => c.Contains("machine init"));
+    }
+
+    [Fact]
+    public async Task No_machine_and_neither_WSL_nor_Hyper_V_says_so_plainly_and_stops()
+    {
+        _present.Remove("wsl");
+        _engine = c => c.Contains("info") ? Bad("x") : c.Contains("HypervisorPresent") || c.StartsWith("powershell") ? Ok("False") : Ok("");
+        var (exit, o) = await Section(Wired(), "y\n");
+        Assert.Equal(1, exit);
+        Assert.Contains("neither WSL2 nor Hyper-V is available", o);
+        Assert.DoesNotContain(_calls, c => c.Contains("machine init"));
+    }
+
+    [Fact]
+    public async Task A_missing_image_is_announced_then_built_with_streamed_progress_and_the_build_context_folders()
+    {
+        var built = false;
+        ProcessResult Built() { built = true; return Ok(""); }
+        _engine = c => c.Contains("image inspect") && c.Contains("factory.inputs") ? (built ? Ok("H1") : Bad("no such image")) : c.Contains(" build ") || c.StartsWith("podman build") ? Built() : Healthy(c);
+        var (exit, o) = await Section(Wired());
+        Assert.Equal(0, exit);
+        Assert.Contains("the runner image is missing: building it. This is about 5 GB", o);
+        Assert.Contains("STEP 1/2: FROM docker.io/library/node", o);
+        Assert.Contains("built runner image factory-s2-runner:latest", o);
+        Assert.Contains(_calls, c => c.StartsWith("podman build"));
+    }
+
+    [Fact]
+    public async Task A_changed_input_rebuilds_but_an_image_without_a_label_is_kept()
+    {
+        _engine = c => c.Contains("factory.inputs") ? Ok("OLD") : Healthy(c);
+        var (_, o) = await Section(Wired());
+        Assert.Contains("inputs changed", o);
+        Assert.Contains(_calls, c => c.StartsWith("podman build"));
+
+        _calls.Clear();
+        _engine = c => c.Contains("factory.inputs") ? Ok("<no value>") : Healthy(c);
+        (_, o) = await Section(Wired());
+        Assert.Contains("built outside this setup", o);
+        Assert.DoesNotContain(_calls, c => c.StartsWith("podman build"));
+    }
+
+    [Fact]
+    public async Task A_certificate_error_in_the_build_names_the_company_proxy_and_repeats_none_of_the_output()
+    {
+        _engine = c => c.StartsWith("podman build") ? Bad(@"x509: certificate signed by unknown authority at C:\Users\someone\proj token=abc123") : c.Contains("factory.inputs") ? Bad("none") : c.StartsWith("podman build") ? Bad(@"x509: certificate signed by unknown authority at C:\Users\someone\proj token=abc123") : Healthy(c);
+        var (exit, o) = await Section(Wired());
+        Assert.Equal(1, exit);
+        Assert.Contains("a certificate error", o);
+        Assert.Contains("company proxy", o);
+        Assert.DoesNotContain("someone", o);
+        Assert.DoesNotContain("abc123", o);
+    }
+
+    [Fact]
+    public async Task Users_are_tried_in_order_and_the_first_that_passes_is_stored()
+    {
+        _engine = Healthy;
+        _probe = u => u == "keep-id" ? [new("write", true, TimeSpan.Zero, "")] : [new("write", true, TimeSpan.Zero, ""), new("delete everything from the host", false, TimeSpan.Zero, "permission denied")];
+        var (exit, o) = await Section(Wired());
+        Assert.Equal(0, exit);
+        Assert.Equal("keep-id", Saved().Env["FACTORY_CONTAINER_USER"]);
+        Assert.Contains("step failed as user 0:0: delete everything from the host", o);
+        Assert.Contains("step failed as user 1000:1000", o);
+    }
+
+    [Fact]
+    public async Task When_no_user_passes_the_failing_step_gets_a_cause_and_a_fix_and_no_user_is_stored()
+    {
+        _engine = Healthy;
+        _probe = _ => [new("symlink", false, TimeSpan.Zero, "ln: failed C:\\Users\\someone\\x: Operation not permitted")];
+        var (exit, o) = await Section(Wired());
+        Assert.Equal(1, exit);
+        Assert.Contains("the sandbox test failed at: symlink", o);
+        Assert.Contains("FACTORY_CONTAINER_USER keep-id", o);
+        Assert.DoesNotContain("someone", o);
+        Assert.False(Saved().Env.ContainsKey("FACTORY_CONTAINER_USER"));
+    }
+
+    [Fact]
+    public async Task On_Linux_the_default_user_is_probed_once_and_nothing_is_stored()
+    {
+        _engine = Healthy;
+        var users = new List<string>();
+        _probe = u => { users.Add(u); return [new("write", true, TimeSpan.Zero, "")]; };
+        var (exit, _) = await Section(Wired(windows: false));
+        Assert.Equal(0, exit);
+        Assert.Equal(["default"], users);
+        Assert.False(Saved().Env.ContainsKey("FACTORY_CONTAINER_USER"));
+    }
+
+    [Fact]
+    public async Task A_missing_podman_is_not_installed_for_you()
+    {
+        _present.Remove("podman");
+        var (exit, o) = await Section(Wired());
+        Assert.Equal(1, exit);
+        Assert.Contains("podman is not on the PATH", o);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task A_missing_designc_python_folder_stops_with_the_fix()
+    {
+        _engine = Healthy;
+        _dirs.Clear();
+        var (exit, o) = await Section(Wired());
+        Assert.Equal(1, exit);
+        Assert.Contains("designc's python folder was not found", o);
+    }
+
+    [Fact]
+    public void Diagnose_names_each_cause_without_echoing_the_output()
+    {
+        Assert.Contains("company proxy", string.Join(' ', SandboxSetup.Diagnose("tls: failed to verify certificate")));
+        Assert.Contains("disk is full", string.Join(' ', SandboxSetup.Diagnose("no space left on device")));
+        Assert.Contains("not recognised", string.Join(' ', SandboxSetup.Diagnose("C:\\secret\\thing exploded")));
+        Assert.DoesNotContain("secret", string.Join(' ', SandboxSetup.Diagnose("C:\\secret\\thing exploded")));
+    }
+
+    [Fact]
+    public void The_inputs_hash_ignores_line_endings_and_build_folders()
+    {
+        var a = Directory.CreateTempSubdirectory("h").FullName;
+        var b = Directory.CreateTempSubdirectory("h").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(a, "f.txt"), "one\ntwo\n");
+            File.WriteAllText(Path.Combine(b, "f.txt"), "one\r\ntwo\r\n");
+            Directory.CreateDirectory(Path.Combine(b, "node_modules"));
+            File.WriteAllText(Path.Combine(b, "node_modules", "x"), "junk");
+            Assert.Equal(SandboxSetupEnv.HashInputs([a]), SandboxSetupEnv.HashInputs([b]));
+            File.WriteAllText(Path.Combine(b, "f.txt"), "one\r\nthree\r\n");
+            Assert.NotEqual(SandboxSetupEnv.HashInputs([a]), SandboxSetupEnv.HashInputs([b]));
+        }
+        finally { Directory.Delete(a, true); Directory.Delete(b, true); }
+    }
+}
