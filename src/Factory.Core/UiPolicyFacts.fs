@@ -52,6 +52,8 @@ module UiPolicyFacts =
         match segs |> List.map (fun s -> s.ToLowerInvariant()) with
         | [ c ] when c = contract -> true
         | c :: f :: _ when c = contract && List.contains f protectedFolders -> true
+        // The app's registry and theme setup decide what "correct" looks like, so they are as protected as the previews.
+        | [ c; f ] when c = contract && (f.StartsWith "registry." || f.StartsWith "setup.") -> true
         | [ "ui"; "holdout" ] | "ui" :: "holdout" :: _ -> true
         | [ f ] when f.StartsWith "vitest.config." -> true
         | ".claude" :: "hooks" :: _ -> true
@@ -63,7 +65,7 @@ module UiPolicyFacts =
         | "ui" :: "holdout" :: _ -> true
         | _ -> false
 
-    /// `ui-contract/{previews,specs,manifests,preview,tests,holdout}/**`, `ui/holdout/**`, root `vitest.config.*`, `.claude/hooks/**`, or the
+    /// `ui-contract/{previews,specs,manifests,preview,tests,holdout}/**`, `ui-contract/registry.*`, `ui-contract/setup.*`, `ui/holdout/**`, root `vitest.config.*`, `.claude/hooks/**`, or the
     /// `ui-contract` folder itself (deleting it removes them all). Build roles may not write or delete these.
     let isUiProtected (path: string) : bool = readings path |> List.exists protectedReading
 

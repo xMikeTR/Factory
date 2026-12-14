@@ -94,6 +94,20 @@ public sealed class UiContractSeedTests : IDisposable
     }
 
     [Fact]
+    public async Task An_edited_registry_or_an_added_or_changed_setup_file_is_drift()
+    {
+        var s = await SeedAsync();
+        var contract = Path.Combine(s.Integration, "ui-contract");
+        Assert.Empty(await UiContractSeed.DriftAsync(s.Integration, s.RunDir, default));
+
+        File.AppendAllText(Path.Combine(contract, "registry.ts"), "\n// swapped\n");
+        File.WriteAllText(Path.Combine(contract, "setup.tsx"), "export default function Setup({ children }: any) { return children; }\n");
+        var drift = await UiContractSeed.DriftAsync(s.Integration, s.RunDir, default);
+        Assert.Contains(drift, l => l.StartsWith("modified") && l.Contains("ui-contract/registry.ts"));
+        Assert.Contains(drift, l => l.StartsWith("added") && l.Contains("ui-contract/setup.tsx"));
+    }
+
+    [Fact]
     public async Task A_changed_vitest_config_is_drift()
     {
         var s = await SeedAsync();

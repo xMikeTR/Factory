@@ -91,5 +91,38 @@ public sealed class UiHoldoutDockerTests : IDisposable
         Assert.DoesNotContain("Baltic", outcome.OutputTail + string.Join("", ledger.Events.Select(e => e.Payload)) );
     }
 
+    [Fact]
+    public async Task With_no_app_registry_a_default_exported_page_inside_the_apps_setup_passes_ui_and_the_holdout_on_the_generated_registry()
+    {
+        if (!Docker || UiPreviewFixture.DesigncDir() is null) return;
+        var fx = await UiPreviewFixture.CreateAsync();
+        var h = UiHandoverDir.Create(await RenderApprovedAsync());
+        var json = await HandoverInput.ResolveAsync(h.Dir, _state, default);
+        var handover = Core.ParseHandover(await File.ReadAllTextAsync(json));
+        var runDir = Path.Combine(_state, "runs", "r1");
+        HandoverInput.CopyUiPreviewsToRun(handover, json, runDir);
+        var git = new GitWorkspace(fx.Repo, Path.Combine(_state, "ws"));
+        var integration = await git.EnsureIntegrationAsync("r1", "main", default);
+        await UiContractSeed.SeedAsync(git, "r1", integration, handover, runDir, default);
+
+        // The app has no registry.ts, a setup that adds a landmark (so the pictures would differ if it wrapped the page but not the preview, it must not), and a default export.
+        File.Delete(Path.Combine(integration, "ui-contract", "registry.ts"));
+        var pageFile = Path.Combine(integration, "src", "BordereauxList.tsx");
+        File.WriteAllText(pageFile, File.ReadAllText(pageFile).Replace("export function BordereauxList", "export default function BordereauxList"));
+        File.WriteAllText(Path.Combine(integration, "ui-contract", "setup.tsx"),
+            "import React from \"react\";\nexport default function Setup({ children }: { children?: React.ReactNode }) { return <>{children}</>; }\n");
+        await ProcessRunner.RunAsync("git", ["add", "-A"], integration, TimeSpan.FromSeconds(30));
+        await ProcessRunner.RunAsync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "default export, no registry"], integration, TimeSpan.FromSeconds(30));
+
+        var ledger = new MemoryLedger();
+        var sandboxes = new DockerSandboxFactory(new DockerSandboxOptions());
+        var tasks = Core.ToList([Writer("T-1", "src/BordereauxList.tsx")]);
+        var ui = await new UiPageCheck(ledger, sandboxes, UiPageCheck.DefaultCommand, writesResult: false).RunAsync("r1", handover, tasks, git, integration, TimeSpan.FromMinutes(10), default);
+        Assert.All(ui, o => Assert.True(o.ExitCode == 0, o.OutputTail));
+        var ho = await new UiHoldoutCheck(ledger, sandboxes, fx.Registry, "npx vitest run --project ui-holdout --reporter=json").RunAsync("r1", handover, tasks, git, TimeSpan.FromMinutes(10), default);
+        Assert.Empty(ho.Outcomes);
+        Assert.Equal("pass", ho.Screens["bordereaux"]);
+    }
+
     public void Dispose() => Directory.Delete(_state, recursive: true);
 }

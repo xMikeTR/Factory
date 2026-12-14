@@ -72,6 +72,11 @@ public static class UiContractSeed
             if (Directory.Exists(d)) foreach (var f in Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)) Add(f);
         }
         foreach (var f in Directory.EnumerateFiles(integration, "vitest.config.*", SearchOption.TopDirectoryOnly)) Add(f);
+        // The app's own registry and theme setup decide what a render looks like: a change during a run is drift.
+        var top = Path.Combine(integration, "ui-contract");
+        if (Directory.Exists(top))
+            foreach (var pattern in new[] { "registry.*", "setup.*" })
+                foreach (var f in Directory.EnumerateFiles(top, pattern, SearchOption.TopDirectoryOnly)) Add(f);
         return map;
     }
 
