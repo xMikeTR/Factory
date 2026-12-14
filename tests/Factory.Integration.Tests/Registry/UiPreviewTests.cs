@@ -48,8 +48,18 @@ public class UiPreviewTests
         Assert.Contains("import { components, layouts } from \"../registry\";", text);
         Assert.Contains("import { previewTests } from \"../preview/vitest-ui\";", text);
         Assert.Contains("import.meta.glob(\"../manifests/*.json\"", text);
-        Assert.Contains("previewTests(spec as any, { components, layouts, manifests, previewsRel: \"../previews\" });", text);
+        Assert.Contains("previewTests(spec as any, { components, layouts: wrappedAll(layouts), manifests, previewsRel: \"../previews\" });", text);
+        Assert.Contains("import.meta.glob(\"../setup.{tsx,jsx}\", { eager: true })", text);
         Assert.DoesNotContain("mock", text);
+    }
+
+    [Fact]
+    public void With_no_app_registry_the_generated_one_is_imported_instead()
+    {
+        var text = UiPreview.PreviewTest("bordereaux", "registry.generated");
+
+        Assert.Contains("import { components, layouts } from \"../registry.generated\";", text);
+        Assert.DoesNotContain("from \"../registry\"", text);
     }
 
     [Fact]

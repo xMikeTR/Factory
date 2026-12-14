@@ -61,6 +61,23 @@ public sealed class UiPreviewRunner(ISandboxFactory sandboxes, Func<DateTimeOffs
         }
     }
 
+    /// A test file that fails to load (a module that throws, a missing import) has no failed test: its reason is the report's file-level message.
+    private static string SuiteFailures(string report)
+    {
+        try
+        {
+            var start = report.IndexOf('{'); var end = report.LastIndexOf('}');
+            if (start < 0 || end <= start) return "";
+            using var doc = System.Text.Json.JsonDocument.Parse(report[start..(end + 1)]);
+            if (!doc.RootElement.TryGetProperty("testResults", out var files)) return "";
+            var messages = files.EnumerateArray()
+                .Select(f => f.TryGetProperty("message", out var m) ? m.GetString() : null)
+                .Where(m => !string.IsNullOrWhiteSpace(m)).ToList();
+            return messages.Count == 0 ? "" : "\n" + string.Join("\n", messages).Trim()[..Math.Min(2000, string.Join("\n", messages).Trim().Length)];
+        }
+        catch (System.Text.Json.JsonException) { return ""; }
+    }
+
     private async Task<UiPreviewResult> RenderAsync(UiPreviewRequest r, string registry, string worktree, string specPath, byte[] specBytes, CancellationToken ct)
     {
         var contract = Path.Combine(worktree, "ui-contract");
@@ -75,7 +92,13 @@ public sealed class UiPreviewRunner(ISandboxFactory sandboxes, Func<DateTimeOffs
         if (Directory.Exists(manifests))
             foreach (var m in Directory.EnumerateFiles(manifests, "*.json"))
                 File.Copy(m, Path.Combine(contract, "manifests", Path.GetFileName(m)), overwrite: true);
-        await File.WriteAllTextAsync(Path.Combine(contract, "tests", r.Screen + ".preview.test.tsx"), UiPreview.PreviewTest(r.Screen), ct);
+        // The app's own registry wins and is used exactly as it is; with none, the Factory generates one from the spec's placements and the pack.
+        var registryModule = UiGeneratedRegistry.ModuleFor(worktree);
+        if (registryModule == UiGeneratedRegistry.GeneratedModule &&
+            UiGeneratedRegistry.WriteFromRegistry(worktree, registry, [Encoding.UTF8.GetString(specBytes)]) is { } problem)
+            return new(2, problem);
+        await File.WriteAllTextAsync(Path.Combine(contract, "tests", r.Screen + ".preview.test.tsx"),
+            UiPreview.PreviewTest(r.Screen, registryModule.TrimStart('.', '/')), ct);
 
         await using var sandbox = await sandboxes.ForTeamAsync("preview-" + r.Screen, worktree, ct);
         if (sandbox.Kind != "docker")
@@ -93,9 +116,9 @@ public sealed class UiPreviewRunner(ISandboxFactory sandboxes, Func<DateTimeOffs
         switch (UiPreview.Interpret(run.ExitCode, run.TimedOut, report))
         {
             case UiPreviewOutcome.Error:
-                return new(2, $"the preview run did not produce a readable result (exit {run.ExitCode}{(run.TimedOut ? ", timed out" : "")}):\n" + run.Tail(3000));
+                return new(2, $"the preview run did not produce a readable result (exit {run.ExitCode}{(run.TimedOut ? ", timed out" : "")}):\n" + run.Tail(3000) + SuiteFailures(report));
             case UiPreviewOutcome.CouldNotRun:
-                return new(3, "could_not_run: a test failed, so a state never rendered or a component is not exported by ui-contract/registry.ts:\n" + run.Tail(3000));
+                return new(3, "could_not_run: a test failed, so a state never rendered or a placed component is missing from the registry (the app's ui-contract/registry.*, or the generated ui-contract/registry.generated.tsx when the app has none):\n" + run.Tail(3000));
         }
 
         var expected = UiPreview.ExpectedFiles(Encoding.UTF8.GetString(specBytes));

@@ -42,16 +42,18 @@ public static partial class UiPreview
         return files.Distinct().Order(StringComparer.Ordinal).ToList();
     }
 
-    /// The kit's preview test (`bordereaux.preview.test.tsx`), importing the app's own registry instead of the mock library.
-    /// Lives in `ui-contract/tests/`, next to `ui-contract/specs/`, `manifests/` and `previews/`.
-    public static string PreviewTest(string screen) => $$"""
+    /// The kit's preview test (`bordereaux.preview.test.tsx`), importing a registry instead of the mock library: `registry` is the app's own
+    /// (`../registry`), `registry.generated` the one the Factory writes beside it when the app has none. With an optional
+    /// `ui-contract/setup.tsx` the layouts render inside it. Lives in `ui-contract/tests/`, next to `ui-contract/specs/`, `manifests/` and `previews/`.
+    public static string PreviewTest(string screen, string registryModule = "registry") => $$"""
+        import React from "react";
         import spec from "../specs/{{screen}}.json";
-        import { components, layouts } from "../registry";
+        import { components, layouts } from "../{{registryModule}}";
         import { previewTests } from "../preview/vitest-ui";
-
+        {{Factory.Core.UiTestParts.setup}}
         const manifests = Object.values(import.meta.glob("../manifests/*.json", { eager: true, import: "default" })) as any[];
 
-        previewTests(spec as any, { components, layouts, manifests, previewsRel: "../previews" });
+        previewTests(spec as any, { components, layouts: wrappedAll(layouts), manifests, previewsRel: "../previews" });
 
         """;
 

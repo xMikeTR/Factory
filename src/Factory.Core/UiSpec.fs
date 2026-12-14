@@ -44,9 +44,9 @@ module UiCodeCheck =
             manifestJsons
             |> List.map (fun m ->
                 use d = JsonDocument.Parse m
-                str d.RootElement "name" |> Option.defaultValue "", str d.RootElement "import" |> Option.defaultValue "")
-        let allowed = manifests |> List.map snd |> List.distinct
-        let catalogued = manifests |> List.map fst |> Set.ofList
+                str d.RootElement "name" |> Option.defaultValue "", str d.RootElement "import" |> Option.defaultValue "", str d.RootElement "export")
+        let allowed = manifests |> List.map (fun (_, m, _) -> m) |> List.distinct
+        let catalogued = manifests |> List.map (fun (n, _, _) -> n) |> Set.ofList
         let expected = placements spec.RootElement
         let problems = ResizeArray<UiCodeProblem>()
         let add rule detail = problems.Add { Rule = rule; Detail = detail }
@@ -82,15 +82,20 @@ module UiCodeCheck =
                                   yield (Array.last parts).Trim(), (if exp = "default" then None else Some exp), md ]
         let used = Regex.Matches(code, @"<([A-Z][A-Za-z0-9]*)\b") |> Seq.map (fun m -> m.Groups[1].Value) |> Seq.distinct |> Seq.toList
         for tag in used do
-            let own = manifests |> List.filter (fun (n, _) -> n = tag) |> List.map snd |> List.distinct
+            let ownManifests = manifests |> List.filter (fun (n, _, _) -> n = tag)
+            let own = ownManifests |> List.map (fun (_, m, _) -> m) |> List.distinct
             for (_, exp, md) in imports |> List.filter (fun (l, _, _) -> l = tag) do
                 if catalogued.Contains tag then
                     if not (List.contains md own) then
                         let expectedMods = String.Join(" | ", own)
                         add "import" $"{tag} imported from '{md}', expected {expectedMods}"
                     else
-                        match exp with
-                        | Some e when e <> tag -> add "import" $"<{tag}> is the export '{e}' imported as {tag} from '{md}', not {tag}"
+                        // `export` on the manifest says how the module exports the component. Absent stays lenient (default or named both pass).
+                        let declared = ownManifests |> List.tryPick (fun (_, m, e) -> if m = md then e else None)
+                        match exp, declared with
+                        | Some _, Some "default" -> add "import" $"<{tag}> is the default export of '{md}' (manifest export: default) but is imported by name"
+                        | None, Some "named" -> add "import" $"<{tag}> is a named export of '{md}' (manifest export: named) but is imported as a default"
+                        | Some e, _ when e <> tag -> add "import" $"<{tag}> is the export '{e}' imported as {tag} from '{md}', not {tag}"
                         | _ -> ()
                 elif List.contains md allowed then
                     add "uncatalogued" $"<{tag}> comes from the UI library but has no approved manifest"
@@ -115,7 +120,9 @@ module UiSpecStates =
 /// The approved files the page is judged against must be byte-for-byte what was seeded.
 [<RequireQualifiedAccess>]
 module UiBaseline =
-    let private guarded (path: string) = path.StartsWith "ui-contract/previews/"
+    /// A new picture, or a new app registry or setup file, changes what "correct" means, so adding one counts as drift too.
+    let private guarded (path: string) =
+        path.StartsWith "ui-contract/previews/" || path.StartsWith "ui-contract/registry." || path.StartsWith "ui-contract/setup."
 
     /// baseline and current map repo-relative path to sha256. Added files count only under previews:
     /// a new baseline PNG is a way to make a failing screenshot pass.
@@ -137,8 +144,8 @@ import { describe, test, expect, afterEach } from "vitest";
 import { page, server } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import spec from "../specs/@SCREEN@.json";
-import { @COMPONENT@ as Page } from "../../@FILE@";
 import { ariaFiles, checkAria, checkPixels, checkPlacements, handlersFor, useWorker } from "../preview/vitest-ui";
+@PAGE@
 
 const approvedAria = ariaFiles(import.meta.glob("../previews/**/*.aria.yml", { query: "?raw", import: "default", eager: true }) as Record<string, string>);
 
@@ -183,8 +190,7 @@ describe("@SCREEN@ page", () => {
 """
 
     let text (screen: string) (component': string) (file: string) (states: string list) : string =
-        let noExt = Regex.Replace(file.Replace('\\', '/'), @"\.[A-Za-z0-9]+$", "")
-        let head = header.Replace("@SCREEN@", screen).Replace("@COMPONENT@", component').Replace("@FILE@", noExt)
+        let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen)
         head + String.Join("", states |> List.map (fun s -> perState.Replace("@S@", s))) + "});\n"
 
 type UiFailure = { State: string; Kind: string; Placement: string option; Detail: string }
@@ -302,21 +308,25 @@ module UiReport =
 /// The sample is read from `ui-contract/holdout/<screen>.json`, which also exists only in the scratch copy.
 [<RequireQualifiedAccess>]
 module UiHoldoutTest =
-    let private template = """import spec from "../specs/@SCREEN@.json";
-import { components, layouts } from "../registry";
-import { @COMPONENT@ as Page } from "../../@FILE@";
+    let private template = """import React from "react";
+import spec from "../specs/@SCREEN@.json";
+import { components, layouts } from "@REGISTRY@";
 import { holdoutTests, type Holdout } from "../preview/vitest-ui";
+@PAGE@
 
 const manifests = Object.values(import.meta.glob("../manifests/*.json", { eager: true, import: "default" })) as any[];
 // A missing file gives no holdout, and holdoutTests then fails every state as could_not_run.
 const holdout = (Object.values(import.meta.glob("../holdout/@SCREEN@.json", { eager: true, import: "default" }))[0] ?? {}) as Holdout;
 
-holdoutTests(spec as any, Page, { components, layouts, manifests, holdout });
+holdoutTests(spec as any, Page, { components, layouts: wrappedAll(layouts), manifests, holdout });
 """
 
-    let text (screen: string) (component': string) (file: string) : string =
-        let noExt = Regex.Replace(file.Replace('\\', '/'), @"\.[A-Za-z0-9]+$", "")
-        template.Replace("@SCREEN@", screen).Replace("@COMPONENT@", component').Replace("@FILE@", noExt)
+    /// `registryModule` is what the test imports components and layouts from, relative to `ui-contract/tests/`: `../registry` (the app's)
+    /// or `../registry.generated` (the Factory's, written beside it in the scratch copy).
+    let textFrom (registryModule: string) (screen: string) (component': string) (file: string) : string =
+        template.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@REGISTRY@", registryModule).Replace("@SCREEN@", screen)
+
+    let text (screen: string) (component': string) (file: string) : string = textFrom "../registry" screen component' file
 
 type private HoldoutTestVerdict = HPass | HFail | HCannot | HMissing
 

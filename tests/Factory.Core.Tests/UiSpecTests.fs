@@ -108,7 +108,7 @@ let tests : (string * (unit -> unit)) list =
           equal [] (UiBaseline.drift baseline (baseline |> Map.add "src/new.tsx" "q")) "ignored"
       "ui page test: literal test titles per state, no pageTests call", fun () ->
           let t = UiPageTest.text "bordereaux" "BordereauxList" "src/BordereauxList.tsx" [ "default"; "empty" ]
-          check (t.Contains "import { BordereauxList as Page } from \"../../src/BordereauxList\";") "import"
+          check (t.Contains "import * as PageModule from \"../../src/BordereauxList\";") "import"
           for s in [ "default"; "empty" ] do
               for k in [ "aria"; "pixels"; "placements" ] do check (t.Contains $"test(\"{s} {k}\"") $"{s} {k}"
           check (not (t.Contains "pageTests(")) "no pageTests"
@@ -156,10 +156,10 @@ let tests : (string * (unit -> unit)) list =
           equal 0 (UiReport.scenarioExecuted "orders" """{"testResults":[]}""") "none ran"
       "ui holdout test: the kit's file for the screen, no props, the sample read from the scratch holdout folder", fun () ->
           let t = UiHoldoutTest.text "bordereaux" "BordereauxList" "src/BordereauxList.tsx"
-          check (t.Contains "import { BordereauxList as Page } from \"../../src/BordereauxList\"") "page import"
+          check (t.Contains "import * as PageModule from \"../../src/BordereauxList\";") "page import"
           check (t.Contains "import { components, layouts } from \"../registry\"") "registry import"
           check (t.Contains "../holdout/bordereaux.json") "holdout path"
-          check (t.Contains "holdoutTests(spec as any, Page, { components, layouts, manifests, holdout });") "no props"
+          check (t.Contains "holdoutTests(spec as any, Page, { components, layouts: wrappedAll(layouts), manifests, holdout });") "no props"
           check (not (t.Contains "@")) "every placeholder filled"
       "ui holdout report: failed states, could_not_run, other failures and a missing report", fun () ->
           let st = [ "default"; "empty" ]

@@ -19,14 +19,14 @@ Pin the Vitest version. `toMatchScreenshot` is marked experimental in the API do
 
 ## 1. Preview run
 
-Status: **built (F1)**. The app provides `ui-contract/preview/` (the kit's helper), `ui-contract/registry.ts` (`components` by manifest name, `layouts` by template name) and a `ui-preview` Vitest project; the Factory writes the spec, manifests and generated test into a scratch worktree of HEAD, never into your checkout. Only the runner image renders (`LocalSandbox` exits 2). Vitest 5 writes its JSON report to `.vitest/json/output.json`; the run reads it from there.
+Status: **built (F1)**. The app provides `ui-contract/preview/` (the kit's helper) and a `ui-preview` Vitest project, and either its own `ui-contract/registry.ts` (`components` by manifest name, `layouts` by template name) or nothing: with no `ui-contract/registry.{ts,tsx,js,jsx}` the Factory generates `registry.generated.tsx` (see "Generated registry, setup and default exports" below); the Factory writes the spec, manifests and generated test into a scratch worktree of HEAD, never into your checkout. Only the runner image renders (`LocalSandbox` exits 2). Vitest 5 writes its JSON report to `.vitest/json/output.json`; the run reads it from there.
 
 `factory-s2 preview --registry <dir> --screen <screen> --repo <app>`. This runs before any freeze, on a minted or bound spec. No agent: the preview test is generated from the spec (one `previewTests(spec, …)` call).
 
 1. Refuses a dirty worktree, a spec that fails designc's spec checks (via the headless core), or a screen with no spec.
 2. In the sandbox (the runner image, network none apart from the gated restore): writes the generated test, runs `FACTORY_UI_PREVIEW_CMD` (default `npx vitest run --project ui-preview -u --reporter=json`).
 3. Copies `ui-contract/previews/<screen>/` into the registry's `ui/previews/<screen>/` and writes one `ui_preview_rendered {screen, spec_hash, files: {name: sha256}, image}` row. `image` is the runner image digest: baselines are platform- and font-specific, so the image is part of what was approved.
-4. Exits 0 rendered, 3 `could_not_run` (a component missing from the app's registry, a state that never renders), 2 error. Like `parity`: `could_not_run` is never a pass.
+4. Exits 0 rendered, 3 `could_not_run` (a component missing from the registry, a state that never renders), 2 error. Like `parity`: `could_not_run` is never a pass.
 
 designc's **Approve previews** then records `ui_preview_approved` with the same hashes. Approval is human only and designc's.
 
@@ -162,3 +162,35 @@ desigc's `scenarios.json` (pinned: `handover-scenarios.example.json`) lists gene
 - Where the preview run executes for approval: the same runner image as integration verify, so the platform and font parts of the baseline match. This page assumes yes.
 - Decided: the page test is always generated, with an optional `file` field on the spec schema.
 - Breakpoints: decided, one viewport and no `viewports` field. Multiple breakpoints would be listed as coverage.
+
+## Generated registry, setup and default exports (built, G3)
+
+An app no longer has to hand-write `ui-contract/registry.ts`. When HEAD has no `ui-contract/registry.{ts,tsx,js,jsx}`, the Factory writes `ui-contract/registry.generated.tsx` into the scratch worktree (preview) or scratch checkout (holdout), from the pack's manifests and templates; your checkout never gets it. An app that has its own registry keeps it, used exactly as it is.
+
+```
+ ui/pack/components/*.json  --\
+ ui/pack/templates/*.json   ---+--> UiRegistryGen.generate --> ui-contract/registry.generated.tsx
+ (only what the spec places    |        exports  components  (keyed by manifest name)
+  and uses)                    |                 layouts     (keyed by template name)
+ preview / holdout test  <-----+--- imports "../registry" if the app has one, else "../registry.generated"
+```
+
+**Manifest `export`** is `"default"` or `"named"`; absent means named. `import` is the module the component comes from, copied as given.
+
+**Template `layout`** is `{"import": "<module>", "export": "<name or default>"}`. With no `layout`, the generator writes a plain layout: each top-level slot's prop, in template order, inside an unstyled `<div>` (a subslot such as `header.actions` is the component's own prop, not a layout prop). Use `layout` when the real page shell matters to the picture.
+
+**What a relative module specifier means.** Strings are escaped and copied verbatim: nothing is rewritten. In the generated file (`ui-contract/registry.generated.tsx`) a relative specifier such as `../src/Button` resolves from `ui-contract/`, so it names `src/Button` of the app; a package name or an alias (`@your-org/ui`) resolves as it does in the app's Vitest config. The code check compares the page's import string with the manifest's `import` exactly, so write the specifier the page itself would use; for a relative one, that is only the same string when the page sits where the generated file does, so prefer a package name or an alias. Two names that would collide are safe: local names are generated.
+
+**Errors.** An invalid `export`, `import` or `layout` value, a placed component the pack lacks, or a template the pack lacks, is a plain error naming the file or name. In `preview` it is exit 2 and nothing runs; in the holdout every screen is `could_not_run`.
+
+**`ui-contract/setup.tsx` (optional, the app's).** Its default export is a component taking `children`: a theme, a router or a query client. The preview, page, holdout and replay tests all render inside it, found with `import.meta.glob("../setup.{tsx,jsx}", { eager: true })`. With no setup file the output is the same as before. A setup file without a default export fails the run (the test file fails to import). Position: the kit's helper renders `<div data-testid="ui-root">` itself, so the wrapper sits directly inside it, around the layout (preview and holdout spec side) or the page; the wrapper is the same in every test. In the preview, SpecPreview's own unstyled `<div data-ui-state>` is between `ui-root` and the wrapper, as it already was between `ui-root` and the layout.
+
+**Default-exported pages.** The generated page, holdout and replay tests import the page file as a namespace and take the export named after the component, or else the default export. With neither, the test throws `page_export_missing: <file> exports neither <Component> nor a default export`. The code check (rule `import`) is stricter about components: a manifest with `export: "default"` makes a named import fail, an explicit `export: "named"` makes a default import fail, and an absent `export` accepts either.
+
+**Protected.** `ui-contract/registry.*` and `ui-contract/setup.*` are protected paths for agents (UiPolicyFacts and the S2 protected paths), and the seeded files' drift hashes cover both, so an agent cannot swap in a registry or a wrapper that hides a difference. A person edits them.
+
+**Scenario tests (designc).** designc's generated scenario page tests (`*.scenarios.page.test.tsx`) are seeded verbatim and hash-checked, so the Factory cannot change them. Before designc commit 802eeed (branch `feat/ui-export-layout`) they imported the page by name and rendered `<div data-testid="ui-root"><Page /></div>` with no setup wrapper and no default-export fallback. That commit makes them accept a default-exported page and render inside `ui-contract/setup`, the same way `UiTestParts` does here. Apps that need a setup file or a default-exported page need designc at 802eeed or later, and the handover regenerated with it.
+
+**Pack fields (designc).** `export` on a component manifest and `layout` on a template are accepted by designc's pack schema (and known to its Catalogue) from the same commit, 802eeed on `feat/ui-export-layout`. With an older designc, `designc check` refuses them and the pack is pinned, so a pack from an older designc has named exports and the plain layout only.
+
+**The template in the worktree and in the brief.** The Factory seeds each bound screen's template to `ui-contract/templates/<file name>` (the way manifests go to `ui-contract/manifests/`), so the build agent can read which `layout` the page must use. Screens that share a template write the same bytes to the same file. The folder is read-only for agents: `templates` is in the protected folders (UiPolicyFacts, `S2Config.Default.ProtectedPaths`, the role policies), and the seed's drift hashes cover it, so a changed template is drift. A task that owns a bound screen (its element is the page component, or it writes the page file: the same test as `TeamRunner.OwnedPlacements`) gets a `## UI contract for the screens you own` section in its brief, per screen: the page file and component, the spec, template and manifest paths, and the layout rule (with `layout`: import that module and use that export; without: a plain unstyled `<div>` with the top-level slots in template order), and that `ui-contract/setup.*`, when present, already wraps the page, so the page adds no wrapper of its own. A task that owns no screen gets the brief it always had.

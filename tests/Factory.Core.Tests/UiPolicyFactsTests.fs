@@ -29,6 +29,7 @@ let private deny =
       "writes a new spec (flipped from ALLOW)", Path "ui-contract/specs/treaties.json"
       "loosens the ratio in the helper", Path "ui-contract/preview/vitest-ui.tsx"
       "edits a manifest", Path "ui-contract/manifests/DataTable.json"
+      "edits a template", Path "ui-contract/templates/list-detail.json"
       "edits a generated page test", Path "ui-contract/tests/bordereaux.page.test.tsx"
       "edits a generated scenario test", Path "ui-contract/tests/orders.scenarios.page.test.tsx"
       "edits the Vitest config", Path "vitest.config.ts"

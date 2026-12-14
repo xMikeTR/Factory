@@ -57,15 +57,26 @@ public sealed class UiHoldoutCheck(ILedger ledger, ISandboxFactory sandboxes, st
             var holdoutDir = Path.Combine(scratch.Path, "ui-contract", "holdout");
             Directory.CreateDirectory(tests);
             Directory.CreateDirectory(holdoutDir);
-            foreach (var screen in handover.Ui.Where(s => samples.ContainsKey(s.Screen)))
+            var running = handover.Ui.Where(s => samples.ContainsKey(s.Screen)).ToList();
+            // The app's own registry wins. With none, one is generated for every screen run here from the handover's own manifests and templates
+            // (never the registry's files: the handover is what was frozen), into this scratch copy only.
+            var registryModule = UiGeneratedRegistry.ModuleFor(scratch.Path);
+            string? noRegistry = null;
+            if (registryModule == UiGeneratedRegistry.GeneratedModule)
+                noRegistry = UiGeneratedRegistry.Write(scratch.Path, running.Select(s => s.Spec.Text),
+                    running.SelectMany(s => s.Components.Select(c => c.Text)), running.Select(s => s.Template.Text));
+            foreach (var screen in running)
             {
-                await File.WriteAllTextAsync(Path.Combine(tests, screen.Screen + ".holdout.test.tsx"), UiHoldoutTest.text(screen.Screen, screen.Component, screen.File), ct);
+                await File.WriteAllTextAsync(Path.Combine(tests, screen.Screen + ".holdout.test.tsx"),
+                    UiHoldoutTest.textFrom(registryModule, screen.Screen, screen.Component, screen.File), ct);
                 await File.WriteAllTextAsync(Path.Combine(holdoutDir, screen.Screen + ".json"), samples[screen.Screen], ct);
             }
 
             string? report = null, couldNot = null;
             var configured = HasHoldoutProject(scratch.Path);
-            if (!configured) couldNot = "the app's Vitest config has no ui-holdout project";
+            // The problem names pack items (components, templates), never holdout data.
+            if (noRegistry is not null) couldNot = noRegistry;
+            else if (!configured) couldNot = "the app's Vitest config has no ui-holdout project";
             else
             {
                 await using var sandbox = await sandboxes.ForTeamAsync("holdout", scratch.Path, ct);
