@@ -12,14 +12,22 @@ public sealed record DockerSandboxOptions(
     bool RestoreOnStart = true,
     IReadOnlyList<string>? NpmRebuild = null,
     string? Network = null,
-    NpmFeed? NpmFeed = null)
+    NpmFeed? NpmFeed = null,
+    PathMap? Paths = null,
+    string? ContainerUser = null)
 {
+    /// Where the worktree is inside the container: its own host path on Linux, `/work` on Windows.
+    public PathMap PathMap => Paths ?? PathMap.ForProcess();
+
+    /// FACTORY_CONTAINER_USER unless given.
+    public string? User => ContainerUser ?? Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER");
+
     public string NuGetCacheDir => NuGetCache ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "factory-s2", "nuget");
 }
 
-/// One container per team: the worktree bind-mounted at its own host path (so paths in
-/// commands and output mean the same thing inside and out), the host uid/gid, resource limits,
+/// One container per team: the worktree bind-mounted at its own host path on Linux (so paths in
+/// commands and output mean the same thing inside and out) or at /work on Windows (PathMap; ToSandbox and ToHost translate), the host uid/gid, resource limits,
 /// and --network none for its whole life. The restore window is a separate short-lived container on the
 /// bridge, started only when RestoreGate passes the worktree's restore inputs.
 /// Nothing from the host environment crosses: docker exec gets the given env and a fixed few.
@@ -32,13 +40,18 @@ public sealed class DockerSandbox : ICommandSandbox
     private readonly string _container;
     private readonly string _worktree;
     private readonly string _nuget;
+    private readonly PathMap _paths;
 
-    private DockerSandbox(string container, string worktree, string nuget)
+    private DockerSandbox(string container, string worktree, string nuget, PathMap paths)
     {
         _container = container;
         _worktree = worktree;
         _nuget = nuget;
+        _paths = paths;
     }
+
+    public string ToSandbox(string hostPath) => _paths.ToSandbox(_worktree, hostPath);
+    public string ToHost(string sandboxPath) => _paths.ToHost(_worktree, sandboxPath);
 
     public string Kind => "docker";
     public string Container => _container;
@@ -72,9 +85,9 @@ public sealed class DockerSandbox : ICommandSandbox
         Directory.CreateDirectory(o.NuGetCacheDir);
         var team = Sanitize(teamId);
         var name = $"s2-{team[..Math.Min(24, team.Length)]}-{Guid.NewGuid():N}";
-        var user = $"{await IdAsync("-u", ct)}:{await IdAsync("-g", ct)}";
+        var user = await ContainerUsers.ResolveAsync(o.User, OperatingSystem.IsWindows(), flag => IdAsync(flag, ct));
         await DockerAsync(ct, [.. TeamArgs(name, user, worktree, o)]);
-        var sandbox = new DockerSandbox(name, worktree, "/nuget");
+        var sandbox = new DockerSandbox(name, worktree, "/nuget", o.PathMap);
         try
         {
             if (o.RestoreOnStart)
@@ -115,7 +128,7 @@ public sealed class DockerSandbox : ICommandSandbox
         if (dir != _worktree && !dir.StartsWith(_worktree + Path.DirectorySeparatorChar))
             throw new ArgumentException($"workdir {dir} is outside the sandbox's worktree {_worktree}", nameof(workdir));
 
-        var args = new List<string> { "exec", "-w", dir };
+        var args = new List<string> { "exec", "-w", ToSandbox(dir) };
         foreach (var (k, v) in BaseEnv().Concat(env)) { args.Add("-e"); args.Add($"{k}={v}"); }
         // Kill inside the container: killing the docker CLI alone would leave the command running.
         var secs = Math.Max(1, (int)Math.Ceiling(timeout.TotalSeconds));
@@ -165,11 +178,11 @@ public sealed class DockerSandbox : ICommandSandbox
             var overlays = new List<(string Host, string Container)>();
             foreach (var (rel, text) in heads)
             {
-                var container = Path.Combine(_worktree, rel);
-                if (!File.Exists(container) || new FileInfo(container).LinkTarget is not null) continue;
+                var onHost = Path.Combine(_worktree, rel);
+                if (!File.Exists(onHost) || new FileInfo(onHost).LinkTarget is not null) continue;
                 var copy = Path.Combine(temp, overlays.Count + ".npmrc");
                 await File.WriteAllTextAsync(copy, NpmFeed.StripLogin(text), ct);
-                overlays.Add((copy, container));
+                overlays.Add((copy, ToSandbox(onHost)));
             }
             npm = await RestoreWindowAsync(RestoreGate.NpmCommand(plan.NpmDirs, login: true), user, o, withLogin: true, ct, overlays);
         }
@@ -210,8 +223,8 @@ public sealed class DockerSandbox : ICommandSandbox
     [
         "--memory", o.Memory, "--cpus", o.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
         "--pids-limit", o.Pids.ToString(), "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-        "--user", user, "--tmpfs", "/tmp:exec,mode=1777",
-        "-v", $"{worktree}:{worktree}", .. (nugetDir is null ? [] : new[] { "-v", $"{nugetDir}:/nuget" }), "-w", worktree,
+        .. ContainerUsers.Args(user), "--tmpfs", "/tmp:exec,mode=1777",
+        "-v", $"{worktree}:{o.PathMap.ToSandbox(worktree, worktree)}", .. (nugetDir is null ? [] : new[] { "-v", $"{nugetDir}:/nuget" }), "-w", o.PathMap.ToSandbox(worktree, worktree),
     ];
 
     private IEnumerable<KeyValuePair<string, string>> BaseEnv() => BaseEnv(_nuget);
@@ -237,12 +250,23 @@ public sealed class DockerSandbox : ICommandSandbox
     private static async Task<string> IdAsync(string flag, CancellationToken ct) =>
         (await ProcessRunner.RunAsync("id", [flag], Environment.CurrentDirectory, DockerTimeout, ct: ct)).Output.Trim();
 
-    /// The docker CLI needs only these to find the engine; secrets stay out of its env too.
-    private static Dictionary<string, string> DockerCliEnv()
+    /// What the container engine's CLI needs to find the engine; secrets stay out of its env too. On Windows podman.exe also needs the
+    /// user profile folders (it reads its connections from there) and SystemRoot (Windows' own libraries refuse to load without it).
+    public static Dictionary<string, string> DockerCliEnv() => DockerCliEnv(Environment.GetEnvironmentVariable);
+
+    public static readonly IReadOnlyList<string> EngineEnvNames =
+    [
+        "PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "CONTAINER_HOST", "CONTAINER_CONNECTION", "XDG_RUNTIME_DIR",
+        "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "SystemDrive", "windir", "ProgramData", "ProgramFiles", "ComSpec", "PATHEXT",
+        "TEMP", "TMP", "HOMEDRIVE", "HOMEPATH", "USERNAME", "COMPUTERNAME",
+    ];
+
+    public static Dictionary<string, string> DockerCliEnv(Func<string, string?> get)
     {
         var env = new Dictionary<string, string>();
-        foreach (var name in new[] { "PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "CONTAINER_HOST", "CONTAINER_CONNECTION", "XDG_RUNTIME_DIR" })
-            if (Environment.GetEnvironmentVariable(name) is { } v) env[name] = v;
+        foreach (var name in EngineEnvNames)
+            if (get(name) is { } v) env[name] = v;
         return env;
     }
 
@@ -282,5 +306,8 @@ public sealed class DockerSandboxFactory(DockerSandboxOptions options, ILedger? 
 /// The engine CLI is Podman unless FACTORY_CONTAINER_ENGINE names another (e.g. docker).
 public static class ContainerEngine
 {
+    public const string DefaultImage = "factory-s2-runner:latest";
+    public static string Image(Func<string, string?> get) => get("FACTORY_RUNNER_IMAGE") is { Length: > 0 } i ? i : DefaultImage;
+
     public static string Name => Environment.GetEnvironmentVariable("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } e ? e : "podman";
 }

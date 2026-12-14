@@ -196,7 +196,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
             var unreadable = false;
             if (File.Exists(report))
             {
-                try { violations.AddRange(Factory.Harness.Verify.StylelintReport.Violations(await File.ReadAllTextAsync(report, ct), worktree)); }
+                try { violations.AddRange(Factory.Harness.Verify.StylelintReport.Violations(await File.ReadAllTextAsync(report, ct), sandbox.ToSandbox(worktree))); }
                 catch (JsonException) { unreadable = true; }
             }
             var outcome = ToOutcome("token lint", r);

@@ -62,6 +62,8 @@ public sealed class FakeUiSandboxes(ISandboxFactory inner, string[] states) : IS
     private sealed class Sandbox(FakeUiSandboxes owner, ICommandSandbox real) : ICommandSandbox
     {
         public string Kind => "docker";
+        public string ToSandbox(string hostPath) => real.ToSandbox(hostPath);
+        public string ToHost(string sandboxPath) => real.ToHost(sandboxPath);
         public async Task<ProcessResult> RunAsync(string command, string workdir, TimeSpan timeout, IReadOnlyDictionary<string, string> env, CancellationToken ct)
         {
             if (command.Contains("--project ui-page")) { owner.PageRuns++; owner.WriteRequestLog(workdir); return new(0, owner.PageReport(), TimeSpan.Zero, false); }

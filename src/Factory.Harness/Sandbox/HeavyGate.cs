@@ -54,6 +54,8 @@ public sealed class GatedSandboxFactory(ISandboxFactory inner, HeavyGate gate, F
     {
         public string Kind => sandbox.Kind;
         public IReadOnlyList<string>? RestoreRefusal => sandbox.RestoreRefusal;
+        public string ToSandbox(string hostPath) => sandbox.ToSandbox(hostPath);
+        public string ToHost(string sandboxPath) => sandbox.ToHost(sandboxPath);
 
         public async Task<ProcessResult> RunAsync(string command, string workdir, TimeSpan timeout,
             IReadOnlyDictionary<string, string> env, CancellationToken ct)

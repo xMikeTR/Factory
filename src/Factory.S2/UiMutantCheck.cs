@@ -90,7 +90,7 @@ public sealed class UiMutantCheck(ILedger ledger, ISandboxFactory sandboxes, str
             var run = await sandbox.RunAsync(command, root, timeout,
                 new Dictionary<string, string> { ["CHROME_PATH"] = UiPreviewRunner.ChromePath, ["CI"] = "1", ["FACTORY_RUN_ID"] = runId }, ct);
             string? report = null;
-            var path = UiPreview.ReportPath(run.Output) ?? report0;
+            var path = UiPreview.ReportPath(run.Output) is { } printed ? sandbox.ToHost(printed) : report0;
             if (File.Exists(path)) report = await File.ReadAllTextAsync(path, ct);
             else if (run.Output.TrimStart().StartsWith('{')) report = run.Output;
             if (report is null) return new(m.Id, "could_not_run", Reason: run.TimedOut ? "the page tests timed out" : $"no report (exit {run.ExitCode})");

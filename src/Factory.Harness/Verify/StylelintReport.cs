@@ -7,12 +7,13 @@ namespace Factory.Harness.Verify;
 /// Sources are made relative to the worktree so they can be matched against task `writes` globs.
 public static class StylelintReport
 {
+    /// `worktree` is the folder as the tool saw it (ICommandSandbox.ToSandbox of the worktree): the sources it names start with it.
     public static IReadOnlyList<LintViolation> Violations(string json, string worktree)
     {
         var found = new List<LintViolation>();
         using var doc = JsonDocument.Parse(json);
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return found;
-        var root = Path.GetFullPath(worktree).TrimEnd('/') + "/";
+        var root = worktree.Replace('\\', '/').TrimEnd('/') + "/";
         foreach (var file in doc.RootElement.EnumerateArray())
         {
             if (!file.TryGetProperty("source", out var s) || s.GetString() is not { } source) continue;
