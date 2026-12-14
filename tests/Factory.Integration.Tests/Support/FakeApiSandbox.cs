@@ -25,6 +25,8 @@ public sealed class FakeApiSandbox(ISandboxFactory inner) : ISandboxFactory
     private sealed class Sandbox(FakeApiSandbox owner, ICommandSandbox real) : ICommandSandbox
     {
         public string Kind => real.Kind;
+        public string ToSandbox(string hostPath) => real.ToSandbox(hostPath);
+        public string ToHost(string sandboxPath) => real.ToHost(sandboxPath);
         public async Task<ProcessResult> RunAsync(string command, string workdir, TimeSpan timeout, IReadOnlyDictionary<string, string> env, CancellationToken ct)
         {
             if (!command.Contains("FullyQualifiedName~Contracts.ApiScenarios")) return await real.RunAsync(command, workdir, timeout, env, ct);

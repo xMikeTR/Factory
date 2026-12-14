@@ -4,8 +4,27 @@ using Xunit;
 
 namespace Factory.Integration.Tests.Git;
 
+[Collection(ProcessEnvCollection.Name)]
 public class GitWorkspaceTests
 {
+    [Fact]
+    public async Task A_factory_worktree_is_checked_out_without_line_ending_conversion_whatever_the_machine_config_says()
+    {
+        // What a Windows machine with core.autocrlf=true does to every checkout: set for the git child processes only.
+        var keys = new[] { "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0" };
+        var before = keys.Select(Environment.GetEnvironmentVariable).ToArray();
+        Environment.SetEnvironmentVariable("GIT_CONFIG_COUNT", "1");
+        Environment.SetEnvironmentVariable("GIT_CONFIG_KEY_0", "core.autocrlf");
+        Environment.SetEnvironmentVariable("GIT_CONFIG_VALUE_0", "true");
+        try
+        {
+            using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(3, 2));
+            var wt = await h.Services.Git.EnsureTeamAsync(TeamHarness.RunId, "team-crlf", CancellationToken.None);
+            Assert.Equal("// booking\n", await File.ReadAllTextAsync(Path.Combine(wt, "src/Fares.Data/Booking.cs")));
+        }
+        finally { for (var i = 0; i < keys.Length; i++) Environment.SetEnvironmentVariable(keys[i], before[i]); }
+    }
+
     [Fact]
     public async Task A_baseline_checkout_is_the_integration_branch_apart_from_the_team_worktree_and_is_removed_after()
     {

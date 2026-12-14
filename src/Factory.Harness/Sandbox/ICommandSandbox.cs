@@ -11,6 +11,13 @@ public interface ICommandSandbox : IAsyncDisposable
     /// Checks cannot build without it, so the verify runner reports this instead of running them.
     IReadOnlyList<string>? RestoreRefusal => null;
 
+    /// A host path as this sandbox sees it (the worktree is mounted at its own path on Linux, at `/work` on Windows). Identity unless a sandbox maps.
+    /// Anything that puts a host path into a command, or compares one with a path a tool printed, goes through here.
+    string ToSandbox(string hostPath) => hostPath;
+
+    /// The reverse: a path printed inside the sandbox, as a host path.
+    string ToHost(string sandboxPath) => sandboxPath;
+
     Task<ProcessResult> RunAsync(string command, string workdir, TimeSpan timeout,
         IReadOnlyDictionary<string, string> env, CancellationToken ct);
 }

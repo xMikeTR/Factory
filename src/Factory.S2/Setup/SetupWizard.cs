@@ -1,8 +1,9 @@
+using Factory.Harness.Sandbox;
 using static Factory.S2.CliOptions;
 
 namespace Factory.S2.Setup;
 
-/// `factory-s2 setup [--section models|sandbox|contracts|langfuse|npm] [--sandbox s --contracts c --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
+/// `factory-s2 setup [--section models|sandbox|contracts|langfuse|npm] [--sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
 /// One question at a time, each with a detected default (Enter accepts it); a flag answers its question. It shows the change as a diff against the
 /// current file and asks before writing. It writes only FACTORY_* values that are not secrets, and makes no model call unless asked to test.
 /// `setup profile <name>` saves a run profile for `features` (SetupProfile).
@@ -40,6 +41,7 @@ public static class SetupWizard
         var want = new Dictionary<string, string?>();
         var secretHints = new List<(string Name, string Line)>();
         var runModels = section is "all" or "models";
+        var sandboxFailed = false;
 
         // an optional section runs when it is named, when its flags are given, or when the person says yes (never under --yes alone)
         bool Wants(string name, string label, params string[] sectionFlags) =>
@@ -134,6 +136,22 @@ public static class SetupWizard
                 if (engine == "podman" && ctx.OnPath("docker") && (yes || ask.Confirm("Use docker as the container engine?", true))) want["FACTORY_CONTAINER_ENGINE"] = "docker";
                 else o.WriteLine($"note: the container engine {engine} is not on the PATH (install it, or factory-s2 config set FACTORY_CONTAINER_ENGINE docker)");
             }
+            // Named only (--section sandbox): the steps start a VM, build a 5 GB image and run containers, so never as a side effect of the other sections.
+            if (section == "sandbox" && sandbox.Contains("docker") && ctx.SandboxSetup is { } steps)
+            {
+                bool Confirm(string q, bool def)
+                {
+                    if (!yes) return ask.Confirm(q, def);
+                    o.WriteLine($"  --yes: {q} -> {(def ? "yes" : "no")} (the default)");
+                    return def;
+                }
+                var chosenEngine = want["FACTORY_CONTAINER_ENGINE"] is { Length: > 0 } we ? we : engine;
+                var result = await SandboxSetup.RunAsync(steps, ctx, chosenEngine, ContainerEngine.Image(Cur), Cur("FACTORY_DESIGNC_DIR"), Confirm,
+                    (q, def) => Answer("designc-dir", q, def), o, ct);
+                if (result.ContainerUser is { } cu) want["FACTORY_CONTAINER_USER"] = cu;
+                if (result.DesigncDir is { } dd && dd != Cur("FACTORY_DESIGNC_DIR")) want["FACTORY_DESIGNC_DIR"] = dd;
+                sandboxFailed = !result.Ok;
+            }
         }
         if (Wants("contracts", "agent contracts check", "contracts"))
         {
@@ -187,7 +205,7 @@ public static class SetupWizard
 
         if (diff.Count > 0)
         {
-            if (!yes && !ask.Confirm($"Write {ctx.ConfigPath}?", true)) { o.WriteLine("nothing written"); PrintSecretHints(); return 0; }
+            if (!yes && !ask.Confirm($"Write {ctx.ConfigPath}?", true)) { o.WriteLine("nothing written"); PrintSecretHints(); return sandboxFailed ? 1 : 0; }
             after.Profiles.Clear();
             foreach (var (k, v) in file.Profiles) after.Profiles[k] = v?.DeepClone();
             after.Save(ctx.ConfigPath);
@@ -200,6 +218,7 @@ public static class SetupWizard
             try { o.WriteLine($"connection ok (the model replied: {await ctx.TestConnection(after.Overlay(ctx.Env), ct)})"); }
             catch (Exception e) when (e is not OperationCanceledException) { o.WriteLine($"connection failed: {e.GetType().Name}: {e.Message.Split('\n')[0]}"); return 1; }
         }
+        if (sandboxFailed) { o.WriteLine("The sandbox is not ready (see above). Fix it, then run: factory-s2 setup --section sandbox"); return 1; }
         o.WriteLine("Next: factory-s2 doctor");
         return 0;
     }

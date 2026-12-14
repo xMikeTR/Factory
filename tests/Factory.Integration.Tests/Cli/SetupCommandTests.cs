@@ -2,6 +2,7 @@
 using System.Text.Json.Nodes;
 using Factory.Core;
 using Factory.Harness;
+using Factory.Harness.Sandbox;
 using Factory.S2.Setup;
 using Xunit;
 
@@ -551,7 +552,7 @@ public class WindowsSupportTests : SetupTestBase
         var appdata = Path.Combine(Root, "AppData", "Roaming");
         Env["APPDATA"] = appdata;
         Env["FACTORY_PROVIDER"] = "vertex";
-        var win = Ctx() with { IsWindows = true };
+        var win = Ctx() with { IsWindows = true, EngineFor = _ => (_, _) => Task.FromResult((125, "")) };
         Assert.Equal(Path.Combine(appdata, "gcloud", "application_default_credentials.json"), win.DefaultAdcPath());
         Assert.False(win.AdcFound());
         Directory.CreateDirectory(Path.Combine(appdata, "gcloud"));
@@ -629,22 +630,71 @@ public class PrivateFeedSettingTests : SetupTestBase
 
 public class DockerSandboxPreflightTests : SetupTestBase
 {
-    [Fact]
-    public async Task Doctor_on_native_Windows_with_the_docker_sandbox_says_it_needs_WSL()
+    private async Task<(int Exit, string Out)> DoctorOnWindows(SandboxPreflight.EngineRun engine, PythonCommand? py = null, bool yaml = true)
     {
         var o = new StringWriter();
-        var exit = await SetupCommands.RunAsync("doctor", [], Ctx() with { IsWindows = true }, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        var wired = Ctx() with { };
+        wired = new SetupContext(wired.Env, wired.ConfigPath, wired.Home, wired.GcloudProject, wired.OnPath, wired.TestConnection)
+        {
+            IsWindows = true,
+            EngineFor = _ => engine,
+            FindPython = () => py,
+            PyYamlLoads = (_, _) => Task.FromResult(yaml),
+        };
+        var exit = await SetupCommands.RunAsync("doctor", [], wired, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        return (exit, o.ToString());
+    }
+
+    private static SandboxPreflight.EngineRun Stopped => (_, _) => Task.FromResult((125, ""));
+    private static SandboxPreflight.EngineRun Healthy => (a, _) => Task.FromResult((0, a[0] == "info" ? "8589934592" : ""));
+
+    [Fact]
+    public async Task Doctor_on_native_Windows_no_longer_says_it_needs_WSL_and_names_a_stopped_machine()
+    {
+        var (exit, o) = await DoctorOnWindows(Stopped);
         Assert.NotEqual(0, exit);
-        Assert.Contains("needs WSL", o.ToString());
+        Assert.DoesNotContain("WSL", o);
+        Assert.Contains("the podman machine is not running", o);
+        Assert.Contains("fix: podman machine start", o);
+    }
+
+    [Fact]
+    public async Task Doctor_on_Windows_with_a_healthy_machine_is_content_and_reports_python_and_PyYAML()
+    {
+        var (_, o) = await DoctorOnWindows(Healthy, new PythonCommand("py", ["-3"], "py -3"));
+        Assert.Contains("ok       container engine podman is running, has the runner image and enough memory", o);
+        Assert.Contains("ok       python: py -3, PyYAML loads", o);
+    }
+
+    [Fact]
+    public async Task Doctor_reports_python_without_PyYAML_and_no_python_at_all()
+    {
+        var (exit, o) = await DoctorOnWindows(Healthy, new PythonCommand("python", [], "python"), yaml: false);
+        Assert.NotEqual(0, exit);
+        Assert.Contains("python found (python) but PyYAML does not load", o);
+        Assert.Contains("fix: python -m pip install pyyaml", o);
+        var (_, none) = await DoctorOnWindows(Healthy, null);
+        Assert.Contains("no python found (tried python3, python, py -3)", none);
     }
 
     [Fact]
     public async Task Doctor_on_Windows_with_the_local_sandbox_has_no_such_complaint()
     {
         Env["FACTORY_SANDBOX"] = "local";
-        var o = new StringWriter();
-        await SetupCommands.RunAsync("doctor", [], Ctx() with { IsWindows = true }, new StringReader(""), o, new StringWriter(), CancellationToken.None);
-        Assert.DoesNotContain("needs WSL", o.ToString());
+        var (_, o) = await DoctorOnWindows(Stopped);
+        Assert.DoesNotContain("podman machine", o);
+        Assert.DoesNotContain("WSL", o);
+    }
+
+    [Fact]
+    public async Task Doctor_checks_a_configured_container_user()
+    {
+        Env["FACTORY_CONTAINER_USER"] = "bob";
+        var (exit, o) = await DoctorOnWindows(Healthy);
+        Assert.NotEqual(0, exit);
+        Assert.Contains("uid:gid", o);
+        Env["FACTORY_CONTAINER_USER"] = "keep-id";
+        Assert.Contains("ok       sandbox user keep-id", (await DoctorOnWindows(Healthy)).Out);
     }
 }
 

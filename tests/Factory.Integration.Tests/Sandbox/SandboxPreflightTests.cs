@@ -36,10 +36,75 @@ public class SandboxPreflightTests
     }
 
     [Fact]
-    public void Native_Windows_with_docker_needs_WSL_even_when_the_engine_exists()
+    public void Native_Windows_no_longer_asks_for_WSL_when_the_engine_is_on_the_PATH()
     {
-        var p = SandboxPreflight.Problem(Docker, false, true, _ => true, "docker");
-        Assert.Contains("needs WSL", p!.What);
+        Assert.Null(SandboxPreflight.Problem(Docker, false, true, _ => true, "podman"));
+        Assert.Contains("podman is not on the PATH", SandboxPreflight.Problem(Docker, false, true, _ => false, "podman")!.What);
+    }
+
+    private static SandboxPreflight.EngineRun Engine(int info = 0, string mem = "8589934592", int image = 0, List<string>? asked = null) => (args, _) =>
+    {
+        asked?.Add(string.Join(' ', args));
+        return Task.FromResult(args[0] == "info" ? (info, mem) : args[0] == "image" ? (image, "") : (0, ""));
+    };
+
+    private static Task<SandboxProblem?> OnWindows(SandboxPreflight.EngineRun run, string engine = "podman") =>
+        SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, engine, run, "factory-s2-runner:latest", CancellationToken.None);
+
+    [Fact]
+    public async Task Windows_with_a_stopped_machine_says_to_start_it()
+    {
+        var p = await OnWindows(Engine(info: 125));
+        Assert.Contains("not running", p!.What);
+        Assert.Contains("podman machine start", p.ToString());
+        Assert.Contains("factory-s2 setup --section sandbox", p.ToString());
+    }
+
+    [Fact]
+    public async Task Windows_with_a_missing_image_points_at_the_setup_section()
+    {
+        var p = await OnWindows(Engine(image: 1));
+        Assert.Contains("factory-s2-runner:latest is not in podman", p!.What);
+        Assert.Contains("factory-s2 setup --section sandbox", p.ToString());
+    }
+
+    [Fact]
+    public async Task Windows_with_less_than_4_GB_says_how_to_raise_it()
+    {
+        var p = await OnWindows(Engine(mem: "2147483648"));
+        Assert.Contains("2 GB", p!.What);
+        var t = p.ToString();
+        Assert.Contains(".wslconfig", t);
+        Assert.Contains("memory=6GB", t);
+        Assert.Contains("wsl --shutdown", t);
+        Assert.Contains("stops every running WSL distro", t);
+        Assert.True(t.IndexOf(".wslconfig") < t.IndexOf("podman machine set --memory 6144"), "the WSL route comes first");
+        Assert.Contains("Hyper-V machine only: podman machine stop, then podman machine set --memory 6144", t);
+    }
+
+    [Fact]
+    public async Task Windows_with_a_healthy_machine_passes_and_asks_only_the_engine()
+    {
+        var asked = new List<string>();
+        Assert.Null(await OnWindows(Engine(asked: asked)));
+        Assert.Equal(2, asked.Count);
+    }
+
+    [Fact]
+    public async Task Windows_with_docker_that_is_down_says_to_start_it_and_never_echoes_engine_output()
+    {
+        var p = await OnWindows(Engine(info: 1, mem: @"C:\Users\someone\secret"), "docker");
+        Assert.Contains("docker cannot reach its engine", p!.What);
+        Assert.DoesNotContain("someone", p.ToString());
+    }
+
+    [Fact]
+    public async Task Linux_never_asks_the_engine_so_its_behaviour_is_unchanged()
+    {
+        var asked = new List<string>();
+        var p = await SandboxPreflight.ProblemAsync(Docker, false, false, _ => true, "podman", Engine(asked: asked), "img", CancellationToken.None);
+        Assert.Null(p);
+        Assert.Empty(asked);
     }
 
     [Fact]

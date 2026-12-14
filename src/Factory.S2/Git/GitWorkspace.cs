@@ -449,8 +449,20 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     private async Task<ProcessResult> GitAsync(string dir, CancellationToken ct, bool check, params string[] args)
     {
         await CheckGitLinkAsync(dir, ct);
-        return await RawGitAsync(dir, ct, check, args);
+        // Factory worktrees only: the person's own checkout keeps its settings (a different autocrlf would make it look modified).
+        var own = args is ["worktree", "add", ..] || IsFactoryWorktree(dir);
+        return await RawGitAsync(dir, ct, check, own ? [.. WorktreeFlags, .. args] : args);
     }
+
+    /// Worktrees the Factory creates are checked out and read without line-ending conversion (a Windows `core.autocrlf=true` would turn LF into CRLF,
+    /// which breaks shell scripts and changes the hash of frozen files) and with long paths (node_modules goes deeper than 260 characters).
+    public static readonly string[] WorktreeFlags = ["-c", "core.autocrlf=false", "-c", "core.longpaths=true"];
+
+    private bool IsFactoryWorktree(string dir) =>
+        (Path.GetFullPath(dir) + Path.DirectorySeparatorChar).StartsWith(Path.GetFullPath(Path.Combine(stateDir, "worktrees")) + Path.DirectorySeparatorChar, PathComparison);
+
+    /// Windows paths differ in case (a drive letter) between what git writes and what the OS returns.
+    private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// A sandbox can write everything in its worktree, the .git link included, and git runs here on the host: a link to a
     /// git directory the sandbox wrote would run that directory's hooks and config outside the container. So a worktree
@@ -459,14 +471,14 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     {
         var root = Path.GetFullPath(Path.Combine(stateDir, "worktrees")) + Path.DirectorySeparatorChar;
         var full = Path.GetFullPath(dir);
-        if (!full.StartsWith(root, StringComparison.Ordinal) || !Directory.Exists(full)) return;
+        if (!full.StartsWith(root, PathComparison) || !Directory.Exists(full)) return;
 
         var link = Path.Combine(full, ".git");
         var info = new FileInfo(link);
         var text = info.Exists && info.LinkTarget is null ? await File.ReadAllTextAsync(link, ct) : "";
         var worktrees = Path.Combine(await GitCommonDirAsync(ct), "worktrees") + Path.DirectorySeparatorChar;
         if (!text.StartsWith("gitdir: ", StringComparison.Ordinal)
-            || !Path.GetFullPath(text["gitdir: ".Length..].Trim(), full).StartsWith(worktrees, StringComparison.Ordinal)
+            || !Path.GetFullPath(text["gitdir: ".Length..].Trim(), full).StartsWith(worktrees, PathComparison)
             || !LinksBack(Path.GetFullPath(text["gitdir: ".Length..].Trim(), full), link))
             throw new InvalidOperationException($"{link} no longer links into its own entry under {worktrees}: refusing to run git there");
     }
@@ -477,7 +489,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     {
         var back = Path.Combine(entry, "gitdir");
         if (!File.Exists(back)) return false;
-        return string.Equals(Path.GetFullPath(File.ReadAllText(back).Trim()), Path.GetFullPath(link), StringComparison.Ordinal); // as git wrote it, like the prefix check above
+        return string.Equals(Path.GetFullPath(File.ReadAllText(back).Trim()), Path.GetFullPath(link), PathComparison); // as git wrote it, like the prefix check above
     }
 
     private string? _gitCommonDir;

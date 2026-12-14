@@ -8,7 +8,7 @@ namespace Factory.S2.Setup;
 /// needs. One line per problem and the exact fix. Never makes a model call. Exit 0 when all is fine, 1 when there are problems.
 public static class Doctor
 {
-    public static int Run(SetupContext ctx, TextWriter o)
+    public static async Task<int> RunAsync(SetupContext ctx, TextWriter o, CancellationToken ct)
     {
         var problems = 0;
         void Ok(string what) => o.WriteLine($"ok       {what}");
@@ -76,10 +76,27 @@ public static class Doctor
         {
             var names = FallbackSandboxFactory.Parse(Get("FACTORY_SANDBOX") is { Length: > 0 } s ? s : null);
             var engine = Get("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } e ? e : "podman";
-            if (SandboxPreflight.Problem(names, localFallbackOk: false, ctx.IsWindows, ctx.OnPath, engine) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
-            else if (names.Contains("docker")) Ok($"container engine {engine} is on the PATH");
+            if (await SandboxPreflight.ProblemAsync(names, localFallbackOk: false, ctx.IsWindows, ctx.OnPath, engine, ctx.Engine(engine),
+                    ContainerEngine.Image(Get), ct) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
+            else if (names.Contains("docker"))
+                Ok(ctx.IsWindows ? $"container engine {engine} is running, has the runner image and enough memory" : $"container engine {engine} is on the PATH");
+            if (names.Contains("docker") && Get("FACTORY_CONTAINER_USER") is { Length: > 0 } user)
+            {
+                if (ContainerUsers.Problem(user) is { } userWhy) Problem(userWhy, "factory-s2 config set FACTORY_CONTAINER_USER 0:0   (or unset it: factory-s2 config unset FACTORY_CONTAINER_USER)");
+                else Ok($"sandbox user {user}");
+            }
+            else if (names.Contains("docker") && ctx.IsWindows)
+                Note("FACTORY_CONTAINER_USER is not set: the sandbox runs as 0:0 inside the podman machine; factory-s2 setup --section sandbox tests which user works");
         }
         catch (ArgumentException e) { Problem(e.Message, "factory-s2 config set FACTORY_SANDBOX docker"); }
+
+        if (designc.Length > 0 || NamesOf(Get("FACTORY_SANDBOX")).Contains("docker"))
+        {
+            var py = ctx.FindPython();
+            if (py is null) Note(PythonLookup.Missing + "   (used by features and preview)");
+            else if (await ctx.PyYamlLoads(py, ct)) Ok($"python: {py.Name}, PyYAML loads");
+            else Problem($"python found ({py.Name}) but PyYAML does not load", $"{py.Name} -m pip install pyyaml");
+        }
 
         if (Get("FACTORY_NPMRC") is { Length: > 0 } npmrc)
         {
@@ -106,6 +123,8 @@ public static class Doctor
         o.WriteLine(problems == 0 ? "all fine" : $"{problems} problem(s)");
         return problems == 0 ? 0 : 1;
     }
+
+    private static string[] NamesOf(string v) { try { return [.. FallbackSandboxFactory.Parse(v.Length > 0 ? v : null)]; } catch (ArgumentException) { return []; } }
 
     private static string[] FixesFor(string title, string[] errors)
     {

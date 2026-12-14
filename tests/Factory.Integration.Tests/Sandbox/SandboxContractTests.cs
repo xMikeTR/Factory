@@ -30,7 +30,7 @@ public abstract class SandboxContract : IDisposable
 
         Assert.Equal(ExpectedKind, s.Kind);
         Assert.Equal(7, r.ExitCode);
-        Assert.Contains(Worktree, r.Output);
+        Assert.Contains(s.ToSandbox(Worktree), r.Output);
         Assert.Contains("from host", r.Output);
     }
 
@@ -45,6 +45,21 @@ public abstract class SandboxContract : IDisposable
         Assert.True(r.Succeeded, r.Output);
         Assert.Equal("built\n", await File.ReadAllTextAsync(Path.Combine(Worktree, "out", "x.txt")));
         File.Delete(Path.Combine(Worktree, "out", "x.txt")); // the host user owns it
+    }
+
+    [Fact]
+    public async Task A_path_the_sandbox_prints_reads_back_on_the_host_through_ToHost()
+    {
+        var (s, on) = await SandboxAsync(); if (!on) return;
+        await using var _ = s;
+        var inside = s.ToSandbox(Path.Combine(Worktree, "sub", "r.json"));
+
+        var r = await s.RunAsync($"mkdir -p sub && echo '{{}}' > '{inside}' && echo \"report: {inside}\"", Worktree, TimeSpan.FromSeconds(30), NoEnv, default);
+
+        Assert.True(r.Succeeded, r.Output);
+        var printed = r.Output.Split("report: ")[1].Trim();
+        Assert.Equal(Path.Combine(Worktree, "sub", "r.json"), s.ToHost(printed));
+        Assert.True(File.Exists(s.ToHost(printed)));
     }
 
     [Fact]

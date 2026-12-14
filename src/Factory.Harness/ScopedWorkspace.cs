@@ -521,7 +521,7 @@ public sealed class ScopedWorkspace(
 
     private bool TryResolve(string path, out string full, out string error)
     {
-        full = Path.GetFullPath(Path.Combine(_root, Normalise(path)));
+        full = Path.GetFullPath(Path.Combine(_root, Normalise(FromSandbox(path))));
         var ok = (full + Path.DirectorySeparatorChar).StartsWith(_root, StringComparison.Ordinal);
         // Judged on the resolved path, so `src/../.git` is the same as `.git`.
         if (ok) { var rel = RelativeTo(full); ok = !rel.StartsWith(".git/", StringComparison.Ordinal) && rel != ".git"; }
@@ -529,6 +529,15 @@ public sealed class ScopedWorkspace(
         ok = ok && (RealPath(full) + Path.DirectorySeparatorChar).StartsWith(RealRoot(_root), StringComparison.Ordinal);
         error = ok ? "" : $"DENIED: {path} is outside the workspace";
         return ok;
+    }
+
+    /// A path as the sandbox's tools print it (`/work/src/a.ts` on Windows) is a path of this workspace; with an identity sandbox nothing changes.
+    private string FromSandbox(string path)
+    {
+        if (sandbox is null) return path;
+        var host = sandbox.ToHost(path.Trim().Replace('\\', '/'));
+        return host != path.Trim().Replace('\\', '/') && (host.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).StartsWith(_root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? Path.GetRelativePath(_root, host) : path;
     }
 
     private string RelativeTo(string full) => Path.GetRelativePath(_root, full).Replace('\\', '/');

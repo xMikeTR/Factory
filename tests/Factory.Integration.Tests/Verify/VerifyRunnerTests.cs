@@ -100,6 +100,8 @@ public class VerifyRunnerTests : IDisposable
         {
             public string Kind => inner.Kind;
             public IReadOnlyList<string>? RestoreRefusal => reasons;
+            public string ToSandbox(string hostPath) => inner.ToSandbox(hostPath);
+            public string ToHost(string sandboxPath) => inner.ToHost(sandboxPath);
             public Task<ProcessResult> RunAsync(string command, string workdir, TimeSpan timeout, IReadOnlyDictionary<string, string> env, CancellationToken ct) =>
                 inner.RunAsync(command, workdir, timeout, env, ct);
             public ValueTask DisposeAsync() => inner.DisposeAsync();

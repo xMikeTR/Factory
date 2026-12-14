@@ -56,7 +56,7 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                     new Dictionary<string, string> { ["CHROME_PATH"] = UiPreviewRunner.ChromePath, ["CI"] = "1", ["FACTORY_RUN_ID"] = runId }, ct);
                 tail = run.Tail(2000);
                 output = run.Output;
-                var path = Factory.Harness.Registry.UiPreview.ReportPath(run.Output) ?? report0;
+                var path = Factory.Harness.Registry.UiPreview.ReportPath(run.Output) is { } printed ? sandbox.ToHost(printed) : report0;
                 if (File.Exists(path)) report = await File.ReadAllTextAsync(path, ct);
                 else if (run.Output.TrimStart().StartsWith('{')) report = run.Output;
                 if (report is null) couldNot = (run.TimedOut ? "the page tests timed out" : $"the page tests wrote no report (exit {run.ExitCode})") + ":\n" + tail;

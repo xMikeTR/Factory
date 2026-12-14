@@ -73,7 +73,7 @@ public sealed class UiHoldoutCheck(ILedger ledger, ISandboxFactory sandboxes, st
                 if (File.Exists(report0)) File.Delete(report0);
                 var run = await sandbox.RunAsync(command, scratch.Path, timeout,
                     new Dictionary<string, string> { ["CHROME_PATH"] = UiPreviewRunner.ChromePath, ["CI"] = "1", ["FACTORY_RUN_ID"] = runId }, ct);
-                var reported = Factory.Harness.Registry.UiPreview.ReportPath(run.Output) ?? report0;
+                var reported = Factory.Harness.Registry.UiPreview.ReportPath(run.Output) is { } printed ? sandbox.ToHost(printed) : report0;
                 if (File.Exists(reported)) report = await File.ReadAllTextAsync(reported, ct);
                 else if (run.Output.TrimStart().StartsWith('{')) report = run.Output;
                 if (report is null) couldNot = run.TimedOut ? "the holdout run timed out" : $"the holdout run wrote no report (exit {run.ExitCode})";

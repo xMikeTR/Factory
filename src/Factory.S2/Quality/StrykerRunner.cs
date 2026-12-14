@@ -40,7 +40,7 @@ public sealed class StrykerRunner(ISandboxFactory sandboxes, TimeSpan? timeout =
 
         var report = await sandbox.RunAsync($"cat $(ls -d {output}/reports/mutation-report.json)", worktree, TimeSpan.FromMinutes(1), new Dictionary<string, string>(), ct);
         return report.Succeeded && report.Output.TrimStart().StartsWith('{')
-            ? new MutationRun(StrykerReport.Parse(report.Output, worktree), false, skipped)
+            ? new MutationRun(StrykerReport.Parse(report.Output, sandbox.ToSandbox(worktree)), false, skipped)
             : new MutationRun([], true, skipped);
     }
 }

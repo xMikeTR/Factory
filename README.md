@@ -65,6 +65,8 @@ On Windows (PowerShell), it writes `factory-s2.cmd` to `%LOCALAPPDATA%\Programs\
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
+On Windows the container sandbox needs podman (and its machine): after installing, run `factory-s2 setup --section sandbox` (see Sandbox). Windows is untested until its first real run.
+
 It prints the `export PATH=...` line for `~/.profile` if the directory is not on your PATH. Without installing, run any command as `dotnet run --project src/Factory.S2 -- <cmd>` (Windows: `dotnet run --project src\Factory.S2 -- <cmd>`) from the repo root, for example `-- setup`. The config file is `~/.config/factory/factory.json` on every OS (on Windows `%USERPROFILE%\.config\factory\factory.json`); Application Default Credentials on Windows are looked up in `%APPDATA%\gcloud`.
 
 ## Set up
@@ -254,9 +256,9 @@ UI mutants run after the holdout passes and before QA, when `quality.mutation` i
 ### Sandbox
 
 Commands run in a per-team Docker container (`FACTORY_SANDBOX=docker`, the default) built
-from `docker/runner` with Podman (default) or Docker (`FACTORY_CONTAINER_ENGINE=docker`): `docker/runner/build.sh` (image
-`factory-s2-runner`, override with `FACTORY_RUNNER_IMAGE`). The worktree is mounted at its own
-path and the container runs as you with `--network none`, no capabilities, and memory/CPU/pid
+from `docker/runner` with Podman (default) or Docker (`FACTORY_CONTAINER_ENGINE=docker`): `factory-s2 setup --section sandbox` builds it and tests it (see below), or run `docker/runner/build.sh` (honours `FACTORY_CONTAINER_ENGINE`; image
+`factory-s2-runner`, override with `FACTORY_RUNNER_IMAGE`). On Linux the worktree is mounted at its own
+path and the container runs as you (on Windows see below) with `--network none`, no capabilities, and memory/CPU/pid
 limits, and never gets a network. `dotnet restore` runs at start in a separate short-lived container on the bridge that shares the worktree and NuGet cache (ledgered at stage
 `restore`), once per project file on disk, from nuget.org only. Before it opens, every restore input
 changed since HEAD is checked against an allow-list (packages, project references, compile items,
@@ -284,7 +286,15 @@ Where the login goes: mounted read-only (`/run/factory/npmrc`) into a separate s
 
 It is refused, before any container starts, when the file is missing; is inside the repo, the worktree or the registry (symlinks are resolved); contains `${VAR}` (the variable is named); or names a registry that is not https. npm reads the project's `.npmrc` over yours, so a task cannot add or change a `.npmrc` at any level, or delete HEAD's, and the restore uses HEAD's. In the npm container only, each `.npmrc` HEAD has is replaced by a read-only copy without its login lines (`_authToken`, `_auth`, `_password`, `username`, `email`, `always-auth`, `certfile`, `keyfile`, host-keyed or not), so a committed `_authToken=${NPM_TOKEN}` cannot hide your login; its registry lines stay, and one with a `${VAR}` or without https is refused, naming the file. The copies live outside the worktree and are deleted afterwards; the worktree's file is never written. A repo `.npmrc` with `FACTORY_NPMRC` unset is refused (the restore never uses it); `factory-s2 check --repo` warns about it before a run. A new or changed lockfile entry may resolve from npmjs.org or from an https registry named in HEAD's `.npmrc` or your file (scheme, host and path prefix on a segment boundary); a `@scope` whose registry is set may resolve only from that one. A restore that fails with 401, 403 or E404 on a scoped package says so in one line and points here. Docker case: `FACTORY_TEST_DOCKER=1 FACTORY_CONTAINER_ENGINE=docker dotnet test --filter PrivateNpmFeedDocker`.
 
-On native Windows the docker sandbox needs WSL (preview, replay, run and `doctor` say so); `FACTORY_SANDBOX=local` still works there.
+**Native Windows (podman, no WSL distro needed).** Not tested on Windows yet: it was written and unit-tested on Linux, and the first real run on Windows is the first test. Podman on Windows runs containers in a small Linux VM (a "podman machine"), so a path like `C:\work\x` does not exist inside the container. The Factory mounts the worktree at `/work` there and translates paths in both directions (`PathMap`); on Linux nothing changes. Steps from PowerShell:
+
+```
+git pull
+factory-s2 setup --section sandbox     # finds podman, offers to create/start the machine, builds the 5 GB image, tests the sandbox
+factory-s2 doctor
+```
+
+`setup --section sandbox` is safe to run again and prints one line per step with its time. It asks before `podman machine init` or `podman machine start` (under `--yes` it takes the default, start yes and init no, and says so), never installs anything, and announces the image build (about 5 GB, several minutes) before it starts. It needs designc's app folder for the image (`FACTORY_DESIGNC_DIR`, or `--designc-dir`). It then runs a real sandbox on a scratch folder (write, chmod, read back on the host, symlink, an offline run, delete from the host), trying the container users `0:0`, `1000:1000` and `keep-id` in turn and saving the first that works as `FACTORY_CONTAINER_USER`. npm is checked once afterwards with that user (the bridge network reaches the public registry, a restore runs, what it wrote can be deleted from the host); if your company blocks the public registry that check only prints a WARN and setup still succeeds, because a repo with a private feed uses its own `.npmrc` and login, which this check does not test (`uid:gid` or `keep-id`; on Linux the default is your own `id`). A failure prints a cause and a fix and no paths, names or tokens, so it can be pasted; a certificate error is named as the likely company proxy re-signing TLS. `preview`, `replay`, `check` and `run` ask the engine first and say if the machine is stopped, the image is missing or the VM has less than the 4 GB the sandbox asks for. A WSL-based machine takes its memory from WSL, not from podman: the fix printed is `memory=6GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, then `wsl --shutdown` (this stops every running WSL distro), then `podman machine start`; `podman machine set --memory` is for a Hyper-V machine only. Setup creates the machine with plain `podman machine init`. Python for designc is found as `python3`, then `python`, then `py -3` (the Microsoft Store stub is skipped); `doctor` says which and whether PyYAML loads. Factory worktrees are checked out with `core.autocrlf=false` and `core.longpaths=true`; your own checkout keeps its settings. `.gitattributes` keeps LF in the files that go into the image. `FACTORY_SANDBOX=local` still works everywhere. Not built: `node_modules` in a named volume (a very large `npm install` over the VM's file share may be slow).
 
 ### PObserve
 

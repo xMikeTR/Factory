@@ -5,7 +5,7 @@
 # Build with build.sh: it passes tools/pobserve-parser as the `pobserve-parser` build context.
 
 # The PObserve CLI is not published; build it from P at a pinned commit.
-FROM gradle:8.5-jdk17 AS pobserve
+FROM docker.io/library/gradle:8.5-jdk17 AS pobserve
 ARG P_COMMIT=260da928f67569ca7a8c0039a02d0bad7cde6096
 RUN git clone --filter=blob:none --no-checkout https://github.com/p-org/P.git /src \
  && git -C /src sparse-checkout set Src/PObserve/PObserve \
@@ -57,7 +57,7 @@ RUN mkdir -p /etc/factory && printf '%s\n' '<?xml version="1.0" encoding="utf-8"
 # Node for TypeScript targets (strand 5): `npm ci --ignore-scripts` runs in the restore window only, against
 # the registry fixed below (RestoreGate passes --userconfig); eslint measures complexity; dependency-cruiser reads TS imports for quality.forbid; Playwright's browsers
 # are baked in at one version, so QA runs offline and a repo's @playwright/test must match it.
-COPY --from=node:22-bookworm-slim /usr/local/ /usr/local/
+COPY --from=docker.io/library/node:22-bookworm-slim /usr/local/ /usr/local/
 ARG PLAYWRIGHT_VERSION=1.49.1
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN npm install -g eslint@9 dependency-cruiser@16 typescript@5 playwright@${PLAYWRIGHT_VERSION} \

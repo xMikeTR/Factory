@@ -23,7 +23,7 @@ public static class EslintRunner
         var r = await sandbox.RunAsync(command, worktree, TimeSpan.FromMinutes(2), new Dictionary<string, string>(), ct);
         var start = r.Output.IndexOf("[{", StringComparison.Ordinal) is var i and >= 0 ? i : r.Output.IndexOf("[]", StringComparison.Ordinal);
         if (start < 0) return [];
-        try { return EslintMetrics.Parse(r.Output[start..], worktree); }
+        try { return EslintMetrics.Parse(r.Output[start..], sandbox.ToSandbox(worktree)); }
         catch (System.Text.Json.JsonException) { return []; }
     }
 

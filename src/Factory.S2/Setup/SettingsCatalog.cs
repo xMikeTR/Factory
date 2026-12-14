@@ -23,7 +23,7 @@ public static class SettingsCatalog
         {
             "ANTHROPIC_API_KEY", "LANGFUSE_HOST", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "OTEL_EXPORTER_OTLP_ENDPOINT",
             "FACTORY_ACCEPTANCE_CMD", "FACTORY_BASE_BRANCH", "FACTORY_BROWSER_TOOL", "FACTORY_CATALOG", "FACTORY_CODEGEN", "FACTORY_COMMANDS",
-            "FACTORY_CONTAINER_ENGINE", "FACTORY_CONTEXT_DIR", "FACTORY_CONTEXT_INJECT", "FACTORY_CONTEXT_SOURCE", "FACTORY_CONTRACTS",
+            "FACTORY_CONTAINER_ENGINE", "FACTORY_CONTAINER_USER", "FACTORY_CONTEXT_DIR", "FACTORY_CONTEXT_INJECT", "FACTORY_CONTEXT_SOURCE", "FACTORY_CONTRACTS",
             "FACTORY_DESIGNC_CORE", "FACTORY_DESIGNC_DIR", "FACTORY_FEATURES_TOKEN", "FACTORY_GATEWAY_CACHE_CONTROL", "FACTORY_GATEWAY_KEY",
             "FACTORY_GATEWAY_URL", "FACTORY_HEAVY_SLOTS", "FACTORY_HOLDOUT_RETRIES", "FACTORY_IDLE_HANDOFF_SECONDS", "FACTORY_INTEGRATION_TEST_CMD",
             "FACTORY_LINT_REPORT", "FACTORY_MAX_FIX_ROUNDS", "FACTORY_MAX_PLANNER_ATTEMPTS", "FACTORY_MAX_TURNS", "FACTORY_MAX_VERIFY_ATTEMPTS",
@@ -63,6 +63,7 @@ public static class SettingsCatalog
         if (Enums.TryGetValue(name, out var allowed) && !allowed.Contains(value))
             return $"{name} must be {string.Join("|", allowed)}, not '{value}'";
         if (name == "FACTORY_CONTAINER_ENGINE" && value is not ("podman" or "docker")) return "must be podman or docker";
+        if (name == "FACTORY_CONTAINER_USER" && Factory.Harness.Sandbox.ContainerUsers.Problem(value) is { } userProblem) return userProblem;
         if (name == "FACTORY_SANDBOX" && SandboxProblem(value) is { } sandbox) return sandbox;
         if (name == "FACTORY_NPMRC" && value.Length > 0 && NpmFeedProblem(value) is { } npmrc) return npmrc;
         if (value.Length == 0) return $"{name} needs a value (factory-s2 config unset {name} removes it)";
