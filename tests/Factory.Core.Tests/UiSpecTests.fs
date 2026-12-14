@@ -18,6 +18,14 @@ export function BordereauxList() {
   return <div><PageHeader data-ui-id="hdr" title="Bordereaux" /><DataTable data-ui-id="table" density="compact" /></div>;
 }"""
 
+let private spec2 = """{"screen":"s","component":"P","slots":{"main":[{"id":"b","component":"Button"},{"id":"t","component":"DataTable"}]}}"""
+let private twoMods = [ """{"name":"Button","import":"@/ui/kit"}"""; """{"name":"DataTable","import":"@re/frontend-shared"}""" ]
+let private good2 =
+    """import { Button } from "@/ui/kit";
+import { DataTable } from "@re/frontend-shared";
+export function P() { return <div><Button data-ui-id="b" /><DataTable data-ui-id="t" /></div>; }"""
+let private rulesWith ms code = UiCodeCheck.check spec2 ms code |> List.map (fun p -> p.Rule)
+
 let private rules code = UiCodeCheck.check spec manifests code |> List.map (fun p -> p.Rule)
 let private baseline = Map [ "ui-contract/previews/b/default.png", "aa"; "ui-contract/specs/b.json", "bb" ]
 
@@ -70,6 +78,24 @@ let tests : (string * (unit -> unit)) list =
           check (List.contains "raw-element" (rules (good.Replace("<div>", "<div><button>x</button>")))) "raw-element"
           check (List.contains "import" (rules (good.Replace("\"@your-org/ui\"", "\"other-lib\"")))) "import"
           check (List.contains "uncatalogued" (rules (good.Replace("{ PageHeader, DataTable }", "{ PageHeader, DataTable, Toast }").Replace("<div>", "<div><Toast />")))) "uncatalogued"
+      "ui code check: default import from the wrong module fails, the right one passes", fun () ->
+          check (List.contains "import" (rulesWith twoMods (good2.Replace("import { Button } from \"@/ui/kit\";", "import Button from \"./evil\";")))) "default wrong"
+          equal [] (rulesWith twoMods (good2.Replace("import { Button } from \"@/ui/kit\";", "import Button from \"@/ui/kit\";"))) "default right"
+      "ui code check: mixed import reads the default too", fun () ->
+          check (List.contains "import" (rulesWith twoMods (good2.Replace("import { Button } from \"@/ui/kit\";", "import Foo, { Button } from \"./evil\";")))) "mixed wrong"
+          equal [] (rulesWith twoMods (good2.Replace("import { Button } from \"@/ui/kit\";", "import Foo, { Button } from \"@/ui/kit\";"))) "mixed right"
+      "ui code check: a component must come from its own manifest's module", fun () ->
+          let r = UiCodeCheck.check spec2 twoMods (good2.Replace("import { Button } from \"@/ui/kit\";", "import { Button } from \"@re/frontend-shared\";"))
+          check (r |> List.exists (fun p -> p.Rule = "import" && p.Detail.Contains "@/ui/kit" && not (p.Detail.Contains "expected @re/frontend-shared"))) "names its own module only"
+      "ui code check: an aliased export is not the component", fun () ->
+          let r = UiCodeCheck.check spec2 twoMods (good2.Replace("import { Button }", "import { Foo as Button }"))
+          check (r |> List.exists (fun p -> p.Rule = "import" && p.Detail.Contains "'Foo'")) "names the export"
+      "ui code check: multi-line and type imports", fun () ->
+          equal [] (rulesWith twoMods (good2.Replace("import { Button } from \"@/ui/kit\";", "import {\n  Button,\n  type ButtonProps,\n} from \"@/ui/kit\";"))) "multi-line right"
+          equal [] (rulesWith twoMods (good2.Replace("import { Button } from", "import type { Foo } from \"./evil\";\nimport { Button } from"))) "type-only ignored"
+          check (List.contains "import" (rulesWith twoMods (good2.Replace("import { Button } from \"@/ui/kit\";", "import {\n  Button,\n} from \"./evil\";")))) "multi-line wrong"
+      "ui code check: a default import from a catalogue module is uncatalogued", fun () ->
+          check (List.contains "uncatalogued" (rules (good.Replace("import {", "import Toast from \"@your-org/ui\";\nimport {").Replace("<div>", "<div><Toast />")))) "default uncatalogued"
       "ui baseline: untouched is no drift", fun () -> equal [] (UiBaseline.drift baseline baseline) "none"
       "ui baseline: modified, missing and added files drift", fun () ->
           let now = baseline |> Map.add "ui-contract/previews/b/default.png" "zz" |> Map.remove "ui-contract/specs/b.json" |> Map.add "ui-contract/previews/b/placements/x.png" "cc"
