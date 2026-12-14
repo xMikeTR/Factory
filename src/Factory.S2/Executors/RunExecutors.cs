@@ -381,7 +381,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         }
     }
 
-    /// The approved pictures, specs, manifests, page tests, Vitest config and preview helper are the Factory's: any difference from what
+    /// The approved pictures, specs, manifests, templates, page tests, Vitest config and preview helper are the Factory's: any difference from what
     /// was seeded fails the run before a check runs, and every screen is judged failed. Null means nothing moved (or nothing was seeded).
     private async Task<RunFinished?> UiBaselinesChangedAsync(string runId, string integration, CancellationToken ct)
     {

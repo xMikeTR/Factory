@@ -134,6 +134,29 @@ let tests : (string * (unit -> unit)) list =
           equal 2 d.Length "registry and setup"
           let changed = UiBaseline.drift (Map [ "ui-contract/setup.tsx", "a" ]) (Map [ "ui-contract/setup.tsx", "b" ])
           equal [ "modified: ui-contract/setup.tsx" ] changed "a changed setup"
+      "ui brief: no owned screen means no section, so such a task's brief is unchanged", fun () ->
+          equal None (UiBrief.section []) "none"
+      "ui brief: a screen names its files and the plain layout rule, and the setup rule", fun () ->
+          let screen tpl : UiScreen =
+              { Screen = "bordereaux"; Component = "BordereauxList"; File = "src/BordereauxList.tsx"
+                Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
+                Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = tpl }
+                Components = [ { Path = "ui/pack/components/Button.json"; Sha256 = ""; Text = "{}" } ]
+                Previews = []; Holdout = None; HoldoutCases = [] }
+          let plain = (UiBrief.section [ screen plainTemplate ]).Value
+          has "`src/BordereauxList.tsx`, component `BordereauxList`" plain "page"
+          has "`ui-contract/specs/bordereaux.json`" plain "spec"
+          has "`ui-contract/templates/list-detail.json`" plain "template"
+          has "`ui-contract/manifests/Button.json`" plain "manifest"
+          has "the template has no `layout`" plain "plain rule"
+          has "template order inside a plain unstyled `<div>`" plain "order"
+          has "do not add a theme, router or other wrapper" plain "setup rule"
+          let real = (UiBrief.section [ screen layoutTemplate ]).Value
+          has "imports `@your-org/layouts` and uses its export `WizardLayout`" real "named layout"
+          check (not (real.Contains "no `layout`")) "not the plain rule"
+          has "its default export" (UiBrief.section [ screen defaultLayout ]).Value "default layout"
+          equal (Some("m", "X")) (UiBrief.layoutOf """{"layout":{"import":"m","export":"X"}}""") "layoutOf"
+          equal None (UiBrief.layoutOf "{") "bad json"
       "ui policy facts: registry.* and setup.* in ui-contract are protected, other files there are not", fun () ->
           for p in [ "ui-contract/registry.ts"; "ui-contract/registry.tsx"; "ui-contract/setup.tsx"; "ui-contract/setup.jsx"; "ui-contract/registry.generated.tsx"
                      "src/../ui-contract/setup.tsx"; "/work/app/ui-contract/registry.js"; "ui-contract\\setup.tsx" ] do

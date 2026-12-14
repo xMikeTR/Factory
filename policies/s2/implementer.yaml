@@ -22,12 +22,12 @@ rules:
   - name: deny-ui-contract-write
     condition: "tool_name == 'write_file' and args.ui_protected_path == 'true'"
     action: deny
-    message: "the UI contract files (previews, specs, manifests, page tests, Vitest config) are the Factory's seeded baseline; build roles never write them"
+    message: "the UI contract files (previews, specs, manifests, templates, page tests, Vitest config) are the Factory's seeded baseline; build roles never write them"
     priority: 100
   - name: deny-ui-contract-write-delete
     condition: "tool_name == 'delete_file' and args.ui_protected_path == 'true'"
     action: deny
-    message: "the UI contract files (previews, specs, manifests, page tests, Vitest config) are the Factory's seeded baseline; build roles never write them"
+    message: "the UI contract files (previews, specs, manifests, templates, page tests, Vitest config) are the Factory's seeded baseline; build roles never write them"
     priority: 100
   - name: deny-holdout-read
     condition: "tool_name == 'read_file' and args.reads_holdout == 'true'"

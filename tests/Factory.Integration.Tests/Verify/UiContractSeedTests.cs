@@ -108,6 +108,37 @@ public sealed class UiContractSeedTests : IDisposable
     }
 
     [Fact]
+    public async Task The_screens_template_is_seeded_and_a_change_to_it_is_drift()
+    {
+        var s = await SeedAsync();
+        var template = Path.Combine(s.Integration, "ui-contract", "templates", "list-detail.json");
+        Assert.Equal(s.Handover.Ui.Single().Template.Text, File.ReadAllText(template));
+        Assert.Empty(await UiContractSeed.DriftAsync(s.Integration, s.RunDir, default));
+        File.AppendAllText(template, "\n");
+        Assert.Contains(await UiContractSeed.DriftAsync(s.Integration, s.RunDir, default), l => l.StartsWith("modified") && l.Contains("ui-contract/templates/list-detail.json"));
+    }
+
+    [Fact]
+    public async Task Two_screens_sharing_one_template_seed_it_once_without_a_clash()
+    {
+        var fx = await UiPreviewFixture.CreateAsync();
+        var h = UiHandoverDir.Create();
+        var json = await HandoverInput.ResolveAsync(h.Dir, _state, default);
+        var one = Core.ParseHandover(await File.ReadAllTextAsync(json));
+        var first = one.Ui.Single();
+        var second = new UiScreen("other", first.Component, "src/Other.tsx", first.Spec, first.Template, first.Components, first.Previews, first.Holdout, first.HoldoutCases);
+        var handover = one.WithUi(Core.ToList([first, second]));
+        var runDir = Path.Combine(_state, "runs", "r3");
+        HandoverInput.CopyUiPreviewsToRun(handover, json, runDir);
+        UiPreviewFixture.Copy(Path.Combine(runDir, "ui", "previews", "bordereaux"), Path.Combine(runDir, "ui", "previews", "other"));
+        var git = new GitWorkspace(fx.Repo, Path.Combine(_state, "ws3"));
+        var integration = await git.EnsureIntegrationAsync("r3", "main", default);
+        await UiContractSeed.SeedAsync(git, "r3", integration, handover, runDir, default);
+        Assert.Equal(first.Template.Text, File.ReadAllText(Path.Combine(integration, "ui-contract", "templates", "list-detail.json")));
+        Assert.Empty(await UiContractSeed.DriftAsync(integration, runDir, default));
+    }
+
+    [Fact]
     public async Task A_changed_vitest_config_is_drift()
     {
         var s = await SeedAsync();

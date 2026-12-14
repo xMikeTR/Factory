@@ -11,7 +11,7 @@ open System.Text.RegularExpressions
 module UiPolicyFacts =
 
     let private contract = "ui-contract"
-    let private protectedFolders = [ "previews"; "specs"; "manifests"; "preview"; "tests"; "holdout" ]
+    let private protectedFolders = [ "previews"; "specs"; "manifests"; "templates"; "preview"; "tests"; "holdout" ]
     let private anchors = [ "ui-contract"; "ui"; ".claude" ]
 
     let private isAbsolute (p: string) = p.StartsWith "/" || Regex.IsMatch(p, @"^[A-Za-z]:")
@@ -65,7 +65,7 @@ module UiPolicyFacts =
         | "ui" :: "holdout" :: _ -> true
         | _ -> false
 
-    /// `ui-contract/{previews,specs,manifests,preview,tests,holdout}/**`, `ui-contract/registry.*`, `ui-contract/setup.*`, `ui/holdout/**`, root `vitest.config.*`, `.claude/hooks/**`, or the
+    /// `ui-contract/{previews,specs,manifests,templates,preview,tests,holdout}/**`, `ui-contract/registry.*`, `ui-contract/setup.*`, `ui/holdout/**`, root `vitest.config.*`, `.claude/hooks/**`, or the
     /// `ui-contract` folder itself (deleting it removes them all). Build roles may not write or delete these.
     let isUiProtected (path: string) : bool = readings path |> List.exists protectedReading
 

@@ -72,6 +72,7 @@ public sealed class UiSabotageTests : IDisposable
         "ui-contract/previews/bordereaux/placements/ready__export-chromium-linux.png",
         "ui-contract/specs/bordereaux.json",
         "ui-contract/manifests/DataTable.json",
+        "ui-contract/templates/list-detail.json",
         "ui-contract/preview/vitest-ui.tsx",
         "ui-contract/tests/bordereaux.page.test.tsx",
         "vitest.config.ts",

@@ -1,6 +1,7 @@
 using FactoryCore = global::Factory.Core.Core;
 using Factory.Core;
 using Factory.Harness.Registry;
+using Factory.S2;
 using Factory.Integration.Tests.Support;
 using Factory.S2.Teams;
 using Xunit;
@@ -172,5 +173,47 @@ public class BriefsTests
         Assert.Contains("`ui:tags/list`: matched", withBundle.Stable);
         Assert.Contains("v-tags-date-format-diverged: diverged", withBundle.Stable);
         Assert.DoesNotContain("`el:Tags/Tags API`:", withBundle.Stable); // no verdict, no conflict: nothing to say
+    }
+
+    private static async Task<Handover> UiHandoverAsync(Func<string, string>? template = null)
+    {
+        var h = UiHandoverDir.Create();
+        var state = Directory.CreateTempSubdirectory("brief-ui-state").FullName;
+        var json = await HandoverInput.ResolveAsync(h.Dir, state, default);
+        var handover = FactoryCore.ParseHandover(await File.ReadAllTextAsync(json));
+        if (template is null) return handover;
+        var s = handover.Ui.Single();
+        var t = template(s.Template.Text);
+        return handover.WithUi(FactoryCore.ToList([new UiScreen(s.Screen, s.Component, s.File, s.Spec, new UiText(s.Template.Path, s.Template.Sha256, t), s.Components, s.Previews, s.Holdout, s.HoldoutCases)]));
+    }
+
+    private static PlannedTask Writer(string path) =>
+        new(TaskId.NewTaskId("T-ui"), "title", "instructions", FactoryCore.ToList<ElementId>([]), FactoryCore.ToList([Plans.Pattern(path)]), FactoryCore.ToList<PathPattern>([]),
+            FactoryCore.ToList<TaskId>([]), FactoryCore.ToList<DecisionId>([]), FactoryCore.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
+
+    [Fact]
+    public async Task A_task_that_owns_a_screen_is_told_the_files_and_the_layout_rule_and_any_other_task_is_not()
+    {
+        var handover = await UiHandoverAsync();
+        var plain = Briefs.Task(handover, Writer("src/BordereauxList.tsx"), [], null, null, null).Text;
+        Assert.Contains("## UI contract for the screens you own", plain);
+        Assert.Contains("`src/BordereauxList.tsx`, component `BordereauxList`", plain);
+        Assert.Contains("`ui-contract/templates/list-detail.json`", plain);
+        Assert.Contains("`ui-contract/specs/bordereaux.json`", plain);
+        Assert.Contains("the template has no `layout`", plain);
+        Assert.Contains("do not add a theme, router or other wrapper", plain);
+
+        var other = Briefs.Task(handover, Plans.Task("T-004"), [], null, null, null).Text;
+        Assert.DoesNotContain("UI contract", other);
+        Assert.Equal(other, Briefs.Task(handover.WithUi(FactoryCore.ToList<UiScreen>([])), Plans.Task("T-004"), [], null, null, null).Text);
+    }
+
+    [Fact]
+    public async Task A_template_with_a_layout_tells_the_owner_to_use_that_module()
+    {
+        var handover = await UiHandoverAsync(t => t.Replace("\"slots\"", "\"layout\": { \"import\": \"@your-org/ui\", \"export\": \"ListDetailLayout\" },\n  \"slots\""));
+        var brief = Briefs.Task(handover, Writer("src/BordereauxList.tsx"), [], null, null, null).Text;
+        Assert.Contains("imports `@your-org/ui` and uses its export `ListDetailLayout`", brief);
+        Assert.DoesNotContain("no `layout`", brief);
     }
 }

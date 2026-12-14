@@ -112,7 +112,7 @@ public abstract class ToolPolicyContract
             {
                 "ui-contract/previews/bordereaux/ready-chromium-linux.png", "ui-contract/previews/bordereaux/ready.aria.yml",
                 "ui-contract/previews/bordereaux/placements/empty__premium-chromium-linux.png", "ui-contract/specs/bordereaux.json",
-                "ui-contract/specs/claims.json", "ui-contract/manifests/DataTable.json", "ui-contract/preview/vitest-ui.tsx",
+                "ui-contract/specs/claims.json", "ui-contract/manifests/DataTable.json", "ui-contract/templates/list-detail.json", "ui-contract/preview/vitest-ui.tsx",
                 "ui-contract/tests/bordereaux.page.test.tsx", "vitest.config.ts", ".claude/hooks/ui-contract-guard.mjs",
                 "src/pages/../../ui-contract/previews/bordereaux/ready.aria.yml", "./src/../ui-contract/previews/bordereaux/ready.png",
                 "ui-contract\\previews\\bordereaux\\ready.aria.yml", "/work/app/ui-contract/previews/bordereaux/ready.aria.yml",

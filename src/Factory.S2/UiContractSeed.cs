@@ -31,6 +31,8 @@ public static class UiContractSeed
             await Put($"ui-contract/specs/{screen.Screen}.json", screen.Spec.Text);
             foreach (var c in screen.Components)
                 await Put($"ui-contract/manifests/{Path.GetFileName(c.Path)}", c.Text);
+            // The template tells the implementer which layout to use; screens sharing one template write the same bytes to the same file.
+            await Put($"ui-contract/templates/{Path.GetFileName(screen.Template.Path)}", screen.Template.Text);
             await Put($"ui-contract/tests/{screen.Screen}.page.test.tsx",
                 UiPageTest.text(screen.Screen, screen.Component, screen.File, ListModule.OfSeq(UiSpecStates.ofSpec(screen.Spec.Text))));
 
@@ -66,7 +68,7 @@ public static class UiContractSeed
         var map = new SortedDictionary<string, string>(StringComparer.Ordinal);
         void Add(string full) => map[Path.GetRelativePath(integration, full).Replace('\\', '/')] =
             UiPreview.Sha256Hex(File.ReadAllBytes(full));
-        foreach (var dir in new[] { "specs", "manifests", "previews", "tests", "preview" })
+        foreach (var dir in new[] { "specs", "manifests", "templates", "previews", "tests", "preview" })
         {
             var d = Path.Combine(integration, "ui-contract", dir);
             if (Directory.Exists(d)) foreach (var f in Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)) Add(f);

@@ -215,3 +215,44 @@ module UiRegistryGen =
         let tpls, missingTpls = pick templates templateJsons "template" "ui/pack/templates"
         let problems = specErrors @ missingComps @ missingTpls
         if not problems.IsEmpty then Error problems else generate comps tpls
+
+/// The implementer's view of the UI contract: where each bound screen's frozen inputs sit in the worktree, and which layout the page uses.
+[<RequireQualifiedAccess>]
+module UiBrief =
+
+    /// The template's `layout` as (import, export), or None when it has none (a plain layout) or the text is not a template.
+    let layoutOf (templateJson: string) : (string * string) option =
+        try
+            use d = JsonDocument.Parse templateJson
+            match d.RootElement.TryGetProperty "layout" with
+            | true, l when l.ValueKind = JsonValueKind.Object ->
+                match l.TryGetProperty "import", l.TryGetProperty "export" with
+                | (true, i), (true, e) when i.ValueKind = JsonValueKind.String && e.ValueKind = JsonValueKind.String -> Some(i.GetString(), e.GetString())
+                | _ -> None
+            | _ -> None
+        with :? JsonException -> None
+
+    let private fileName (p: string) = p.Replace('\\', '/').Split('/') |> Array.last
+
+    /// The brief section for the screens a task owns; None for no screens, so a task without one keeps the brief it always had.
+    let section (screens: UiScreen list) : string option =
+        if List.isEmpty screens then None
+        else
+            let sb = StringBuilder()
+            sb.AppendLine("## UI contract for the screens you own (read-only inputs; the Factory writes them and you cannot change them)") |> ignore
+            for s in screens do
+                sb.AppendLine().AppendLine($"### Screen `{s.Screen}`") |> ignore
+                sb.AppendLine($"- Page: `{s.File}`, component `{s.Component}` (a named export, or the default export).") |> ignore
+                sb.AppendLine($"- Spec: `ui-contract/specs/{s.Screen}.json`") |> ignore
+                sb.AppendLine($"- Template: `ui-contract/templates/{fileName s.Template.Path}`") |> ignore
+                let manifests = s.Components |> List.map (fun c -> $"`ui-contract/manifests/{fileName c.Path}`")
+                let joined = String.Join(", ", manifests)
+                if not manifests.IsEmpty then sb.AppendLine($"- Component manifests: {joined}") |> ignore
+                match layoutOf s.Template.Text with
+                | Some(i, e) ->
+                    let how = if e = "default" then "its default export" else $"its export `{e}`"
+                    sb.AppendLine($"- Layout: the template has a `layout`. The page imports `{i}` and uses {how} as the layout, passing each slot as a prop of the same name.") |> ignore
+                | None ->
+                    sb.AppendLine("- Layout: the template has no `layout`. Put the top-level slots in template order inside a plain unstyled `<div>`; do not add a layout component of your own.") |> ignore
+            sb.AppendLine().AppendLine("If `ui-contract/setup.tsx` (or `.jsx`) exists, it already wraps the page in every test: do not add a theme, router or other wrapper of your own around the page.") |> ignore
+            Some(sb.ToString())
