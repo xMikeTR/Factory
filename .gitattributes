@@ -1,0 +1,7 @@
+# Files that run inside the Linux runner image or under a Unix shell keep LF endings in every checkout.
+# A Windows clone with core.autocrlf=true would otherwise turn them into CRLF and `#!/usr/bin/env sh\r` stops working.
+*.sh                       text eol=lf
+docker/runner/**           text eol=lf
+tools/pobserve-parser/**   text eol=lf
+templates/husky/**         text eol=lf
+scripts/*.js               text eol=lf

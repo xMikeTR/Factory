@@ -55,14 +55,14 @@ public sealed class UiReplayRunner(ISandboxFactory sandboxes)
         catch (Exception e) when (e is InvalidOperationException) { return new(2, $"{repo} is not a usable git repository: {e.Message}"); }
 
         var scratch = Path.Combine(Path.GetTempPath(), "s2-replay-" + Guid.NewGuid().ToString("N"));
-        var add = await ProcessRunner.RunAsync("git", ["-C", repo, "worktree", "add", "--detach", scratch, "HEAD"], repo, GitTimeout, ct: ct);
+        var add = await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "add", "--detach", scratch, "HEAD"], repo, GitTimeout, ct: ct);
         if (!add.Succeeded) return new(2, "could not create the scratch worktree: " + add.Tail(1000));
         try { return await ReplayAsync(r, screen.Groups[1].Value, component, file, groups.ResultValue, scratch, ct); }
         finally
         {
-            await ProcessRunner.RunAsync("git", ["-C", repo, "worktree", "remove", "--force", scratch], repo, GitTimeout);
+            await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "remove", "--force", scratch], repo, GitTimeout);
             if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
-            await ProcessRunner.RunAsync("git", ["-C", repo, "worktree", "prune"], repo, GitTimeout);
+            await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "prune"], repo, GitTimeout);
         }
     }
 
