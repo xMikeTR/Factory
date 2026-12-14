@@ -16,7 +16,7 @@ public static class SetupCommands
             {
                 "setup" => await SetupWizard.RunAsync(rest, ctx, stdin, stdout, stderr, ct),
                 "config" => Config(rest, ctx, stdout, stderr),
-                "doctor" => Doctor.Run(ctx, stdout),
+                "doctor" => await Doctor.RunAsync(ctx, stdout, ct),
                 _ => throw new ArgumentException($"unknown command {cmd}"),
             };
         }

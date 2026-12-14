@@ -56,12 +56,13 @@ try
         FactoryConfigFile.ApplyToProcess(SetupContext.ConfigPathFrom(
             Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
-    // The docker sandbox needs WSL on Windows and a container engine on the PATH: one line and the fix, exit 2, before anything starts.
+    // The docker sandbox needs a container engine on the PATH (on Windows also a running podman machine with the image and enough memory): one line and the fix, exit 2, before anything starts.
     if (cmd is "preview" or "replay" or "run")
     {
         var sandboxNames = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX"));
-        if (SandboxPreflight.Problem(sandboxNames, localFallbackOk: cmd == "run" && sandboxNames.Contains("local"), OperatingSystem.IsWindows(),
-                n => ExecutableLookup.FindOnProcessPath(n) is not null, ContainerEngine.Name) is { } sandboxProblem)
+        if (await SandboxPreflight.ProblemAsync(sandboxNames, localFallbackOk: cmd == "run" && sandboxNames.Contains("local"), OperatingSystem.IsWindows(),
+                n => ExecutableLookup.FindOnProcessPath(n) is not null, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
+                ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None) is { } sandboxProblem)
         {
             Console.Error.WriteLine(sandboxProblem);
             return 2;

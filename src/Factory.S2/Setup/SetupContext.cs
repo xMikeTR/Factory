@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Factory.Core;
 using Factory.Harness;
+using Factory.Harness.Sandbox;
 using Microsoft.Extensions.AI;
 
 namespace Factory.S2.Setup;
@@ -17,12 +18,26 @@ public sealed record SetupContext(
     /// Injectable so the Windows paths are testable anywhere.
     public bool IsWindows { get; init; } = OperatingSystem.IsWindows();
 
+    /// Asks the container engine something (injected; the real one runs the engine with the sandbox's own environment). Only called on Windows by the doctor.
+    public Func<string, SandboxPreflight.EngineRun>? EngineFor { get; init; }
+    public SandboxPreflight.EngineRun Engine(string engine) => (EngineFor ?? SandboxPreflight.RealEngine)(engine);
+
+    /// What `setup --section sandbox` does outside this process. Null = the section only asks its questions (tests); FromProcess wires the real one.
+    public SandboxSetupEnv? SandboxSetup { get; init; }
+
+    /// Which python designc would run on, and whether it can import PyYAML (injected so Windows cases are testable anywhere).
+    public Func<PythonCommand?> FindPython { get; init; } = PythonLookup.FindOnProcessPath;
+    public Func<PythonCommand, CancellationToken, Task<bool>> PyYamlLoads { get; init; } = PyYamlLoadsForReal;
+
+    private static async Task<bool> PyYamlLoadsForReal(PythonCommand py, CancellationToken ct) =>
+        (await ProcessRunner.RunAsync(py.File, py.With(["-c", "import yaml"]), Environment.CurrentDirectory, TimeSpan.FromSeconds(20), ct: ct)).Succeeded;
+
     public static SetupContext FromProcess()
     {
         var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
             .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCli, ExecutableOnPath, TestConnectionForReal);
+        return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCli, ExecutableOnPath, TestConnectionForReal) { SandboxSetup = new() };
     }
 
     /// FACTORY_CONFIG, else $XDG_CONFIG_HOME/factory/factory.json (when absolute), else ~/.config/factory/factory.json.
