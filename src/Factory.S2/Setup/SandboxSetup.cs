@@ -17,6 +17,8 @@ public sealed record SandboxSetupEnv
     public Func<string?> RepoRoot { get; init; } = FindRepoRoot;
     public Func<IReadOnlyList<string>, string> InputsHash { get; init; } = HashInputs;
     public Func<string, string, string?, CancellationToken, Task<IReadOnlyList<ProbeStep>>> Probe { get; init; } = SandboxProbe.RunAsync;
+    /// npm on its own, run once with the chosen user; its failure is a warning, never a failure of the sandbox.
+    public Func<string, string, string?, CancellationToken, Task<IReadOnlyList<ProbeStep>>> NpmProbe { get; init; } = SandboxProbe.RunNpmAsync;
     public Func<string, bool> DirExists { get; init; } = Directory.Exists;
 
     private static Task<ProcessResult> RunForReal(string file, IReadOnlyList<string> args, string cwd, TimeSpan timeout, Action<string>? onLine, CancellationToken ct) =>
@@ -65,7 +67,8 @@ public static class SandboxSetup
         SandboxSetupResult Fail(string what, TimeSpan took, params string[] fixes)
         {
             o.WriteLine($"FAIL  {what} ({took.TotalSeconds:0.0}s)");
-            foreach (var f in fixes) o.WriteLine($"  fix: {f}");
+            // Diagnose's lines carry their own "cause:" / "fix:" label; a bare line is a fix. Each label is printed once.
+            foreach (var f in fixes) o.WriteLine(f.StartsWith("cause:") || f.StartsWith("fix:") ? $"  {f}" : $"  fix: {f}");
             return new(false, null, null);
         }
         SandboxSetupResult Stop(string what, params string[] fixes) => Fail(what, TimeSpan.Zero, fixes);
@@ -112,9 +115,9 @@ public static class SandboxSetup
                             "ask IT to enable WSL2 (virtualization in the BIOS, then: wsl --install --no-distribution), or run without containers: factory-s2 config set FACTORY_SANDBOX local");
                 }
                 if (!confirm("Create a podman machine now (podman machine init, downloads a Linux image of a few hundred MB) and start it?", false))
-                    return Stop("no podman machine and none was created", "run: podman machine init --memory 6144   then: podman machine start   then this setup again");
+                    return Stop("no podman machine and none was created", "run: podman machine init   then: podman machine start   then this setup again");
                 o.WriteLine("      creating the machine (podman machine init)");
-                var init = await Engine(["machine", "init", "--memory", "6144"], TimeSpan.FromMinutes(30), Stream());
+                var init = await Engine(["machine", "init"], TimeSpan.FromMinutes(30), Stream());
                 if (!init.Succeeded) return Fail("podman machine init failed", sw.Elapsed, Diagnose(init.Output).ToArray());
             }
             else if (!confirm("The podman machine is not running. Start it now (podman machine start)?", true))
@@ -165,6 +168,19 @@ public static class SandboxSetup
         if (problem is not null) return Fail(problem.What, sw.Elapsed, [.. problem.Fixes]);
         Ok("the engine has the image and the memory the sandbox asks for", sw.Elapsed);
 
+        // The npm check runs once, after a user is chosen, and only ever warns: a company can block the public registry and use a private feed.
+        async Task NpmCheck(string? user)
+        {
+            o.WriteLine("      checking npm (one run, with that user)");
+            var steps = await env.NpmProbe(engine, image, user, ct);
+            foreach (var s in steps.Where(s => s.Ok)) Ok(s.Name, s.Took);
+            var failed = steps.FirstOrDefault(s => !s.Ok);
+            if (failed is null) return;
+            o.WriteLine($"WARN  npm check failed at: {failed.Name} ({failed.Took.TotalSeconds:0.0}s). The sandbox itself works; this does not stop setup.");
+            foreach (var l in Diagnose(failed.Output, failed.Name)) o.WriteLine($"  {l}");
+            o.WriteLine("      a repo with a private npm feed uses its own .npmrc and login, which this check does not use, so that is not tested here");
+        }
+
         // 4. the sandbox itself, as a run would use it
         var candidates = ctx.IsWindows ? new string?[] { "0:0", "1000:1000", ContainerUsers.KeepId } : [null];
         var configured = ctx.Env.GetValueOrDefault("FACTORY_CONTAINER_USER");
@@ -177,7 +193,8 @@ public static class SandboxSetup
             foreach (var s in last.Where(s => s.Ok)) Ok(s.Name, s.Took);
             if (last.All(s => s.Ok))
             {
-                o.WriteLine(user is null ? "      the sandbox works" : $"      the sandbox works as user {user}; FACTORY_CONTAINER_USER={user} is saved");
+                o.WriteLine(user is null ? "      the sandbox works" : $"      the sandbox works as user {user}; FACTORY_CONTAINER_USER={user} will be saved when you confirm the write below");
+                await NpmCheck(user);
                 return new(true, ctx.IsWindows ? user : null, designcDir.Length > 0 ? designcDir : null);
             }
             var failed = last.First(s => !s.Ok);
@@ -188,22 +205,24 @@ public static class SandboxSetup
     }
 
     /// The likely cause and the fix, from the engine's output. Only fixed text comes back: nothing from the output is repeated.
+    /// Only the tail of the output is judged (a normal build log is full of "openssl" and "ca-certificates"), and only real error phrases count.
     public static IReadOnlyList<string> Diagnose(string output, string? step = null)
     {
-        string t = output.ToLowerInvariant();
-        if (Regex.IsMatch(t, @"x509|certificate|unknown authority|self.signed|ssl|tls: "))
+        var tail = string.Join("\n", output.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).TakeLast(30)).ToLowerInvariant();
+        if (Regex.IsMatch(tail, @"x509:|certificate verify failed|unable to get local issuer certificate|unable to verify the first certificate|self.signed certificate|self_signed_cert_in_chain|cert_untrusted|unknown authority|ssl certificate problem|tls: failed to verify|tls: bad certificate"))
             return ["cause: a certificate error. This is usually a company proxy that re-signs TLS traffic, so the machine does not trust the certificate it sees",
                 "fix: add your company's root certificate to the podman machine (podman machine ssh, then update the CA store), or ask IT how the proxy is meant to be trusted"];
-        if (Regex.IsMatch(t, @"no space left|disk quota|enospc"))
-            return ["cause: the podman machine's disk is full", "fix: podman system prune --all   (removes unused images), or enlarge the machine disk: podman machine set --disk-size 120"];
-        if (Regex.IsMatch(t, @"short.name|unqualified"))
+        if (Regex.IsMatch(tail, @"no space left on device|disk quota exceeded|enospc"))
+            return ["cause: the podman machine's disk is full",
+                "fix: podman system prune --all   (removes unused images). A WSL machine's disk grows inside the Windows drive, so also check the free space on C:. On a Hyper-V machine only: podman machine set --disk-size 120"];
+        if (Regex.IsMatch(tail, @"short.name mode|short-name resolution|unqualified.search registries"))
             return ["cause: podman could not choose a registry for a short image name", "fix: update the factory clone (git pull); the Dockerfile names docker.io explicitly"];
-        if (Regex.IsMatch(t, @"unauthorized|denied|requested access|toomanyrequests|rate limit"))
+        if (Regex.IsMatch(tail, @"unauthorized: |requested access to the resource is denied|pull access denied|toomanyrequests|too many requests|rate limit"))
             return ["cause: the registry refused the download (login or rate limit)", "fix: podman login docker.io, or wait and retry"];
-        if (Regex.IsMatch(t, @"no such host|dial tcp|connection refused|timed out|timeout|temporary failure|network is unreachable|proxy|enotfound|econnreset|etimedout"))
-            return ["cause: no route to the internet from the container, often a proxy or VPN", "fix: check the proxy settings of the podman machine and retry; on a VPN, try with it off"];
-        if (Regex.IsMatch(t, @"permission denied|eacces|operation not permitted|read-only file system"))
+        if (Regex.IsMatch(tail, @"eacces|permission denied|operation not permitted|read-only file system"))
             return ["cause: the container user cannot write to the folder, or you cannot delete what it wrote", "fix: set another user: factory-s2 config set FACTORY_CONTAINER_USER keep-id   (or 0:0)"];
+        if (Regex.IsMatch(tail, @"no such host|dial tcp|connection refused|i/o timeout|timed out|temporary failure in name resolution|network is unreachable|enotfound|econnreset|etimedout|econnrefused|proxyconnect"))
+            return ["cause: no route to the internet from the container, often a proxy or VPN", "fix: check the proxy settings of the podman machine and retry; on a VPN, try with it off"];
         return [$"cause: not recognised{(step is null ? "" : " (" + step + ")")}", "fix: run the same step by hand with the engine to see its message, and send that along with this output"];
     }
 }

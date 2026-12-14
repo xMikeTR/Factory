@@ -50,7 +50,8 @@ public static class SandboxPreflight
         if (long.TryParse(memText.Trim(), out var bytes) && bytes > 0 && bytes < SandboxMemoryBytes)
             return new($"the {engine} VM has {bytes / (1024.0 * 1024 * 1024):0.#} GB of memory and the sandbox asks for 4 GB",
                 podman
-                    ? ["podman machine stop", "podman machine set --memory 6144", "podman machine start"]
+                    ? ["a WSL machine (the usual one) takes its memory from WSL: in %UserProfile%\\.wslconfig under [wsl2] set memory=6GB, then run: wsl --shutdown (this stops every running WSL distro), then: podman machine start",
+                        "a Hyper-V machine only: podman machine stop, then podman machine set --memory 6144, then podman machine start"]
                     : ["raise the memory limit in Docker Desktop (Settings, Resources) to at least 6 GB"]);
         return null;
     }

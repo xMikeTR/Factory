@@ -73,7 +73,13 @@ public class SandboxPreflightTests
     {
         var p = await OnWindows(Engine(mem: "2147483648"));
         Assert.Contains("2 GB", p!.What);
-        Assert.Contains("podman machine set --memory 6144", p.ToString());
+        var t = p.ToString();
+        Assert.Contains(".wslconfig", t);
+        Assert.Contains("memory=6GB", t);
+        Assert.Contains("wsl --shutdown", t);
+        Assert.Contains("stops every running WSL distro", t);
+        Assert.True(t.IndexOf(".wslconfig") < t.IndexOf("podman machine set --memory 6144"), "the WSL route comes first");
+        Assert.Contains("Hyper-V machine only: podman machine stop, then podman machine set --memory 6144", t);
     }
 
     [Fact]

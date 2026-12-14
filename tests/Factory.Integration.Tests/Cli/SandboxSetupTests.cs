@@ -11,6 +11,8 @@ public class SandboxSetupTests : SetupTestBase
     private readonly HashSet<string> _present = ["podman", "wsl", "powershell"];
     private Func<string, ProcessResult> _engine = _ => Ok("");
     private Func<string, IReadOnlyList<ProbeStep>> _probe = _ => [new("write", true, TimeSpan.FromSeconds(1), "")];
+    private Func<string, IReadOnlyList<ProbeStep>> _npm = _ => [new("restore npm packages in the sandbox", true, TimeSpan.FromSeconds(1), "")];
+    private readonly List<string> _npmUsers = [];
     private string? _repo = "/repo";
     private readonly HashSet<string> _dirs = ["/dc/python"];
 
@@ -33,6 +35,7 @@ public class SandboxSetupTests : SetupTestBase
             InputsHash = _ => "H1",
             DirExists = _dirs.Contains,
             Probe = (_, _, user, _) => Task.FromResult(_probe(user ?? "default")),
+            NpmProbe = (_, _, user, _) => { _npmUsers.Add(user ?? "default"); return Task.FromResult(_npm(user ?? "default")); },
         };
         var c = Ctx();
         return new SetupContext(c.Env, c.ConfigPath, c.Home, c.GcloudProject, c.OnPath, c.TestConnection) { IsWindows = windows, SandboxSetup = env };
@@ -61,7 +64,7 @@ public class SandboxSetupTests : SetupTestBase
         Assert.True(exit == 0, o);
         Assert.Contains("ok    podman is running", o);
         Assert.Contains("is current", o);
-        Assert.Contains("the sandbox works as user 0:0; FACTORY_CONTAINER_USER=0:0 is saved", o);
+        Assert.Contains("the sandbox works as user 0:0; FACTORY_CONTAINER_USER=0:0 will be saved when you confirm the write below", o);
         Assert.DoesNotContain(_calls, c => c.Contains("machine") || c.Contains("build"));
         Assert.Equal("0:0", Saved().Env["FACTORY_CONTAINER_USER"]);
         Assert.Equal("/dc", Saved().Env["FACTORY_DESIGNC_DIR"]);
@@ -104,7 +107,8 @@ public class SandboxSetupTests : SetupTestBase
         var (exit, o) = await Section(Wired(), "", "--yes");
         Assert.Equal(1, exit);
         Assert.Contains("-> no (the default)", o);
-        Assert.Contains("podman machine init --memory 6144", o);
+        Assert.Contains("run: podman machine init   then: podman machine start", o);
+        Assert.DoesNotContain("--memory", o);
         Assert.DoesNotContain(_calls, c => c.Contains("machine init"));
     }
 
@@ -242,5 +246,82 @@ public class SandboxSetupTests : SetupTestBase
             Assert.NotEqual(SandboxSetupEnv.HashInputs([a]), SandboxSetupEnv.HashInputs([b]));
         }
         finally { Directory.Delete(a, true); Directory.Delete(b, true); }
+    }
+
+    [Fact]
+    public void Diagnose_judges_the_tail_so_package_names_in_a_build_log_are_not_a_certificate_error()
+    {
+        var log = string.Join("\n", Enumerable.Range(0, 80).Select(i => $"Setting up openssl ({i}) ... ca-certificates libssl3 proxy timeout denied"))
+            + "\nE: Unable to locate package nonsense-pkg\nerror building at STEP 9";
+        Assert.Contains("not recognised", string.Join(' ', SandboxSetup.Diagnose(log)));
+        Assert.Contains("a certificate error", string.Join(' ', SandboxSetup.Diagnose("Get \"https://x\": tls: failed to verify certificate: x509: certificate signed by unknown authority")));
+        Assert.Contains("a certificate error", string.Join(' ', SandboxSetup.Diagnose(string.Join("\n", Enumerable.Repeat("fine", 100)) + "\ncurl: (60) SSL certificate problem: self-signed certificate in certificate chain")));
+        Assert.Contains("a certificate error", string.Join(' ', SandboxSetup.Diagnose("npm ERR! code SELF_SIGNED_CERT_IN_CHAIN")));
+        Assert.Contains("a certificate error", string.Join(' ', SandboxSetup.Diagnose("unable to get local issuer certificate")));
+        // an old certificate line far above the tail does not count
+        Assert.Contains("not recognised", string.Join(' ', SandboxSetup.Diagnose("x509: old\n" + string.Join("\n", Enumerable.Repeat("line", 40)) + "\nboom")));
+    }
+
+    [Fact]
+    public void Diagnose_tells_a_permission_error_from_a_registry_refusal()
+    {
+        var perm = string.Join(' ', SandboxSetup.Diagnose("npm ERR! Error: EACCES: permission denied, mkdir '/work/node_modules'"));
+        Assert.Contains("container user", perm);
+        Assert.DoesNotContain("registry refused", perm);
+        Assert.Contains("registry refused", string.Join(' ', SandboxSetup.Diagnose("denied: requested access to the resource is denied")));
+        Assert.Contains("registry refused", string.Join(' ', SandboxSetup.Diagnose("toomanyrequests: You have reached your pull rate limit")));
+    }
+
+    [Fact]
+    public void Diagnose_disk_advice_does_not_offer_disk_size_as_a_general_fix()
+    {
+        var d = SandboxSetup.Diagnose("no space left on device");
+        Assert.Contains("Hyper-V machine only: podman machine set --disk-size", d[1]);
+        Assert.Contains("WSL", d[1]);
+    }
+
+    [Fact]
+    public async Task A_failure_prints_each_label_once()
+    {
+        _engine = c => c.StartsWith("podman image inspect") ? Bad("none") : c.Contains("build") ? Bad("x509: certificate signed by unknown authority") : Healthy(c);
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain("fix: cause:", o);
+        Assert.DoesNotContain("fix: fix:", o);
+        Assert.Contains("  cause: a certificate error", o);
+        Assert.Contains("  fix: add your company's root certificate", o);
+    }
+
+    [Fact]
+    public async Task Npm_is_checked_once_with_the_chosen_user_after_the_user_probes()
+    {
+        _probe = u => u == "0:0" ? [new("write", false, TimeSpan.FromSeconds(1), "EACCES permission denied")] : [new("write", true, TimeSpan.FromSeconds(1), "")];
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(0, exit);
+        Assert.Equal(["1000:1000"], _npmUsers);
+        Assert.Contains("FACTORY_CONTAINER_USER=1000:1000", o);
+        Assert.Contains("will be saved", o);
+        Assert.DoesNotContain("is saved", o);
+    }
+
+    [Fact]
+    public async Task A_blocked_public_npm_registry_warns_and_still_saves_the_user()
+    {
+        _npm = _ => [new("npm reaches the public registry from the bridge network", false, TimeSpan.FromSeconds(1), "npm ERR! network request to https://registry.npmjs.org failed, reason: getaddrinfo ENOTFOUND")];
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(0, exit);
+        Assert.Contains("WARN  npm check failed", o);
+        Assert.Contains("private npm feed uses its own .npmrc", o);
+        Assert.DoesNotContain("FAIL", o);
+        Assert.Equal("0:0", Saved().Env["FACTORY_CONTAINER_USER"]);
+    }
+
+    [Fact]
+    public async Task No_user_works_means_npm_is_never_tried()
+    {
+        _probe = _ => [new("write", false, TimeSpan.FromSeconds(1), "boom")];
+        var (exit, _) = await Section(Wired(), "", "--yes");
+        Assert.Equal(1, exit);
+        Assert.Empty(_npmUsers);
     }
 }
