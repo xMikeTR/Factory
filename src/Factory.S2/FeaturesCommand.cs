@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Factory.Harness;
 using Factory.Harness.Registry;
 using Factory.S2.Git;
 using Factory.S2.Setup;
@@ -284,9 +285,11 @@ public static class FeaturesCommand
     /// All rows in one batch through `python3 -m designc record <registry> --by <by> --json`, which validates them all or writes none.
     private static async Task<(bool Ok, string? Error)> RecordAsync(string designc, string registry, IReadOnlyList<string> rows, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo("python3") { WorkingDirectory = Path.Combine(designc, "python"), RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var a in new[] { "-m", "designc", "record", registry, "--by", RegistryLedgerProjector.By, "--json" }) psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi) ?? throw new InvalidOperationException("python3 did not start");
+        var python = PythonLookup.FindOnProcessPath();
+        if (python is null) return (false, PythonLookup.Missing);
+        var psi = new ProcessStartInfo(python.File) { WorkingDirectory = Path.Combine(designc, "python"), RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in python.With(["-m", "designc", "record", registry, "--by", RegistryLedgerProjector.By, "--json"])) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException($"{python.Name} did not start");
         var stdout = p.StandardOutput.ReadToEndAsync(ct);
         var stderr = p.StandardError.ReadToEndAsync(ct);
         await p.StandardInput.WriteAsync(string.Join("\n", rows) + "\n");

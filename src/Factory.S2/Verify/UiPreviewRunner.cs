@@ -40,22 +40,24 @@ public sealed class UiPreviewRunner(ISandboxFactory sandboxes, Func<DateTimeOffs
         catch (Exception e) when (e is InvalidOperationException) { return new(2, $"{repo} is not a usable git repository: {e.Message}"); }
 
         var specBytes = await File.ReadAllBytesAsync(specPath, ct);
-        var check = await ProcessRunner.RunAsync("python3", UiPreview.CheckArguments(registry), registry, CheckTimeout,
+        var python = PythonLookup.FindOnProcessPath();
+        if (python is null) return new(2, PythonLookup.Missing);
+        var check = await ProcessRunner.RunAsync(python.File, python.With(UiPreview.CheckArguments(registry)), registry, CheckTimeout,
             new Dictionary<string, string> { ["PYTHONPATH"] = Path.Combine(r.DesigncDir, "python") }, ct);
         var refusals = UiPreview.SpecRefusals(check.Output, r.Screen);
         if (refusals.Count > 0)
             return new(2, $"designc check refuses '{r.Screen}':\n" + string.Join("\n", refusals.Select(c => "  - " + c)));
 
         var scratch = Path.Combine(Path.GetTempPath(), "s2-preview-" + Guid.NewGuid().ToString("N"));
-        var add = await ProcessRunner.RunAsync("git", ["-C", repo, "worktree", "add", "--detach", scratch, "HEAD"], repo, GitTimeout, ct: ct);
+        var add = await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "add", "--detach", scratch, "HEAD"], repo, GitTimeout, ct: ct);
         if (!add.Succeeded) return new(2, "could not create the scratch worktree: " + add.Tail(1000));
         try { return await RenderAsync(r, registry, scratch, specPath, specBytes, ct); }
         finally
         {
             // Even on failure or cancel: the scratch copy never outlives the run.
-            await ProcessRunner.RunAsync("git", ["-C", repo, "worktree", "remove", "--force", scratch], repo, GitTimeout);
+            await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "remove", "--force", scratch], repo, GitTimeout);
             if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
-            await ProcessRunner.RunAsync("git", ["-C", repo, "worktree", "prune"], repo, GitTimeout);
+            await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "prune"], repo, GitTimeout);
         }
     }
 
@@ -86,8 +88,8 @@ public sealed class UiPreviewRunner(ISandboxFactory sandboxes, Func<DateTimeOffs
         var command = UiPreview.Command(r.Screen, r.Command);
         var run = await sandbox.RunAsync(command, worktree, r.Timeout ?? DefaultTimeout,
             new Dictionary<string, string> { ["CHROME_PATH"] = ChromePath, ["CI"] = "1" }, ct);
-        // The report file is the worktree's own: the sandbox mounts it at the same path, so the path it prints is readable here.
-        var report = UiPreview.ReportPath(run.Output) is { } path && File.Exists(path) ? await File.ReadAllTextAsync(path, ct) : run.Output;
+        // The report file is the worktree's own: the path it prints is the sandbox's view of it, so it is translated back to read it here.
+        var report = UiPreview.ReportPath(run.Output) is { } printed && sandbox.ToHost(printed) is var path && File.Exists(path) ? await File.ReadAllTextAsync(path, ct) : run.Output;
         switch (UiPreview.Interpret(run.ExitCode, run.TimedOut, report))
         {
             case UiPreviewOutcome.Error:
