@@ -405,3 +405,29 @@ module UiHoldoutReport =
 [<RequireQualifiedAccess>]
 module HoldoutCap =
     let exceeded (cap: int) (failures: int) : bool = failures > cap
+
+/// A component `ui.json` marks `status: "planned"` did not exist at the freeze: the build must make it. At proof it must exist as a real,
+/// built component, or the screen fails the ui: check (a `code` failure through the existing ui_check_failed path; no decision kind).
+[<RequireQualifiedAccess>]
+module UiPlanned =
+
+    /// Built means: the app's own `ui-contract/registry.*` names the component, or (the app has none) the worktree's pack has a manifest
+    /// of that name that is no longer `planned`. `registryText` is the app registry's text, None when the app has none; `packManifests` are
+    /// the worktree's `ui/pack/components/*.json` texts.
+    let unbuilt (planned: string list) (registryText: string option) (packManifests: string list) : string list =
+        let manifestState (json: string) =
+            try
+                use d = JsonDocument.Parse json
+                let get (n: string) = match d.RootElement.TryGetProperty n with | true, v when v.ValueKind = JsonValueKind.String -> Some(v.GetString()) | _ -> None
+                get "name", get "status"
+            with :? JsonException -> None, None
+        let realManifests = packManifests |> List.map manifestState |> List.choose (function Some n, s when s <> Some "planned" -> Some n | _ -> None)
+        planned
+        |> List.distinct
+        |> List.filter (fun name ->
+            match registryText with
+            | Some text -> not (Regex.IsMatch(text, @"(?<![A-Za-z0-9_$])" + Regex.Escape name + @"(?![A-Za-z0-9_$])"))
+            | None -> not (List.contains name realManifests))
+
+    let problem (name: string) : string =
+        $"component {name} was planned (a draft from a mockup) and is still not built: make the real component, register it in the app's ui-contract registry (or replace its draft manifest in ui/pack/components/), then it passes"

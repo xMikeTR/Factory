@@ -142,7 +142,7 @@ let tests : (string * (unit -> unit)) list =
                 Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
                 Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = tpl }
                 Components = [ { Path = "ui/pack/components/Button.json"; Sha256 = ""; Text = "{}" } ]
-                Previews = []; Holdout = None; HoldoutCases = [] }
+                Previews = []; Holdout = None; HoldoutCases = []; Planned = [] }
           let plain = (UiBrief.section [ screen plainTemplate ]).Value
           has "`src/BordereauxList.tsx`, component `BordereauxList`" plain "page"
           has "`ui-contract/specs/bordereaux.json`" plain "spec"
@@ -165,4 +165,13 @@ let tests : (string * (unit -> unit)) list =
           check (not (UiPolicyFacts.isUiProtected "src/registry.ts")) "src/registry.ts is the app's own code"
           check (not (UiPolicyFacts.isUiProtected "ui-contract/ui-tests/setup.tsx")) "nested"
           check (UiPolicyFacts.touchesUiContract "rm ui-contract/registry.ts") "shell removal"
-          check (UiPolicyFacts.touchesUiContract "echo x > ui-contract/setup.tsx") "shell write" ]
+          check (UiPolicyFacts.touchesUiContract "echo x > ui-contract/setup.tsx") "shell write" 
+      "ui planned: a planned component is unbuilt until the app registry names it or a real manifest replaces the draft", fun () ->
+          let draft = """{"name":"NewWidget","status":"planned"}"""
+          let real = """{"name":"NewWidget","import":"@app/ui"}"""
+          check (UiPlanned.unbuilt [ "NewWidget" ] None [ draft ] = [ "NewWidget" ]) "draft only"
+          check (UiPlanned.unbuilt [ "NewWidget" ] None [] = [ "NewWidget" ]) "no manifest"
+          check (UiPlanned.unbuilt [ "NewWidget" ] None [ real ] = []) "real manifest"
+          check (UiPlanned.unbuilt [ "NewWidget" ] (Some "export const components = { NewWidget };") [] = []) "app registry names it"
+          check (UiPlanned.unbuilt [ "NewWidget" ] (Some "export const components = { NewWidgetOld };") [] = [ "NewWidget" ]) "a longer name is not it"
+          check (UiPlanned.unbuilt [] None [ draft ] = []) "nothing planned, nothing to check" ]

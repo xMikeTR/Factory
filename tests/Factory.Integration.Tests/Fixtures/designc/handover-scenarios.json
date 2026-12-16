@@ -6,7 +6,7 @@
       "component": "OrdersList",
       "test": {
         "path": "ui-contract/tests/orders.scenarios.page.test.tsx",
-        "sha256": "0028f259584c4f3849675ccf918b2a4ab741a7755e3cc0a596010ccc6eb3cbbd"
+        "sha256": "56bdd5eb093a53f1b8bd7ee64fe87ad58187fc15cccb9a20cbf54a81d8b84eba"
       },
       "scenarios": [
         {

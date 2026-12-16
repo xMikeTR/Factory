@@ -212,6 +212,9 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                 }
                 var spec = Text(sc.GetProperty("spec"), "spec");
                 var template = Text(sc.GetProperty("template"), "template");
+                var plannedNames = sc.GetProperty("components").EnumerateArray()
+                    .Where(c => c.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String && st.GetString() == "planned")
+                    .Select(c => c.GetProperty("name").GetString()!).ToList();
                 var components = sc.GetProperty("components").EnumerateArray().Select(c => Text(c, $"component {c.GetProperty("name").GetString()}")).ToList();
                 string? component = null, file = null;
                 if (spec is not null)
@@ -229,7 +232,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                     .Select(c => new UiHoldoutCase(c.GetProperty("criterion").GetString()!, c.GetProperty("case").GetInt32(), c.GetProperty("state").GetString()!, c.GetProperty("sha256").GetString()!)).ToList();
                 if (spec is null || template is null || components.Any(c => c is null) || component is null || file is null) continue;
                 screens.Add(new UiScreen(name, component, file, spec, template, Core.ToList(components.Select(c => c!)), Core.ToList(previews.Select(p => Tuple.Create(p.Name, p.Item2))),
-                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases)));
+                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames)));
             }
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); }

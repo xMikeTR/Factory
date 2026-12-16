@@ -40,6 +40,24 @@ public class UiHandoverReaderTests
     [Fact]
     public async Task The_contract_example_is_readable()
     {
+        var ui = (await LoadExample(null)).Ui.Single();
+        Assert.Equal(3, ui.Previews.Length);
+        Assert.Equal("AC-UI-1", ui.HoldoutCases.Single().Criterion);
+        Assert.Equal("ready", ui.HoldoutCases.Single().State);
+        Assert.Equal(6, ui.Components.Length);
+        Assert.Empty(ui.Planned); // an ui.json with no status keeps its old meaning
+    }
+
+    [Fact]
+    public async Task A_component_marked_planned_is_read_as_planned()
+    {
+        var ui = (await LoadExample("Button")).Ui.Single();
+        Assert.Equal(["Button"], ui.Planned.ToArray());
+        Assert.Equal(6, ui.Components.Length);
+    }
+
+    private static async Task<Handover> LoadExample(string? plannedName)
+    {
         var example = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "designc", "handover-ui.json")))!;
         var dir = Directory.CreateTempSubdirectory("ui-contract").FullName;
         var files = new Dictionary<string, string>();
@@ -57,6 +75,8 @@ public class UiHandoverReaderTests
             Stub(s["template"]!, "{}");
             foreach (var c in s["components"]!.AsArray()) Stub(c!, "{}");
         }
+        if (plannedName is not null)
+            foreach (var c in example["screens"]![0]!["components"]!.AsArray().Where(c => c!["name"]!.GetValue<string>() == plannedName)) c!["status"] = "planned";
         var uiText = example.ToJsonString();
         File.WriteAllText(Path.Combine(dir, "ui.json"), uiText); files["ui.json"] = uiText;
         const string elements = "{\"schema\":\"designc.handover.elements/1\",\"elements\":[]}";
@@ -65,11 +85,7 @@ public class UiHandoverReaderTests
             + string.Concat(files.Select(f => $"  - {{ path: \"{f.Key}\", hash: \"{DesigncHandoverReader.Hash16(f.Value)}\" }}\n"));
         File.WriteAllText(Path.Combine(dir, "handover.yaml"), yaml);
 
-        var ui = (await Load(dir)).Ui.Single();
-        Assert.Equal(3, ui.Previews.Length);
-        Assert.Equal("AC-UI-1", ui.HoldoutCases.Single().Criterion);
-        Assert.Equal("ready", ui.HoldoutCases.Single().State);
-        Assert.Equal(6, ui.Components.Length);
+        return await Load(dir);
     }
 
     [Fact]

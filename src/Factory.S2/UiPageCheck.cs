@@ -72,6 +72,17 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                 foreach (var p in UiCodeCheck.check(screen.Spec.Text, ListModule.OfSeq(screen.Components.Select(c => c.Text)), await File.ReadAllTextAsync(pagePath, ct)))
                     failures.Add((null, null, "code", $"{p.Rule}: {p.Detail}", null, null));
 
+            // A component the handover marked planned must exist as a real built component by now (the app's registry, or a real pack manifest).
+            if (!screen.Planned.IsEmpty)
+            {
+                string? appRegistry = new[] { "registry.ts", "registry.tsx", "registry.js", "registry.jsx" }
+                    .Select(f => Path.Combine(integration, "ui-contract", f)).Where(File.Exists).Select(File.ReadAllText).FirstOrDefault();
+                var packDir = Path.Combine(integration, "ui", "pack", "components");
+                var pack = Directory.Exists(packDir) ? Directory.EnumerateFiles(packDir, "*.json").Select(File.ReadAllText).ToList() : [];
+                foreach (var name in UiPlanned.unbuilt(screen.Planned, appRegistry is null ? FSharpOption<string>.None : FSharpOption<string>.Some(appRegistry), ListModule.OfSeq(pack)))
+                    failures.Add((null, null, "code", UiPlanned.problem(name), null, null));
+            }
+
             var ranOk = couldNot is null;
             string? notRun = couldNot;
             if (report is not null)

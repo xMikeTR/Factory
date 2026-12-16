@@ -115,7 +115,9 @@ type UiScreen =
       Components: UiText list
       Previews: (string * string) list
       Holdout: string option
-      HoldoutCases: UiHoldoutCase list }
+      HoldoutCases: UiHoldoutCase list
+      /// Names of this screen's components that `ui.json` marks `status: "planned"` (the component did not exist at the freeze); empty for a handover that marks none.
+      Planned: string list }
 
 /// One test a handover names (`tests.json`, designc.handover.tests/1). `Command` is None for a test designc lists but cannot run.
 type NamedTest = { Kind: string; Path: string; Command: string option; Via: string option }
