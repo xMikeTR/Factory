@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { PageHeader, Button, MetricCard, FilterBar, DataTable, DetailPanel } from "@your-org/ui";
+import { PageHeader, Button, DownloadIcon, MetricCard, FilterBar, DataTable, DetailPanel } from "@your-org/ui";
 import { ListDetailLayout } from "@your-org/ui/layouts";
 import { useBordereaux, useBordereauxSummary, useBordereau } from "./data/bordereaux";
 
@@ -18,8 +18,8 @@ export function BordereauxList({ initialSelectedId = "B-2" }: { initialSelectedI
   return (
     <ListDetailLayout
       header={
-        <PageHeader data-ui-id="hdr" title="Bordereaux"
-          actions={<Button data-ui-id="export" label="Export" variant="secondary" onClick={exportBordereaux} />} />
+        <PageHeader data-ui-id="hdr" title="Bordereaux" subtitle="Received this quarter"
+          actions={<Button data-ui-id="export" label="Export" variant="secondary" icon={<DownloadIcon />} onClick={exportBordereaux} />} />
       }
       summary={<MetricCard data-ui-id="premium" label="Total premium" tone="neutral" value={summary.data} loading={summary.loading} error={err(summary)} />}
       filters={<FilterBar data-ui-id="filters" fields="cedant,period" onChange={setFilters} />}

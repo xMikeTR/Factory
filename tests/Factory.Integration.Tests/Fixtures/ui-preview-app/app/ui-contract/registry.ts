@@ -11,4 +11,7 @@ export const components = {
   PageHeader: UI.PageHeader,
 };
 
+// Optional: icon names a spec may use, resolved by SpecPreview for props of type "icon".
+export const icons = { download: UI.DownloadIcon };
+
 export const layouts = { "list-detail": UI.ListDetailLayout };

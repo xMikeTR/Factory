@@ -74,7 +74,8 @@
         "id": "hdr",
         "component": "PageHeader",
         "props": {
-          "title": "Bordereaux"
+          "title": "Bordereaux",
+          "subtitle": "Received this quarter"
         }
       }
     ],
@@ -84,6 +85,7 @@
         "component": "Button",
         "props": {
           "label": "Export",
+          "icon": "download",
           "variant": "secondary",
           "onClick": "exportBordereaux"
         },

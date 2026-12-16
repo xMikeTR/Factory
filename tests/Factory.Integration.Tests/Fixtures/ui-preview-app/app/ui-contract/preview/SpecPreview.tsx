@@ -11,6 +11,8 @@
  *   - subslot "header.actions"      → prop `actions` on the component(s) placed in "header"
  *   - every placement gets data-ui-id = placement.id
  *   - action props get a no-op handler; data props get the spec's sample (or a fixture)
+ *   - node props take the spec's string as text content; icon props take an icon name, resolved through the
+ *     optional `icons` export of the app's ui-contract/registry.ts(x) to an element, else the name as text
  *   - `state` picks one state of the spec's state graph: its `data` overrides the samples
  *     (null = no value), keys in `pending` give bound components `loading: true`, keys in `failed`
  *     give them `error`. Render every state to approve the whole screen, not just ready.
@@ -24,6 +26,9 @@ type Spec = {
   screen: string; template: string; data: Record<string, any>; slots: Record<string, Placement[]>;
   states?: Record<string, { initial?: boolean; data?: Record<string, unknown>; pending?: string[]; failed?: string[]; error?: string }>;
 };
+// The app's own registry may export `icons` (name -> component); the generated registry has none.
+const registryModules = import.meta.glob("../registry.{ts,tsx}", { eager: true }) as Record<string, { icons?: Record<string, ComponentType<any>> }>;
+const icons = Object.values(registryModules)[0]?.icons ?? {};
 type Manifest = { name: string; props?: Record<string, { type: string }> };
 
 export function SpecPreview(props: {
@@ -48,7 +53,11 @@ export function SpecPreview(props: {
       const m = manifestByName.get(pl.component);
       const p: Record<string, unknown> = { ...pl.props };
       // action props: the spec names a handler; in preview it does nothing
-      for (const [k, def] of Object.entries(m?.props ?? {})) if (def.type === "action" && k in p) p[k] = noop;
+      for (const [k, def] of Object.entries(m?.props ?? {})) {
+        if (def.type === "action" && k in p) p[k] = noop;
+        else if (def.type === "node" && typeof p[k] === "string") p[k] = <>{p[k]}</>;
+        else if (def.type === "icon" && typeof p[k] === "string") { const Icon = icons[p[k] as string]; if (Icon) p[k] = <Icon />; }
+      }
       for (const [dataProp, key] of Object.entries(pl.bind ?? {})) {
         p[dataProp] = data[key];
         if (st?.pending?.includes(key)) { p[dataProp] = null; p.loading = true; }

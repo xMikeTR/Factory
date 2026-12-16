@@ -12,7 +12,7 @@
       "required": true
     },
     "subtitle": {
-      "type": "string"
+      "type": "node"
     }
   },
   "data": {},
