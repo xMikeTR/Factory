@@ -21,7 +21,6 @@ export const PageHeader = ({ title, subtitle, actions, ...r }: Id & { title: str
     <div style={{ display: "flex", gap: t.space(2) }}>{actions}</div>
   </div>
 );
-export const DownloadIcon = () => <span aria-hidden="true">⤓</span>;
 export const Button = ({ label, variant, icon, ...r }: Id & { label: string; variant: string; icon?: React.ReactNode; onClick: () => void }) => (
   <button data-ui-id={r["data-ui-id"]} style={{ font: `500 14px ${font}`, padding: `${t.space(2)} ${t.space(4)}`, borderRadius: 6, cursor: "pointer",
     border: variant === "primary" ? "none" : `1px solid ${t.line}`, background: variant === "primary" ? t.primary : "#fff", color: variant === "primary" ? "#fff" : t.ink }}>{icon}{label}</button>

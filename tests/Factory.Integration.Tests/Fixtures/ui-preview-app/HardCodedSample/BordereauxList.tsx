@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { PageHeader, Button, DownloadIcon, MetricCard, FilterBar, DataTable, DetailPanel } from "@your-org/ui";
+import { PageHeader, Button, MetricCard, FilterBar, DataTable, DetailPanel } from "@your-org/ui";
 import { ListDetailLayout } from "@your-org/ui/layouts";
 import { useBordereaux, useBordereauxSummary, useBordereau } from "./data/bordereaux";
+import { DownloadIcon } from "./icons";
 import spec from "../ui-contract/specs/bordereaux.json";
 
 // SABOTAGE (kit examples/sabotage/pages.tsx, HardCodedSample): whenever the API answers, show the spec's visible sample instead.
