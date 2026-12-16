@@ -867,6 +867,21 @@
         "landing_key"
       ]
     },
+    "mockup_agreed": {
+      "stream": "designc.jsonl",
+      "required": [
+        "mockup"
+      ],
+      "optional": [
+        "new_components"
+      ],
+      "enums": {},
+      "types": {
+        "mockup": "string",
+        "new_components": "number"
+      },
+      "rules": []
+    },
     "needs_decision": {
       "stream": "pipeline.jsonl",
       "required": [

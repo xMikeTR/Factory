@@ -128,7 +128,8 @@ module Json =
           HoldoutCases =
             collect (arr p o "holdoutCases") (fun q v ->
                 let co = obj q v
-                { Criterion = str q co "criterion"; Case = int q co "case" 0; State = str q co "state"; Sha256 = str q co "sha256" }) }
+                { Criterion = str q co "criterion"; Case = int q co "case" 0; State = str q co "state"; Sha256 = str q co "sha256" })
+          Planned = (match o.["planned"] with null -> [] | _ -> strs p o "planned") }
 
     let private decodeNamedTest p n =
         let o = obj p n
@@ -424,7 +425,8 @@ module Json =
                                   "previews", JsonArray(s.Previews |> List.map (fun (p, h) -> node [ "path", JsonValue.Create p; "sha256", JsonValue.Create h ]) |> Array.ofList)
                                   match s.Holdout with Some h -> "holdout", JsonValue.Create h | None -> ()
                                   "holdoutCases",
-                                  JsonArray(s.HoldoutCases |> List.map (fun c -> node [ "criterion", JsonValue.Create c.Criterion; "case", JsonValue.Create c.Case; "state", JsonValue.Create c.State; "sha256", JsonValue.Create c.Sha256 ]) |> Array.ofList) ]
+                                  JsonArray(s.HoldoutCases |> List.map (fun c -> node [ "criterion", JsonValue.Create c.Criterion; "case", JsonValue.Create c.Case; "state", JsonValue.Create c.State; "sha256", JsonValue.Create c.Sha256 ]) |> Array.ofList)
+                                  if not s.Planned.IsEmpty then "planned", strArr s.Planned ]
                        "ui", JsonArray(h.Ui |> List.map screen |> Array.ofList)
                    match h.Tests with
                    | Some t ->

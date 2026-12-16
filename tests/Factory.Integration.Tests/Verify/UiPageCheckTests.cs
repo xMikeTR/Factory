@@ -79,6 +79,45 @@ public sealed class UiPageCheckTests : IDisposable
         Assert.Equal("fail", Payload(Assert.Single(s.Ledger.Events, e => e.Kind == LedgerKinds.UiResult)).GetProperty("outcome").GetString());
     }
 
+    private static Seeded Planned(Seeded s, params string[] names) =>
+        s with { Handover = s.Handover.WithUi(Core.ToList(s.Handover.Ui.Select(u => new UiScreen(u.Screen, u.Component, u.File, u.Spec, u.Template, u.Components, u.Previews, u.Holdout, u.HoldoutCases, Core.ToList(names))))) };
+
+    private static IEnumerable<string> PlannedFailures(Seeded s) =>
+        s.Ledger.Events.Where(e => e.Kind == LedgerKinds.UiCheckFailed).Select(e => Payload(e).GetProperty("detail").GetString()!).Where(d => d.Contains("still not built"));
+
+    [Fact]
+    public async Task A_planned_component_that_is_not_built_fails_the_code_check_with_a_clear_message()
+    {
+        var s = Planned(await SeedAsync(), "NewWidget");
+        var outcomes = await RunAsync(s, new LocalSandboxFactory(), Writer("T-1", "src/BordereauxList.tsx"));
+
+        var o = Assert.Single(outcomes);
+        Assert.Equal(1, o.ExitCode);
+        Assert.Contains("component NewWidget was planned", o.OutputTail);
+        Assert.Single(PlannedFailures(s));
+        Assert.Equal("fail", Payload(Assert.Single(s.Ledger.Events, e => e.Kind == LedgerKinds.UiResult)).GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task A_planned_component_that_is_built_in_the_app_registry_passes_like_any_other()
+    {
+        var s = Planned(await SeedAsync(), "NewWidget");
+        await File.WriteAllTextAsync(Path.Combine(s.Integration, "ui-contract", "registry.ts"), "import { NewWidget } from \"../src/NewWidget\";\nexport const components = { NewWidget };\nexport const layouts = {};\n");
+        await RunAsync(s, new LocalSandboxFactory(), Writer("T-1", "src/BordereauxList.tsx"));
+
+        Assert.Empty(PlannedFailures(s));
+    }
+
+    [Fact]
+    public async Task A_screen_with_no_planned_components_behaves_as_before()
+    {
+        var s = await SeedAsync();
+        Assert.True(s.Handover.Ui.All(u => u.Planned.IsEmpty));
+        await RunAsync(s, new LocalSandboxFactory(), Writer("T-1", "src/BordereauxList.tsx"));
+
+        Assert.Empty(PlannedFailures(s));
+    }
+
     private static async Task<Dictionary<string, byte[]>> RenderApprovedAsync()
     {
         var designc = UiPreviewFixture.DesigncDir()!;
