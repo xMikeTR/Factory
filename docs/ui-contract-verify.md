@@ -205,7 +205,7 @@ designc's Mockups view can draw a draft with the app's real components. It frame
 designc.json   "ui": { "preview": { "url": "http://127.0.0.1:5173/ui-contract/preview/mockup.html" } }
 ```
 
-Messages: designc posts `{type:'designc-mockup', spec, state, mode}` (mode `use` or `select`); the page answers `{type:'mockup-select', id, slot, component, role, name}` (select mode: a click on a placement, by its `data-ui-id`) and `{type:'mockup-state', to}` (use mode: a click on a placement that a spec transition names). It accepts a message only from `window.parent` (`e.source`), never by origin, and ignores malformed ones. Opened alone it shows "Waiting for designc...".
+Messages: designc posts `{type:'designc-mockup', spec, state, mode, selected}` (mode `use` or `select`; `selected` is an optional list of placement ids the page outlines, designc keeps the selection); the page answers `{type:'mockup-select', id, slot, component, role, name}` (select mode: a click on a placement, by its `data-ui-id`) and `{type:'mockup-state', to}` (use mode: a click on a placement that a spec transition names). It accepts a message only from `window.parent` (`e.source`), never by origin, and ignores malformed ones. Opened alone it shows "Waiting for designc...".
 
 **Dev server setting (needed).** designc frames the page from a sandbox without `allow-same-origin`, so the page's origin is opaque and its module and asset requests carry `Origin: null`. Vite's default `server.cors` allows localhost origins only, so those requests get no `Access-Control-Allow-Origin` and the page never loads. Set it in the app's `vite.config`:
 

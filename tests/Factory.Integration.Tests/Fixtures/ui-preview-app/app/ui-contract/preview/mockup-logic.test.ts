@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placementOf, readMessage, replyFor, transitionFor, type Spec } from "./mockup-logic";
+import { selectedCss, placementOf, readMessage, replyFor, transitionFor, type Spec } from "./mockup-logic";
 
 const spec: Spec = {
   screen: "demo", template: "list-detail", data: {},
@@ -21,6 +21,18 @@ describe("readMessage", () => {
     expect(readMessage({ source: parent, data: null }, parent)).toBeNull();
   });
   it("defaults mode to use and state to null", () => expect(readMessage(msg({ mode: 7, state: 3 }), parent)).toMatchObject({ mode: "use", state: null }));
+});
+
+describe("selected", () => {
+  it("reads ids, drops non-strings, defaults to none", () => {
+    expect(readMessage(msg({ selected: ["a", 3, "b"] }), parent)!.selected).toEqual(["a", "b"]);
+    expect(readMessage(msg(), parent)!.selected).toEqual([]);
+    expect(readMessage(msg({ selected: "a" }), parent)!.selected).toEqual([]);
+  });
+  it("outline css names each id, nothing for none", () => {
+    expect(selectedCss(["a", "b"], (x) => x)).toMatch(/^\[data-ui-id="a"\],\[data-ui-id="b"\]\{outline/);
+    expect(selectedCss([], (x) => x)).toBe("");
+  });
 });
 
 describe("replies", () => {

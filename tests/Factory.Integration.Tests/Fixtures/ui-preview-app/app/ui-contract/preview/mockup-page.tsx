@@ -8,7 +8,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SpecPreview } from "./SpecPreview";
 import { components, layouts } from "../registry";
-import { readMessage, replyFor, type Incoming } from "./mockup-logic";
+import { readMessage, replyFor, selectedCss, type Incoming } from "./mockup-logic";
 
 // Manifests tell SpecPreview which props are actions, nodes or icons. The app's ui-contract/manifests/*.json (none: props pass through as written).
 const manifests = Object.values(import.meta.glob("../manifests/*.json", { eager: true, import: "default" })) as { name: string }[];
@@ -39,6 +39,7 @@ function Page() {
   if (!msg) return <p style={{ font: "14px system-ui", color: "#57606a", padding: 16 }}>Waiting for designc…</p>;
   return (
     <div data-mockup-mode={msg.mode}>
+      <style>{selectedCss(msg.selected, (x) => CSS.escape(x))}</style>
       <style>{`[data-mockup-mode=select] [data-ui-id]{cursor:crosshair}[data-mockup-mode=select] [data-ui-id]:hover{outline:2px solid #0969da;outline-offset:1px}`}</style>
       <SpecPreview spec={msg.spec as any} components={components as any} layouts={layouts as any} manifests={manifests as any} state={msg.state ?? undefined} />
     </div>
