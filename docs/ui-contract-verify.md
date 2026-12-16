@@ -196,3 +196,23 @@ An app no longer has to hand-write `ui-contract/registry.ts`. When HEAD has no `
 **Pack fields (designc).** `export` on a component manifest and `layout` on a template are accepted by designc's pack schema (and by its pack tools) from the same change, #129 (efc85f7 on main). With an older designc, `designc check` refuses them and the pack is pinned, so a pack from an older designc has named exports and the plain layout only.
 
 **The template in the worktree and in the brief.** The Factory seeds each bound screen's template to `ui-contract/templates/<file name>` (the way manifests go to `ui-contract/manifests/`), so the build agent can read which `layout` the page must use. Screens that share a template write the same bytes to the same file. The folder is read-only for agents: `templates` is in the protected folders (UiPolicyFacts, `S2Config.Default.ProtectedPaths`, the role policies), and the seed's drift hashes cover it, so a changed template is drift. A task that owns a bound screen (its element is the page component, or it writes the page file: the same test as `TeamRunner.OwnedPlacements`) gets a `## UI contract for the screens you own` section in its brief, per screen: the page file and component, the spec, template and manifest paths, and the layout rule (with `layout`: import that module and use that export; without: a plain unstyled `<div>` with the top-level slots in template order), and that `ui-contract/setup.*`, when present, already wraps the page, so the page adds no wrapper of its own. A task that owns no screen gets the brief it always had.
+
+## 10. Mockup preview page
+
+designc's Mockups view can draw a draft with the app's real components. It frames a page of the app's dev server and posts the draft to it; `preview/mockup.html` (`mockup-page.tsx`, pure rules in `mockup-logic.ts`) is that page. It uses `SpecPreview`, the app's `ui-contract/registry.ts(x)` (`components`, `layouts`) and `ui-contract/manifests/*.json` (so action, node and icon props behave as in previews). It is part of the kit helper (`preview/`): frozen like `SpecPreview.tsx`, and never written by an agent.
+
+```
+designc.json   "ui": { "preview": { "url": "http://127.0.0.1:5173/ui-contract/preview/mockup.html" } }
+```
+
+Messages: designc posts `{type:'designc-mockup', spec, state, mode, selected}` (mode `use` or `select`; `selected` is an optional list of placement ids the page outlines, designc keeps the selection); the page answers `{type:'mockup-select', id, slot, component, role, name}` (select mode: a click on a placement, by its `data-ui-id`) and `{type:'mockup-state', to}` (use mode: a click on a placement that a spec transition names). It accepts a message only from `window.parent` (`e.source`), never by origin, and ignores malformed ones. Opened alone it shows "Waiting for designc...".
+
+**Dev server setting (needed).** designc frames the page from a sandbox without `allow-same-origin`, so the page's origin is opaque and its module and asset requests carry `Origin: null`. Vite's default `server.cors` allows localhost origins only, so those requests get no `Access-Control-Allow-Origin` and the page never loads. Set it in the app's `vite.config`:
+
+```ts
+server: { cors: { origin: true } }   // verified: the response then carries `Access-Control-Allow-Origin: null`
+```
+
+Cookies, storage and same-origin requests of the page do not work in the sandbox; the page needs none.
+
+Drift: the three files are under `ui-contract/preview/**`, so they are in the frozen hash list like the rest of the helper, and the build roles' write denial on that folder covers them. Nothing in a run reads them; they only serve designc's Mockups view. The fixture's `app/vite.config.ts` carries the cors setting and `app/ui-contract/preview/mockup-logic.test.ts` is the kit's node test (`npx vitest run` with a node environment; the fixture's own vitest projects do not include it).
