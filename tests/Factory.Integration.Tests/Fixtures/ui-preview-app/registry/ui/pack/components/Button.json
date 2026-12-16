@@ -23,6 +23,9 @@
       ],
       "required": true
     },
+    "icon": {
+      "type": "icon"
+    },
     "onClick": {
       "type": "action",
       "required": true

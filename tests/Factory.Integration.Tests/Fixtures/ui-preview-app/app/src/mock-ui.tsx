@@ -15,15 +15,15 @@ export const ListDetailLayout = ({ header, summary, filters, main, aside }: Reco
     </div>
   </div>
 );
-export const PageHeader = ({ title, subtitle, actions, ...r }: Id & { title: string; subtitle?: string; actions?: React.ReactNode }) => (
+export const PageHeader = ({ title, subtitle, actions, ...r }: Id & { title: string; subtitle?: React.ReactNode; actions?: React.ReactNode }) => (
   <div {...r} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
     <div><h1 style={{ fontSize: 24, margin: 0, fontWeight: 600 }}>{title}</h1>{subtitle && <div style={{ color: t.muted }}>{subtitle}</div>}</div>
     <div style={{ display: "flex", gap: t.space(2) }}>{actions}</div>
   </div>
 );
-export const Button = ({ label, variant, ...r }: Id & { label: string; variant: string; onClick: () => void }) => (
+export const Button = ({ label, variant, icon, ...r }: Id & { label: string; variant: string; icon?: React.ReactNode; onClick: () => void }) => (
   <button data-ui-id={r["data-ui-id"]} style={{ font: `500 14px ${font}`, padding: `${t.space(2)} ${t.space(4)}`, borderRadius: 6, cursor: "pointer",
-    border: variant === "primary" ? "none" : `1px solid ${t.line}`, background: variant === "primary" ? t.primary : "#fff", color: variant === "primary" ? "#fff" : t.ink }}>{label}</button>
+    border: variant === "primary" ? "none" : `1px solid ${t.line}`, background: variant === "primary" ? t.primary : "#fff", color: variant === "primary" ? "#fff" : t.ink }}>{icon}{label}</button>
 );
 const card = { background: "#fff", border: `1px solid ${t.line}`, borderRadius: 8 };
 const Skeleton = ({ w = "100%", h = 14 }: { w?: string | number; h?: number }) => <div style={{ width: w, height: h, borderRadius: 4, background: "#e9ecf1", margin: "6px 0" }} />;
