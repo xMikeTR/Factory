@@ -38,16 +38,42 @@ models:
     price: { in: 1, out: 5 }
     source: placeholder
 
-  # Gemini (another family: lets the reviewer be independent of a Claude implementer). Uncomment and set the names
-  # your project serves; nothing here is a guess at what exists.
-  # - id: vertex/gemini-pro
-  #   family: gemini
-  #   modelName: <gemini model name>
-  #   tier: frontier
-  #   caps: [toolUse, structuredOutput, vision, longContext]
-  #   contextWindow: 1000000
-  #
-  # - id: vertex/gemini-flash
-  #   family: gemini
-  #   modelName: <gemini flash model name>
-  #   tier: small
+  # Gemini (another family: lets the reviewer be independent of a Claude implementer, and gives the router a second
+  # family to price against). List prices on the Vertex global endpoint as of 2026-12-18; regional endpoints cost 10%
+  # more. Check each modelName is served in your project (`factory-s2 setup` can test one call) before routing to it.
+  # Gemini 4 Argon is left out: it retired on 2026-12-15 and its requests go to Carbon.
+  - id: vertex/gemini-neon
+    family: gemini
+    modelName: google/gemini-4-neon
+    tier: frontier
+    caps: [toolUse, structuredOutput, vision, longContext]
+    contextWindow: 1000000
+    price: { in: 3, out: 15 }
+    source: list-2026-12-18
+
+  - id: vertex/gemini-carbon
+    family: gemini
+    modelName: google/gemini-4-carbon
+    tier: frontier
+    caps: [toolUse, structuredOutput, vision, longContext]
+    contextWindow: 1000000   # not published on the pages checked; confirm
+    price: { in: 4, out: 20 }
+    source: list-2026-12-18
+
+  - id: vertex/gemini-hydrogen
+    family: gemini
+    modelName: google/gemini-4-hydrogen
+    tier: standard
+    caps: [toolUse, structuredOutput, vision, longContext]
+    contextWindow: 1000000   # confirm
+    price: { in: 1.5, out: 7.5 }
+    source: list-2026-12-18
+
+  - id: vertex/gemini-flash
+    family: gemini
+    modelName: google/gemini-3.8-flash
+    tier: small
+    caps: [toolUse, structuredOutput, vision, longContext]
+    contextWindow: 1000000
+    price: { in: 1.5, out: 7.5 }   # the price from 2027-01-01; the 50% promotion ($0.75 / $3.75) ends 2026-12-31
+    source: list-2026-12-18

@@ -25,6 +25,7 @@ public class RoutingPolicyFileTests
             Assert.True(c.Policy.MinTier.Invoke(RiskLevel.Medium).IsStandard);
             Assert.True(c.Policy.MinTier.Invoke(RiskLevel.High).IsStandard);
             Assert.Equal(Router.defaultPolicy.MinSamplesForMeans, c.Policy.MinSamplesForMeans);
+            Assert.Equal(Router.defaultPolicy.MinSamplesForCell, c.Policy.MinSamplesForCell);
             Assert.True(c.Spec.DataClass.IsInternal);
             Assert.Equal(4, c.Spec.SmallMaxWrites);
             Assert.Equal(10, c.Spec.MediumMaxWrites);
@@ -104,5 +105,13 @@ public class RoutingPolicyFileTests
             RoutingPolicyFile.Load(RepoWith("routing:\n  canaryShare: 1.5\n  halfLifeDays: 0\n")));
         Assert.Contains(e.Errors, d => d.Contains("routing.canaryShare"));
         Assert.Contains(e.Errors, d => d.Contains("routing.halfLifeDays"));
+    }
+
+    [Fact]
+    public void Min_samples_for_cell_is_read_and_a_negative_value_is_rejected()
+    {
+        Assert.Equal(12, RoutingPolicyFile.Load(RepoWith("routing:\n  minSamplesForCell: 12\n")).Policy.MinSamplesForCell);
+        var e = Assert.Throws<FactoryRejectedException>(() => RoutingPolicyFile.Load(RepoWith("routing:\n  minSamplesForCell: -1\n")));
+        Assert.Contains(e.Errors, d => d.Contains("routing.minSamplesForCell"));
     }
 }
