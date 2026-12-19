@@ -3,7 +3,7 @@ using static Factory.S2.CliOptions;
 
 namespace Factory.S2.Setup;
 
-/// `factory-s2 setup [--section models|sandbox|contracts|langfuse|npm] [--sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
+/// `factory-s2 setup [--section models|sandbox|contracts|langfuse|npm] [--sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
 /// One question at a time, each with a detected default (Enter accepts it); a flag answers its question. It shows the change as a diff against the
 /// current file and asks before writing. It writes only FACTORY_* values that are not secrets, and makes no model call unless asked to test.
 /// `setup profile <name>` saves a run profile for `features` (SetupProfile).
@@ -74,9 +74,15 @@ public static class SetupWizard
                 want["FACTORY_GATEWAY_URL"] = Answer("gateway-url", "Gateway URL", Cur("FACTORY_GATEWAY_URL") is { Length: > 0 } u ? u : "http://localhost:4000/v1",
                     v => Uri.TryCreate(v, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? null : "must be an http(s) URL");
                 secretHints.Add(("FACTORY_GATEWAY_KEY", "export FACTORY_GATEWAY_KEY=<your gateway key>"));
+                // 100 s is the client default and is not pinned; raise it for slow local models (e.g. Ollama on CPU)
+                var timeout = Answer("gateway-timeout", "Seconds to wait for one model call (raise for slow local models)",
+                    Cur("FACTORY_GATEWAY_TIMEOUT_SEC") is { Length: > 0 } ts ? ts : "100",
+                    v => int.TryParse(v, out var n) && n > 0 ? null : "must be a whole number of seconds above 0");
+                want["FACTORY_GATEWAY_TIMEOUT_SEC"] = timeout == "100" ? null : timeout;
             }
             else
             {
+                want["FACTORY_GATEWAY_TIMEOUT_SEC"] = null;
                 want["FACTORY_GATEWAY_URL"] = Cur("FACTORY_GATEWAY_URL") is { Length: > 0 } gu && provider == "anthropic" && file.Env.ContainsKey("FACTORY_GATEWAY_URL") ? gu : null;
             }
             if (provider == "anthropic") secretHints.Add(("ANTHROPIC_API_KEY", "export ANTHROPIC_API_KEY=<your key>"));

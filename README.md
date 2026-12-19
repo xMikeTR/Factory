@@ -117,7 +117,7 @@ With both set and `FACTORY_FEATURES_TOKEN` unset, the Factory runs `node <design
 just before the run and keeps its output in memory only: no token to export by hand. If that fails the run is `could_not_run` (exit 3) with auth-save's reason.
 A profile holds paths and URLs only; a `--param` whose name looks like a secret is refused.
 
-Scripts and CI skip the questions with flags: `factory-s2 setup --provider vertex --project <p> [--region global] [--gateway-url <u>] [--model-frontier m] [--model-standard m] [--model-small m] [--reviewer-model <gemini id> | --reviewer-same-family] --yes`.
+Scripts and CI skip the questions with flags: `factory-s2 setup --provider vertex --project <p> [--region global] [--gateway-url <u>] [--gateway-timeout <seconds>] [--model-frontier m] [--model-standard m] [--model-small m] [--reviewer-model <gemini id> | --reviewer-same-family] --yes`.
 The same command also sets up the sandbox, the contracts check and Langfuse tracing (asked after the models; answer `y`). Re-run one part with `factory-s2 setup --section models|sandbox|contracts|langfuse` (flags: `--sandbox`, `--section sandbox` also offers docker as the container engine when podman is missing, `--contracts`, `--langfuse-host`, `--capture-content`). Langfuse keys are secrets: the wizard prints the `export` lines and never stores them. The config file is `$FACTORY_CONFIG`, else `$XDG_CONFIG_HOME/factory/factory.json`, else `~/.config/factory/factory.json`. The old `scripts/setup-wizard.sh` and its `~/.config/factory-s2/env` file are gone; nothing in the code read that file.
 
 ## Configure a real run
@@ -126,7 +126,7 @@ The reference for what `factory-s2 setup` writes. A real run needs a model. Pick
 
 | Provider | Set | Notes |
 |---|---|---|
-| Any OpenAI-compatible gateway | `FACTORY_GATEWAY_URL=https://<gateway>/v1`, `FACTORY_GATEWAY_KEY`, and `FACTORY_MODEL_FRONTIER`, `_STANDARD`, `_SMALL` (aliases) | The default |
+| Any OpenAI-compatible gateway | `FACTORY_GATEWAY_URL=https://<gateway>/v1`, `FACTORY_GATEWAY_KEY`, and `FACTORY_MODEL_FRONTIER`, `_STANDARD`, `_SMALL` (aliases) | The default. `FACTORY_GATEWAY_TIMEOUT_SEC` (default 100) is how long one model call may take; raise it for a slow local model such as Ollama on CPU. A configured reviewer inherits it unless `FACTORY_REVIEWER_GATEWAY_TIMEOUT_SEC` is set |
 | Anthropic (native client) | `FACTORY_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` | Public API unless `FACTORY_GATEWAY_URL` is set. Models default to `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-4-5` |
 | Claude on Vertex AI | `FACTORY_PROVIDER=vertex`, `FACTORY_VERTEX_PROJECT`, optional `FACTORY_VERTEX_REGION` (default `global`) | gcloud Application Default Credentials: no key, no gateway. `claude-*` models use the Anthropic client; others (e.g. `google/gemini-2.5-pro`) use Vertex's OpenAI-compatible endpoint, so the reviewer can be a Gemini on the same login |
 | Claude subscription (local `claude` CLI) | `FACTORY_PROVIDER=claude-code`, then `claude login` once | No key, no gateway. Each model call is one `claude -p` process with its own tools off; the factory's tools are offered as text and parsed back from a JSON reply. `ANTHROPIC_API_KEY` is removed from the child so it cannot override the login. It is the same Claude family, so the reviewer needs `FACTORY_REVIEWER_SAME_FAMILY=allow` with dry-run merges |
