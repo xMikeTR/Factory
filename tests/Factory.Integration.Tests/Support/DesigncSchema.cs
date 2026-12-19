@@ -54,6 +54,7 @@ public static class DesigncSchema
                 errors.Add($"{kind}.by_role: must be a list of {{role, turns, tokens_in, tokens_out}}");
             else if (rule == "cause_shape" && CauseError(kind, ev) is { } causeError)
                 errors.Add($"{kind}.{causeError}");
+            else if (rule == "progress_shape" && ProgressError(ev) is { } pg) errors.Add($"{kind}.{pg}");
             else if (rule == "trace_shape" && !TraceOk(ev))
                 errors.Add($"{kind}: models must be non-empty strings, procedures {{id, version, hash}}, tokens whole numbers >= 0");
             else if (rule == "ref_shape" && ev.TryGetProperty("ref", out var reference) && !RefOk(kind, reference))
@@ -104,6 +105,30 @@ public static class DesigncSchema
             && new[] { "turns", "tokens_in", "tokens_out" }.All(k => u.TryGetProperty(k, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var w) && w >= 0));
 
     /// ledger.py cause_shape: the cause's spelling, and the status (a trace's outcome) it needs.
+    /// designc renderer/ledger.js progress_shape: the task's place in the pipeline, agreeing with its status.
+    private static readonly Dictionary<string, string> ProgressStates = new()
+    {
+        ["ready"] = "running", ["running"] = "running", ["verifying"] = "running", ["reviewing"] = "running",
+        ["blocked"] = "blocked", ["passed"] = "passed", ["failed"] = "failed",
+    };
+    private static readonly string[] ProgressCounts = ["turns", "max_turns", "verify_attempts", "max_verify_attempts", "review_rounds", "max_review_rounds", "open_findings"];
+
+    private static string? ProgressError(JsonElement ev)
+    {
+        if (!ev.TryGetProperty("progress", out var p)) return null;
+        if (p.ValueKind != JsonValueKind.Object) return "progress: must be an object";
+        foreach (var f in p.EnumerateObject())
+            if (f.Name is not ("state" or "phase" or "started") && !ProgressCounts.Contains(f.Name)) return $"progress.{f.Name}: unknown field";
+        var state = p.TryGetProperty("state", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()! : "";
+        if (!ProgressStates.TryGetValue(state, out var needs)) return "progress.state: not a task state";
+        if (ev.TryGetProperty("status", out var st) && st.GetString() != needs) return $"progress.state: {state} needs status {needs}";
+        if (p.TryGetProperty("phase", out var ph) && ph.GetString() is not ("tests" or "implementing")) return "progress.phase: must be tests or implementing";
+        foreach (var k in ProgressCounts)
+            if (p.TryGetProperty(k, out var n) && !(n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var v) && v >= 0)) return $"progress.{k}: must be a whole number of at least 0";
+        if (p.TryGetProperty("started", out var at) && !(at.ValueKind == JsonValueKind.Number && at.GetDouble() >= 0)) return "progress.started: must be a time in ms";
+        return null;
+    }
+
     private static string? CauseError(string kind, JsonElement ev)
     {
         if (!ev.TryGetProperty("cause", out var c)) return null;

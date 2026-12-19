@@ -15,6 +15,17 @@ type PlanValidation(plan: ValidatedPlan, errors: string[]) =
     member _.Plan = plan
     member _.Errors = errors
 
+/// Where a task is, for designc's Build view (the `progress` of a designc `task` row). Phase is "tests" or "implementing" while the
+/// task is in flight and null once it has ended; the counts are the task's Progress (HasCounts false for a passed task, which
+/// keeps none: its trace has them).
+type TaskProgressView =
+    { Phase: string
+      Turns: int
+      VerifyAttempts: int
+      ReviewRounds: int
+      OpenFindings: int
+      HasCounts: bool }
+
 /// The C# host's view of the F# core: arrays, exceptions and nulls instead of lists and Results.
 [<AbstractClass; Sealed>]
 type Core =
@@ -112,6 +123,34 @@ type Core =
         match TaskState.replay limits events with
         | Ok s -> s
         | Error e -> raise (InvalidOperationException($"ledger replay hit an illegal transition: {e.Event} in state {e.State}"))
+
+    /// A task's phase and counts from its ledger payloads, replayed with the run's limits. Throws as Replay does.
+    static member TaskProgress(limits: Limits, payloads: string seq) : TaskProgressView =
+        let phase ph =
+            match ph with
+            | TestAuthor -> "tests"
+            | Implementer _ -> "implementing"
+        let view (p: Progress) (ph: string) =
+            { Phase = ph
+              Turns = p.Turns
+              VerifyAttempts = p.VerifyAttempts
+              ReviewRounds = p.ReviewRounds
+              OpenFindings = List.length p.OpenFindings
+              HasCounts = true }
+        match Core.Replay(limits, payloads) with
+        | Ready (p, ph) -> view p (phase ph)
+        | Running (p, ph, _) -> view p (phase ph)
+        | Blocked (p, ph, _) -> view p (phase ph)
+        | Verifying (p, ph) -> view p (phase ph)
+        | Reviewing (p, ph, _, _) -> view p (phase ph)
+        | Failed (_, p) -> view p null
+        | Passed _ ->
+            { Phase = null
+              Turns = 0
+              VerifyAttempts = 0
+              ReviewRounds = 0
+              OpenFindings = 0
+              HasCounts = false }
 
     static member EncodeEvent(ev: TaskEvent) : string = Json.encodeTaskEvent ev
 

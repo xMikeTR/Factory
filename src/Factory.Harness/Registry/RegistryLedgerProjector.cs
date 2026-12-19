@@ -39,7 +39,7 @@ public static partial class RegistryLedgerProjector
         var rows = new List<(DateTimeOffset Ts, RegistryEvent Row)>();
         var traces = TraceReader.Read(run, limits).ToDictionary(t => t.Task);
         rows.AddRange(Attempts(run, handover));
-        rows.AddRange(Tasks(run, handover, traces));
+        rows.AddRange(Tasks(run, handover, traces, limits));
         rows.AddRange(Traces(run, traces));
         rows.AddRange(AsBuiltEdges(run));
         foreach (var e in run)
@@ -58,8 +58,8 @@ public static partial class RegistryLedgerProjector
         return rows.OrderBy(r => r.Ts).Select(r => r.Row).ToList();
     }
 
-    /// One row per task: its latest state, turn count and tokens so far.
-    private static IEnumerable<(DateTimeOffset, RegistryEvent)> Tasks(IReadOnlyList<LedgerEvent> run, HandoverRef handover, IReadOnlyDictionary<string, TaskTrace> traces)
+    /// One row per task: its latest state, turn count and tokens so far, and where it is (progress) for designc's live Build view.
+    private static IEnumerable<(DateTimeOffset, RegistryEvent)> Tasks(IReadOnlyList<LedgerEvent> run, HandoverRef handover, IReadOnlyDictionary<string, TaskTrace> traces, Limits limits)
     {
         var groups = run.Where(e => e.TaskId is not null).GroupBy(e => e.TaskId!).ToList();
         var planners = run.Where(e => e.Kind == LedgerKinds.Plan && e.TaskId is null).ToList();
@@ -86,8 +86,40 @@ public static partial class RegistryLedgerProjector
                 WriteByRole(w, turns, ownIn, ownOut, share == 0 ? planners.Count : 0);
                 w.WriteString("handover", handover.Id);
                 w.WriteString("run", last.RunId);
+                WriteProgress(w, task.ToList(), last.Outcome, status, traces.TryGetValue(task.Key, out var ended) ? ended : null, limits);
             }));
         }
+    }
+
+    /// designc's task `progress`: the task's state (the TaskState case, so it agrees with status), its phase while in flight, the counts
+    /// against the run's limits, and when its first event happened. An ended task takes its counts from its trace, as the trace row does.
+    /// Best effort: a payload the replay cannot read leaves the counts out, never the row.
+    private static void WriteProgress(Utf8JsonWriter w, IReadOnlyList<LedgerEvent> task, string state, string status, TaskTrace? trace, Limits limits)
+    {
+        TaskProgressView? view = null;
+        try { view = Factory.Core.Core.TaskProgress(limits, task.Where(e => e.Kind == LedgerKinds.TaskEvent && e.Payload is not null).Select(e => e.Payload!)); }
+        catch (Exception x) when (x is InvalidOperationException or FactoryRejectedException) { }
+        w.WriteStartObject("progress");
+        w.WriteString("state", state.ToLowerInvariant());
+        if (status == "running" && view?.Phase is { } phase) w.WriteString("phase", phase);
+        if (trace is not null)
+        {
+            w.WriteNumber("turns", trace.Actions.Turns);
+            w.WriteNumber("verify_attempts", trace.Actions.VerifyAttempts);
+            w.WriteNumber("review_rounds", trace.Actions.ReviewRounds);
+        }
+        else if (view is { HasCounts: true })
+        {
+            w.WriteNumber("turns", view.Turns);
+            w.WriteNumber("verify_attempts", view.VerifyAttempts);
+            w.WriteNumber("review_rounds", view.ReviewRounds);
+        }
+        if (view is { HasCounts: true }) w.WriteNumber("open_findings", view.OpenFindings);
+        w.WriteNumber("max_turns", limits.MaxTurns);
+        w.WriteNumber("max_verify_attempts", limits.MaxVerifyAttempts);
+        w.WriteNumber("max_review_rounds", Factory.Core.Core.MaxReviewRounds);
+        w.WriteNumber("started", task[0].Ts.ToUnixTimeMilliseconds());
+        w.WriteEndObject();
     }
 
     /// designc's `trace`: one per ended task (a blocked one too; the latest per run and task wins), at the task's last state change.
