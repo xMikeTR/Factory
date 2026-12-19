@@ -84,6 +84,7 @@
     "by_role_shape",
     "suite_run_shape",
     "cause_shape",
+    "progress_shape",
     "trace_shape",
     "landing_key",
     "ref_shape",
@@ -1177,7 +1178,8 @@
         "run",
         "usage",
         "by_role",
-        "cause"
+        "cause",
+        "progress"
       ],
       "enums": {
         "status": [
@@ -1191,7 +1193,8 @@
       "rules": [
         "usage_shape",
         "by_role_shape",
-        "cause_shape"
+        "cause_shape",
+        "progress_shape"
       ]
     },
     "trace": {

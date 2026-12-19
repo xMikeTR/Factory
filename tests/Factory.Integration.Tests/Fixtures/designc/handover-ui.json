@@ -55,6 +55,221 @@
           "ready-chromium-linux.png": "b24d6d33736ecd5604a4b17bc9c6481039fac362bb7df044ef1c10a2bfd21db6"
         }
       },
+      "machine": {
+        "id": "bordereaux",
+        "initial": "loading",
+        "states": {
+          "loading": {
+            "on": {
+              "DATA_ARRIVES": "ready",
+              "REQUEST_FAILS": "error"
+            },
+            "meta": {
+              "pending": [
+                "bordereaux",
+                "totalPremium",
+                "selected"
+              ],
+              "events": {
+                "DATA_ARRIVES": {
+                  "to": "ready",
+                  "on": {
+                    "event": "data arrives"
+                  }
+                },
+                "REQUEST_FAILS": {
+                  "to": "error",
+                  "on": {
+                    "event": "request fails"
+                  }
+                }
+              }
+            }
+          },
+          "ready": {
+            "on": {
+              "FILL_CEDANT": "filtered"
+            },
+            "meta": {
+              "description": "List loaded, a row selected",
+              "events": {
+                "FILL_CEDANT": {
+                  "to": "filtered",
+                  "on": {
+                    "fill": {
+                      "role": "combobox",
+                      "name": "Cedant"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "filtered": {
+            "on": {
+              "NO_MATCH": "empty",
+              "CLICK_CLEAR_ALL": "ready"
+            },
+            "meta": {
+              "description": "Cedant filter applied",
+              "events": {
+                "NO_MATCH": {
+                  "to": "empty",
+                  "on": {
+                    "event": "no match"
+                  }
+                },
+                "CLICK_CLEAR_ALL": {
+                  "to": "ready",
+                  "on": {
+                    "click": {
+                      "role": "button",
+                      "name": "Clear all"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "empty": {
+            "meta": {
+              "description": "Filter matches nothing"
+            }
+          },
+          "error": {
+            "meta": {
+              "failed": [
+                "bordereaux",
+                "totalPremium"
+              ],
+              "error": "Bordereaux could not be loaded"
+            }
+          }
+        }
+      },
+      "paths": [
+        {
+          "steps": [],
+          "target": "loading"
+        },
+        {
+          "steps": [
+            {
+              "from": "loading",
+              "event": "DATA_ARRIVES",
+              "on": {
+                "event": "data arrives"
+              },
+              "to": "ready"
+            }
+          ],
+          "target": "ready"
+        },
+        {
+          "steps": [
+            {
+              "from": "loading",
+              "event": "REQUEST_FAILS",
+              "on": {
+                "event": "request fails"
+              },
+              "to": "error"
+            }
+          ],
+          "target": "error"
+        },
+        {
+          "steps": [
+            {
+              "from": "loading",
+              "event": "DATA_ARRIVES",
+              "on": {
+                "event": "data arrives"
+              },
+              "to": "ready"
+            },
+            {
+              "from": "ready",
+              "event": "FILL_CEDANT",
+              "on": {
+                "fill": {
+                  "role": "combobox",
+                  "name": "Cedant"
+                }
+              },
+              "to": "filtered"
+            }
+          ],
+          "target": "filtered"
+        },
+        {
+          "steps": [
+            {
+              "from": "loading",
+              "event": "DATA_ARRIVES",
+              "on": {
+                "event": "data arrives"
+              },
+              "to": "ready"
+            },
+            {
+              "from": "ready",
+              "event": "FILL_CEDANT",
+              "on": {
+                "fill": {
+                  "role": "combobox",
+                  "name": "Cedant"
+                }
+              },
+              "to": "filtered"
+            },
+            {
+              "from": "filtered",
+              "event": "NO_MATCH",
+              "on": {
+                "event": "no match"
+              },
+              "to": "empty"
+            }
+          ],
+          "target": "empty"
+        },
+        {
+          "steps": [
+            {
+              "from": "loading",
+              "event": "DATA_ARRIVES",
+              "on": {
+                "event": "data arrives"
+              },
+              "to": "ready"
+            },
+            {
+              "from": "ready",
+              "event": "FILL_CEDANT",
+              "on": {
+                "fill": {
+                  "role": "combobox",
+                  "name": "Cedant"
+                }
+              },
+              "to": "filtered"
+            },
+            {
+              "from": "filtered",
+              "event": "CLICK_CLEAR_ALL",
+              "on": {
+                "click": {
+                  "role": "button",
+                  "name": "Clear all"
+                }
+              },
+              "to": "ready"
+            }
+          ],
+          "target": "ready"
+        }
+      ],
       "holdout": {
         "path": "ui/holdout/bordereaux.json",
         "sha256": "02fca865cef0ad4bc3e40c4125c104aa88019d7f5f1aa5750d4f7d8a68ef3a99"

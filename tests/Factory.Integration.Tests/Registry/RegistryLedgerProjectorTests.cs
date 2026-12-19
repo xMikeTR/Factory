@@ -176,6 +176,40 @@ public class RegistryLedgerProjectorTests
         Assert.Equal(T0.AddSeconds(13).ToUnixTimeMilliseconds(), Row(edges[0])["ts"].GetInt64());
     }
 
+    /// designc's live Build view: each task row says where the task is (state, phase while in flight, counts against the run's
+    /// limits, when it started), and designc's own schema accepts the row.
+    [Fact]
+    public void Task_rows_carry_progress_for_the_live_build_view()
+    {
+        var run = Run();
+        string Enc(TaskEvent e) => Factory.Core.Core.EncodeEvent(e);
+        run.Add(At(20, new(RunId, "S2", "task", LedgerKinds.TaskEvent, TaskId: "T-003", TeamId: "team-3", Outcome: "Running", Payload: Enc(TaskEvent.NewTurnStarted(ModelTier.Standard)))));
+        run.Add(At(21, new(RunId, "S2", "act", LedgerKinds.Turn, TaskId: "T-003", TeamId: "team-3", Model: "Standard", TokensIn: 10, TokensOut: 1)));
+        run.Add(At(22, new(RunId, "S2", "task", LedgerKinds.TaskEvent, TaskId: "T-003", TeamId: "team-3", Outcome: "Ready", Payload: Enc(TaskEvent.TurnEnded))));
+
+        var projected = RegistryLedgerProjector.Project(run, Handover, Limits);
+        var rows = projected.Select(Row).ToList();
+        JsonElement Progress(string task) => Assert.Single(rows, r => r["kind"].GetString() == "task" && r["task"].GetString() == task)["progress"];
+
+        var live = Progress("T-003");
+        Assert.Equal("ready", live.GetProperty("state").GetString());
+        Assert.Equal("tests", live.GetProperty("phase").GetString());             // a new task writes its tests first
+        Assert.True(live.GetProperty("turns").GetInt32() >= 1);
+        Assert.Equal(0, live.GetProperty("open_findings").GetInt32());
+        Assert.Equal(Limits.MaxTurns, live.GetProperty("max_turns").GetInt32());
+        Assert.Equal(Limits.MaxVerifyAttempts, live.GetProperty("max_verify_attempts").GetInt32());
+        Assert.Equal(Factory.Core.Core.MaxReviewRounds, live.GetProperty("max_review_rounds").GetInt32());
+        Assert.Equal(T0.AddSeconds(20).ToUnixTimeMilliseconds(), live.GetProperty("started").GetInt64());
+
+        var passed = Progress("T-001");
+        Assert.Equal("passed", passed.GetProperty("state").GetString());
+        Assert.False(passed.TryGetProperty("phase", out _));                       // no phase once a task has ended
+        Assert.Equal(T0.AddSeconds(2).ToUnixTimeMilliseconds(), passed.GetProperty("started").GetInt64());
+        Assert.Equal("blocked", Progress("T-002").GetProperty("state").GetString());
+
+        foreach (var e in projected.Where(e => Row(e)["kind"].GetString() == "task")) Assert.Empty(DesigncSchema.Validate(e.Line));
+    }
+
     [Fact]
     public void Tasks_needs_decisions_and_decision_checks_are_projected()
     {
