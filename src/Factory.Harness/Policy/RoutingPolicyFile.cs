@@ -17,6 +17,7 @@ namespace Factory.Harness.Policy;
 ///     canaryShare: 0.05                                            # share of (task, role) pairs whose Standard entry is the Frontier model
 ///     halfLifeDays: 30                                             # evidence from the ledger halves in weight every this many days
 ///     learnReviewer: false                                         # count reviewer verdicts as evidence (weak)
+///     minSamplesForCell: 5                                         # below this, a (model, role, repo, size) cell borrows the model's pooled pass rate for the role
 ///
 /// The estimate and size-bucket defaults are placeholders until phase 3 has real data. Invalid values are rejected
 /// together, naming the file.
@@ -38,6 +39,7 @@ public static class RoutingPolicyFile
         public double? CanaryShare { get; set; }
         public double? HalfLifeDays { get; set; }
         public bool? LearnReviewer { get; set; }
+        public int? MinSamplesForCell { get; set; }
     }
 
     private sealed class Est { public int In { get; set; } public int Out { get; set; } }
@@ -109,12 +111,15 @@ public static class RoutingPolicyFile
         if (canary is < 0 or > 1) errors.Add("routing.canaryShare: need 0 <= share <= 1");
         var halfLife = s.HalfLifeDays ?? 30;
         if (halfLife <= 0) errors.Add("routing.halfLifeDays: must be > 0");
+        var minCell = s.MinSamplesForCell ?? Router.defaultPolicy.MinSamplesForCell;
+        if (minCell < 0) errors.Add("routing.minSamplesForCell: must be >= 0");
 
         if (errors.Count > 0) throw new FactoryRejectedException($"{path} is invalid", errors.ToArray());
 
         var policy = new RoutingPolicy(
             FuncConvert.FromFunc<RiskLevel, ModelTier>(r => r.IsLow ? low : r.IsMedium ? medium : high),
-            Router.defaultPolicy.MinSamplesForMeans);
+            Router.defaultPolicy.MinSamplesForMeans,
+            minCell);
         var spec = new TaskSpecConfig(small, med, dataClass,
             FuncConvert.FromFunc<Role, Tuple<int, int>>(r => { var (i, o) = est[r]; return Tuple.Create(i, o); }));
         return new RoutingConfig(policy, spec, canary, new LearningSettings(halfLife, s.LearnReviewer ?? false));

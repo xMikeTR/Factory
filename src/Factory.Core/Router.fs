@@ -85,7 +85,10 @@ type RoutingPolicy =
     { /// A function so a later phase can load it from config.
       MinTier: RiskLevel -> ModelTier
       /// Below this many samples, expected cost uses the TaskSpec estimates.
-      MinSamplesForMeans: int }
+      MinSamplesForMeans: int
+      /// Below this many samples in the exact (model, role, repo, size) cell, the success draw uses the model's
+      /// counts pooled across repos and sizes for the same role, so thin cells do not fall back to the prior alone.
+      MinSamplesForCell: int }
 
 type StatsKey =
     { Model: string
@@ -146,6 +149,28 @@ module Stats =
     let decay (factor: float) (stats: Stats) : Stats =
         stats |> Map.map (fun _ c -> { c with Successes = c.Successes * factor; Failures = c.Failures * factor })
 
+    /// One model's counts for one role, summed across every repo and size bucket. Token means are weighted by
+    /// samples. None when the model has no counts for the role.
+    let pool (model: string) (role: Role) (stats: Stats) : Counts option =
+        let cells =
+            stats
+            |> Map.toList
+            |> List.filter (fun (k, _) -> k.Model = model && k.Role = role)
+            |> List.map snd
+        match cells with
+        | [] -> None
+        | _ ->
+            let samples = cells |> List.sumBy (fun c -> c.Samples)
+            let weighted f =
+                if samples = 0 then 0.0
+                else (cells |> List.sumBy (fun c -> f c * float c.Samples)) / float samples
+            Some
+                { Successes = cells |> List.sumBy (fun c -> c.Successes)
+                  Failures = cells |> List.sumBy (fun c -> c.Failures)
+                  MeanTokensIn = weighted (fun c -> c.MeanTokensIn)
+                  MeanTokensOut = weighted (fun c -> c.MeanTokensOut)
+                  Samples = samples }
+
 [<RequireQualifiedAccess>]
 module Router =
     /// Small < Standard < Frontier. Written out so it does not depend on declaration order.
@@ -162,7 +187,8 @@ module Router =
             | Low -> Small
             | Medium -> Standard
             | High -> Standard
-          MinSamplesForMeans = 5 }
+          MinSamplesForMeans = 5
+          MinSamplesForCell = 5 }
 
     /// The hard filter. Collects every reason a model fails, not just the first.
     let eligible (policy: RoutingPolicy) (budget: BudgetState) (task: TaskSpec) (m: ModelEntry) : Result<unit, string list> =
@@ -197,11 +223,19 @@ module Router =
             | _ -> decimal task.EstTokensIn, decimal task.EstTokensOut
         (tokensIn * m.Price.InPerMTok + tokensOut * m.Price.OutPerMTok) / 1000000m
 
+    /// The counts the success draw trusts: the exact cell once it has MinSamplesForCell samples, otherwise the
+    /// model's counts for the role pooled across repos and sizes (which include the cell). None means no evidence.
+    /// Only pass rates pool: token means stay per cell in expectedCost, because size changes tokens a lot.
+    let successCounts (policy: RoutingPolicy) (stats: Stats) (task: TaskSpec) (m: ModelEntry) : Counts option =
+        match Map.tryFind (statsKey task m) stats with
+        | Some c when c.Samples >= policy.MinSamplesForCell -> Some c
+        | _ -> Stats.pool m.Id task.Role stats
+
     /// A Thompson draw of the model's pass rate: Beta over learned counts plus the model's prior.
-    /// An unknown key counts as no learned attempts, so only the prior speaks.
-    let successDraw (rng: Rng) (stats: Stats) (task: TaskSpec) (m: ModelEntry) : float =
+    /// A thin cell borrows the model's pooled counts for the role; with no counts at all, only the prior speaks.
+    let successDraw (policy: RoutingPolicy) (rng: Rng) (stats: Stats) (task: TaskSpec) (m: ModelEntry) : float =
         let s, f =
-            match Map.tryFind (statsKey task m) stats with
+            match successCounts policy stats task m with
             | Some c -> c.Successes, c.Failures
             | None -> 0.0, 0.0
         let ps, pf = m.Prior
@@ -248,7 +282,7 @@ module Router =
                 |> NoEligibleModel
             else
                 let score m =
-                    let p = max (successDraw rng stats task m) 1e-9
+                    let p = max (successDraw policy rng stats task m) 1e-9
                     float (expectedCost policy stats task m) / p
                 let picks =
                     eligibleModels

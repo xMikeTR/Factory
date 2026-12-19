@@ -95,6 +95,7 @@ let tests: (string * (unit -> unit)) list =
           equal Standard (policy.MinTier Medium) "medium"
           equal Standard (policy.MinTier High) "high"
           equal 5 policy.MinSamplesForMeans "min samples"
+          equal 5 policy.MinSamplesForCell "min samples per cell"
       "router: tier order is Small < Standard < Frontier", fun () ->
           check (Router.tierRank Small < Router.tierRank Standard) "small<standard"
           check (Router.tierRank Standard < Router.tierRank Frontier) "standard<frontier"
@@ -273,7 +274,7 @@ let tests: (string * (unit -> unit)) list =
           equal 18m (Router.expectedCost policy (Map [ key, counts 5 ]) task m) "at the threshold: 3 + 15"
       "router: a success draw with empty stats uses only the prior", fun () ->
           let m = { model "a" "claude" Standard [] 200000 allData with Prior = (45.0, 5.0) }
-          let draws = [ let rng = System.Random(3).NextDouble in for _ in 1..2000 -> Router.successDraw rng Map.empty task m ]
+          let draws = [ let rng = System.Random(3).NextDouble in for _ in 1..2000 -> Router.successDraw policy rng Map.empty task m ]
           // Beta(46, 6) has mean 46/52
           check (abs (List.average draws - 46.0 / 52.0) < 0.02) "mean follows the prior"
       "router: a model with a strong prior beats an equally priced model with the default prior", fun () ->
@@ -421,5 +422,51 @@ let tests: (string * (unit -> unit)) list =
           let ex r = (Router.taskSpec specConfig specHandover (specTask [ "a" ] 1 0) r 0 fams).ExcludeFamilies
           equal fams (ex Role.Reviewer) "reviewer"
           equal Set.empty (ex Role.Implementer) "implementer"
-          equal Set.empty (ex Role.Qa) "qa" ]
+          equal Set.empty (ex Role.Qa) "qa"
+      "router: pooling sums one model's counts for one role across repos and sizes, weighting token means", fun () ->
+          let k repo size = { Model = "a"; Role = Role.Implementer; Repo = repo; Size = size }
+          let c s f tin n = { Successes = s; Failures = f; MeanTokensIn = tin; MeanTokensOut = 0.0; Samples = n }
+          let stats =
+              Map [ k (Some "Api") S, c 3.0 1.0 1000.0 4
+                    k (Some "Ui") L, c 1.0 1.0 4000.0 2
+                    { Model = "b"; Role = Role.Implementer; Repo = None; Size = S }, c 9.0 0.0 0.0 9
+                    { Model = "a"; Role = Role.Reviewer; Repo = None; Size = S }, c 0.0 9.0 0.0 9 ]
+          match Stats.pool "a" Role.Implementer stats with
+          | Some p ->
+              equal 4.0 p.Successes "successes"
+              equal 2.0 p.Failures "failures"
+              equal 6 p.Samples "samples"
+              equal 2000.0 p.MeanTokensIn "(1000*4 + 4000*2) / 6"
+          | None -> failwith "expected pooled counts"
+          equal None (Stats.pool "a" Role.Qa stats) "no counts for the role"
+      "router: a thin cell borrows the pooled counts, a full cell uses its own", fun () ->
+          let m = model "a" "claude" Standard [] 200000 allData
+          let cell = { Model = "a"; Role = Role.Implementer; Repo = None; Size = M }
+          let other = { cell with Size = L }
+          let c s f n = { Successes = s; Failures = f; MeanTokensIn = 0.0; MeanTokensOut = 0.0; Samples = n }
+          let thin = Map [ cell, c 1.0 0.0 1; other, c 0.0 8.0 8 ]
+          equal (Some 1.0, Some 8.0)
+              (Router.successCounts policy thin task m |> Option.map (fun x -> x.Successes),
+               Router.successCounts policy thin task m |> Option.map (fun x -> x.Failures)) "thin: pooled 1 + 0, 0 + 8"
+          let full = Map [ cell, c 5.0 0.0 5; other, c 0.0 8.0 8 ]
+          equal (Some 5.0, Some 0.0)
+              (Router.successCounts policy full task m |> Option.map (fun x -> x.Successes),
+               Router.successCounts policy full task m |> Option.map (fun x -> x.Failures)) "full: the cell alone"
+          equal None (Router.successCounts policy Map.empty task m) "no evidence"
+      "router: a model that keeps failing at other sizes loses a size it has never seen", fun () ->
+          let good = model "good" "claude" Standard [] 200000 allData
+          let bad = model "bad" "gemini" Standard [] 200000 allData
+          let c s f n = { Successes = s; Failures = f; MeanTokensIn = 0.0; MeanTokensOut = 0.0; Samples = n }
+          // both have evidence only at size L; the task is size M, so without pooling both would draw from the prior
+          let stats =
+              Map [ { Model = "good"; Role = Role.Implementer; Repo = None; Size = L }, c 18.0 2.0 20
+                    { Model = "bad"; Role = Role.Implementer; Repo = None; Size = L }, c 2.0 18.0 20 ]
+          let wins =
+              [ for seed in 1..200 ->
+                    match Router.route policy (System.Random(seed).NextDouble) stats BudgetState.Ok task [ bad; good ] with
+                    | Routed(ladder, _) -> ladder.[Standard].Id
+                    | other -> failwith $"unexpected %A{other}" ]
+              |> List.filter ((=) "good")
+              |> List.length
+          check (wins >= 190) $"good won {wins} of 200" ]
 

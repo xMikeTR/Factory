@@ -130,7 +130,7 @@ let tests : (string * (unit -> unit)) list =
           let spec : TaskSpec =
               { TaskId = "T-new"; Role = Role.Implementer; Repo = None; Needs = Set.empty; Risk = Low; DataClass = Internal
                 Size = M; ContextTokens = 1000; EstTokensIn = 1000; EstTokensOut = 100; ExcludeFamilies = Set.empty }
-          let policy = { MinTier = (fun _ -> Small); MinSamplesForMeans = 5 }
+          let policy = { MinTier = (fun _ -> Small); MinSamplesForMeans = 5; MinSamplesForCell = 5 }
           let picks =
               [ for seed in 1..50 ->
                     match Router.route policy (Random(seed).NextDouble) stats BudgetState.Ok spec [ good; bad; std; top ] with
