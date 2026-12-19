@@ -22,7 +22,7 @@ public enum ModelProvider { Anthropic, OpenAICompatible, Vertex, ClaudeCode }
 /// OpenAI-compatible wire. Null (auto, the default) sends them to a model whose name says Claude, which caches only
 /// where asked; other models (Gemini, OpenAI) cache the prefix themselves. The Anthropic client always sends them.
 public sealed record GatewayOptions(ModelProvider Provider, Uri? Endpoint, string ApiKey, string FrontierModel, string StandardModel, string SmallModel,
-    bool? CacheControl = null, string? VertexProject = null, string? VertexRegion = null)
+    bool? CacheControl = null, string? VertexProject = null, string? VertexRegion = null, TimeSpan? Timeout = null)
 {
     /// Anthropic requires max_tokens on every request; the IChatClient default is too small for a whole file.
     public const int AnthropicMaxOutputTokens = 16_000;
@@ -58,10 +58,18 @@ public sealed record GatewayOptions(ModelProvider Provider, Uri? Endpoint, strin
             "on" => true,
             var other => throw new FactoryRejectedException("FACTORY_GATEWAY_CACHE_CONTROL is invalid", [$"'{other}' is not auto|on|off"]),
         };
+        // FACTORY_GATEWAY_TIMEOUT_SEC: per-call network timeout on the OpenAI-compatible wire; unset keeps the SDK's 100 s.
+        // Slow local models (Ollama on CPU) need more than that for a large prompt.
+        TimeSpan? timeout = Get("FACTORY_GATEWAY_TIMEOUT_SEC") switch
+        {
+            null => null,
+            var s when int.TryParse(s, out var n) && n > 0 => TimeSpan.FromSeconds(n),
+            var other => throw new FactoryRejectedException("FACTORY_GATEWAY_TIMEOUT_SEC is invalid", [$"'{other}' is not a whole number of seconds above 0"]),
+        };
         return new(provider, url is null ? null : new Uri(url), key,
             Get("FACTORY_MODEL_FRONTIER") ?? (anthropic ? "claude-opus-5-5" : "frontier"),
             Get("FACTORY_MODEL_STANDARD") ?? (anthropic ? "claude-sonnet-5-5" : "standard"),
-            Get("FACTORY_MODEL_SMALL") ?? (anthropic ? "claude-haiku-4-5" : "small"), cacheControl, project, region);
+            Get("FACTORY_MODEL_SMALL") ?? (anthropic ? "claude-haiku-4-5" : "small"), cacheControl, project, region, timeout);
     }
 
     public string ModelFor(ModelTier tier) =>
@@ -109,6 +117,7 @@ public sealed record GatewayOptions(ModelProvider Provider, Uri? Endpoint, strin
     private OpenAIClientOptions OpenAIOptions(string model)
     {
         var o = new OpenAIClientOptions { Endpoint = Endpoint ?? new Uri("http://localhost:4000/v1") };
+        if (Timeout is { } timeout) o.NetworkTimeout = timeout;
         if (CacheControl ?? model.Contains("claude", StringComparison.OrdinalIgnoreCase)) o.AddPolicy(new OpenAICacheControlPolicy(), System.ClientModel.Primitives.PipelinePosition.PerCall);
         return o;
     }
@@ -117,7 +126,7 @@ public sealed record GatewayOptions(ModelProvider Provider, Uri? Endpoint, strin
     private bool PrintMembers(System.Text.StringBuilder b)
     {
         b.Append($"Provider = {Provider}, Endpoint = {Endpoint?.ToString() ?? "(default)"}, ApiKey = <redacted>, VertexProject = {VertexProject}, VertexRegion = {VertexRegion}, ");
-        b.Append($"FrontierModel = {FrontierModel}, StandardModel = {StandardModel}, SmallModel = {SmallModel}, CacheControl = {CacheControl}");
+        b.Append($"FrontierModel = {FrontierModel}, StandardModel = {StandardModel}, SmallModel = {SmallModel}, CacheControl = {CacheControl}, Timeout = {Timeout}");
         return true;
     }
 }

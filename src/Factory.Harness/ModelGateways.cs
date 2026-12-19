@@ -16,7 +16,7 @@ namespace Factory.Harness;
 public sealed record ModelGateways(GatewayOptions Implementer, GatewayOptions Reviewer, Independence ReviewerIndependence)
 {
     private static readonly string[] Settings =
-        ["PROVIDER", "VERTEX_PROJECT", "VERTEX_REGION", "GATEWAY_URL", "GATEWAY_KEY", "MODEL_FRONTIER", "MODEL_STANDARD", "MODEL_SMALL", "MODEL_FAMILY"];
+        ["PROVIDER", "VERTEX_PROJECT", "VERTEX_REGION", "GATEWAY_URL", "GATEWAY_KEY", "MODEL_FRONTIER", "MODEL_STANDARD", "MODEL_SMALL", "MODEL_FAMILY", "GATEWAY_TIMEOUT_SEC"];
 
     public static ModelGateways FromEnvironment() =>
         FromEnvironment(Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()

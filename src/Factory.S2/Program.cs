@@ -13,7 +13,7 @@ using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
 using static Factory.S2.ServiceWiring;
 
-// factory-s2 setup [--provider p --project x --region r --gateway-url u --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]   the setup wizard: writes ~/.config/factory/factory.json (FACTORY_CONFIG), never a secret, no model call unless you answer yes to the test
+// factory-s2 setup [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]   the setup wizard: writes ~/.config/factory/factory.json (FACTORY_CONFIG), never a secret, no model call unless you answer yes to the test
 // factory-s2 config show | set <NAME> <value> | unset <NAME>   the config file's FACTORY_* values, with their source (env / file / default)
 // factory-s2 doctor   checks the effective configuration and the tools a run needs; one line per problem with its fix; exit 0 fine, 1 problems; no model call
 // factory-s2 validate --handover h.json --plan plan.json      deterministic, no agents, no git
