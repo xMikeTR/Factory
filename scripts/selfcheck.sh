@@ -190,10 +190,10 @@ warnings_file="$work/warnings.jsonl"; : > "$warnings_file"; designc_commit=""; d
 # Same limits, user and mounts as the factory's own sandbox (DockerSandbox.LimitArgs / BaseEnv).
 user="$(id -u):$(id -g)"
 cargs=(--init --cap-drop ALL --security-opt no-new-privileges --user "$user" --tmpfs /tmp:exec,mode=1777
-       -v "$tree:$tree" -v "$nuget_cache:/nuget" -w "$tree"
+       -v "$tree:$tree" -w "$tree"
        -e HOME=/tmp/home -e DOTNET_CLI_HOME=/tmp/home -e NUGET_PACKAGES=/nuget -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1)
 if [ "$local_run" = 0 ]; then
-  "$engine" run -d --rm --name "$cname" --network none "${cargs[@]}" "$image" sleep infinity >/dev/null \
+  "$engine" run -d --rm --name "$cname" --network none -v "$nuget_cache:/nuget:ro" "${cargs[@]}" "$image" sleep infinity >/dev/null \
     || { echo "selfcheck: could not start the container from $image" >&2; exit 2; }
 fi
 
@@ -202,7 +202,7 @@ run_in() {
   if [ "$local_run" = 1 ]; then (cd "$tree" && timeout "$2" bash -c "$3"); return; fi
   if [ "$1" = restore ]; then
     # The one window with network: its own short-lived container on the bridge. The stage container never leaves `none`.
-    "$engine" run --rm --name "$cname-restore" --network bridge "${cargs[@]}" "$image" timeout -k 5 "$2" bash -c "$3"
+    "$engine" run --rm --name "$cname-restore" --network bridge -v "$nuget_cache:/nuget" "${cargs[@]}" "$image" timeout -k 5 "$2" bash -c "$3"
   else
     "$engine" exec -w "$tree" "$cname" timeout -k 5 "$2" bash -c "$3"
   fi
@@ -221,7 +221,7 @@ PY
 }
 
 # Restore, then no network. Nothing is run if it fails: there is nothing to check against.
-restore_cmd='dotnet restore Factory.sln --configfile /etc/factory/nuget.config -p:RestoreSources=https://api.nuget.org/v3/index.json -p:RestoreAdditionalProjectSources= -p:ImportProjectExtensionProps=false -p:ImportProjectExtensionTargets=false'
+restore_cmd='dotnet restore Factory.sln --locked-mode --configfile /etc/factory/nuget.config -p:RestoreSources=https://api.nuget.org/v3/index.json -p:RestoreAdditionalProjectSources= -p:ImportProjectExtensionProps=false -p:ImportProjectExtensionTargets=false'
 [ -n "${SELFCHECK_CMD_RESTORE+x}" ] && restore_cmd="$SELFCHECK_CMD_RESTORE"
 if [ "$local_run" = 0 ] && [ -n "$restore_cmd" ]; then
   echo "selfcheck: restore (network: bridge)" >&2

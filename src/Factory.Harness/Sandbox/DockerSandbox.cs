@@ -199,9 +199,9 @@ public sealed class DockerSandbox : ICommandSandbox
         return r with { Output = output };
     }
 
-    /// `docker run` for the team container: no network (or the QA one), the worktree and the NuGet cache, never the login.
+    /// `docker run` for the team container: no network (or the QA one), the worktree and the NuGet cache (read-only), never the login.
     public static IReadOnlyList<string> TeamArgs(string name, string user, string worktree, DockerSandboxOptions o) =>
-        [.. new[] { "run", "-d", "--rm", "--name", name, "--network", o.Network ?? "none" }, .. LimitArgs(o, user, worktree, o.NuGetCacheDir), o.Image, "sleep", "infinity"];
+        [.. new[] { "run", "-d", "--rm", "--name", name, "--network", o.Network ?? "none" }, .. LimitArgs(o, user, worktree, o.NuGetCacheDir, readOnlyCache: true), o.Image, "sleep", "infinity"];
 
     /// `docker run` for a restore container, on the bridge. Only with `withLogin` does it get the person's npmrc, read-only, at NpmFeed.MountPath
     /// (and then not the NuGet cache); the file's content is never an argument or an environment variable.
@@ -219,12 +219,14 @@ public sealed class DockerSandbox : ICommandSandbox
     }
 
     /// Limits, user and mounts shared by the team container and the restore containers.
-    private static string[] LimitArgs(DockerSandboxOptions o, string user, string worktree, string? nugetDir) =>
+    /// The shared NuGet cache is read-write only in a restore container (packages come from nuget.org, hash-checked). The team
+    /// container runs agent code, so it gets the cache read-only: nothing an agent does can plant a file a later run trusts.
+    private static string[] LimitArgs(DockerSandboxOptions o, string user, string worktree, string? nugetDir, bool readOnlyCache = false) =>
     [
         "--memory", o.Memory, "--cpus", o.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
         "--pids-limit", o.Pids.ToString(), "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
         .. ContainerUsers.Args(user), "--tmpfs", "/tmp:exec,mode=1777",
-        "-v", $"{worktree}:{o.PathMap.ToSandbox(worktree, worktree)}", .. (nugetDir is null ? [] : new[] { "-v", $"{nugetDir}:/nuget" }), "-w", o.PathMap.ToSandbox(worktree, worktree),
+        "-v", $"{worktree}:{o.PathMap.ToSandbox(worktree, worktree)}", .. (nugetDir is null ? [] : new[] { "-v", $"{nugetDir}:/nuget{(readOnlyCache ? ":ro" : "")}" }), "-w", o.PathMap.ToSandbox(worktree, worktree),
     ];
 
     private IEnumerable<KeyValuePair<string, string>> BaseEnv() => BaseEnv(_nuget);

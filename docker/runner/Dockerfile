@@ -1,11 +1,12 @@
 # factory-s2-runner: where agent and verify commands run (DockerSandbox).
+# Base images are pinned by digest (tag kept so the version reads). To bump one, see docs/image-digests.md.
 # .NET 9 SDK, the P toolchain (decision checks), a JDK and PObserve (`pobserve-check`, logs
 # against P specs). No secrets are baked in or passed at run time; the container runs as the
 # host user with --network none apart from the restore window.
 # Build with build.sh: it passes tools/pobserve-parser as the `pobserve-parser` build context.
 
 # The PObserve CLI is not published; build it from P at a pinned commit.
-FROM docker.io/library/gradle:8.5-jdk17 AS pobserve
+FROM docker.io/library/gradle:8.5-jdk17@sha256:7704366590930c03de7e514008ba3d7b7031b92591bd5a74fae79c16f3a17726 AS pobserve
 ARG P_COMMIT=260da928f67569ca7a8c0039a02d0bad7cde6096
 RUN git clone --filter=blob:none --no-checkout https://github.com/p-org/P.git /src \
  && git -C /src sparse-checkout set Src/PObserve/PObserve \
@@ -14,7 +15,7 @@ WORKDIR /src/Src/PObserve/PObserve
 RUN gradle shadowJar -x check --no-daemon --quiet \
  && cp build/libs/PObserve-*.jar /PObserve.jar
 
-FROM mcr.microsoft.com/dotnet/sdk:9.0
+FROM mcr.microsoft.com/dotnet/sdk:9.0@sha256:1dfdb27e9c2c345cb598925ccf6b13719ecfebea8467bd4745c23a3c108cdf84
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openjdk-17-jdk-headless procps python3 python3-venv \
@@ -57,7 +58,7 @@ RUN mkdir -p /etc/factory && printf '%s\n' '<?xml version="1.0" encoding="utf-8"
 # Node for TypeScript targets (strand 5): `npm ci --ignore-scripts` runs in the restore window only, against
 # the registry fixed below (RestoreGate passes --userconfig); eslint measures complexity; dependency-cruiser reads TS imports for quality.forbid; Playwright's browsers
 # are baked in at one version, so QA runs offline and a repo's @playwright/test must match it.
-COPY --from=docker.io/library/node:22-bookworm-slim /usr/local/ /usr/local/
+COPY --from=docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e /usr/local/ /usr/local/
 ARG PLAYWRIGHT_VERSION=1.49.1
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN npm install -g eslint@9 dependency-cruiser@16 typescript@5 playwright@${PLAYWRIGHT_VERSION} \
