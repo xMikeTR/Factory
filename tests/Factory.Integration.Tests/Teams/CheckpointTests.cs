@@ -121,6 +121,56 @@ public class CheckpointTests
         Assert.Empty(b.H.Rows(LedgerKinds.Checkpoint));
     }
 
+    private static async Task PassGatesAsync(Built b)
+    {
+        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u1", 1, Db), [Plan1(b.H, "T-001")]));
+        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u2", 2, Api), [Plan1(b.H, "T-002")]));
+    }
+
+    [Fact]
+    public async Task A_reapproved_resume_keeps_the_stored_plan_restamped_with_the_new_digest_and_re_plans_nothing()
+    {
+        var b = await BuildAsync("test -f src/Fares.Api/second.txt");
+        using var _ = b.H;
+        await PassGatesAsync(b);
+        var copy = b.H.Services.Settings.HandoverCopyPath(Run);
+        var oldDigest = b.H.Handover.Digest;
+        await File.WriteAllTextAsync(copy, (await File.ReadAllTextAsync(copy)).Replace(oldDigest, "digest-of-S2"));
+        var planBefore = await File.ReadAllTextAsync(b.H.Services.Settings.PlanPath(Run));
+
+        var end = await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: new string('a', 40)), default);
+
+        Assert.Null(end); // goes on: no planner call, built tasks keep their ids
+        var plan = await File.ReadAllTextAsync(b.H.Services.Settings.PlanPath(Run));
+        Assert.Contains("digest-of-S2", plan);
+        Assert.Equal(planBefore.Replace(oldDigest, "digest-of-S2"), plan);
+        Assert.Empty(b.H.Rows(LedgerKinds.Plan)); // nothing drafted
+        using var doc = JsonDocument.Parse(Assert.Single(b.H.Rows(LedgerKinds.RegistryReapproved)).Payload!);
+        Assert.Equal(oldDigest, doc.RootElement.GetProperty("planDigestFrom").GetString());
+        Assert.Equal("digest-of-S2", doc.RootElement.GetProperty("planDigestTo").GetString());
+        b.H.Services.LoadValidatedPlan(Run); // valid against the S2 handover
+    }
+
+    [Fact]
+    public async Task A_reapproved_resume_where_a_built_tasks_element_was_removed_parks_naming_the_task()
+    {
+        var b = await BuildAsync("test -f src/Fares.Api/second.txt");
+        using var _ = b.H;
+        await PassGatesAsync(b);
+        var planPath = b.H.Services.Settings.PlanPath(Run);
+        var before = (await File.ReadAllTextAsync(planPath)).Replace(Db, "Fares Platform/Removed Thing");
+        await File.WriteAllTextAsync(planPath, before);
+
+        var end = await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: new string('a', 40)), default);
+
+        Assert.Equal("checkpoint", end!.Status);
+        Assert.Contains("the design change needs a re-plan: task T-001 (element Fares Platform/Removed Thing is no longer in the design) no longer map", end.Detail);
+        Assert.Contains("Next: fix the design on change/orders-module", end.Detail);
+        Assert.Equal(before, await File.ReadAllTextAsync(planPath)); // left as it was
+        Assert.Equal("replan", Assert.Single(b.H.Rows(LedgerKinds.Checkpoint)).Outcome);
+        Assert.Empty(b.H.Rows(LedgerKinds.Verify)); // no full check ran
+    }
+
     [Fact]
     public async Task A_resume_under_the_same_head_runs_no_full_check_and_records_no_reapproval()
     {

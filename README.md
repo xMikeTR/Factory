@@ -616,6 +616,7 @@ and the message names the missing relationship `From → To`.
   is re-read from it, a `registry_reapproved {from, to}` row is written and the full check of every built unit runs before
   the next unit (a failure is another checkpoint). If the registry's main has moved past the approved commit (before the
   code PR opens, and on resume) the run ends as `checkpoint_drift`, naming the new commits on main.
+  The stored plan is kept on a re-approved resume (built tasks are never re-planned): it is re-stamped with the new handover digest and the digests go in the `registry_reapproved` row; a task whose element the design dropped, or any validator error, ends the run as a `checkpoint` ("the design change needs a re-plan: ...").
 - **`handover.json`** (`schemas/handover.schema.json`):
   - each element needs `codeAreas` and `risk`, which means `d.code` and `d.risk` on the elements
     in the model;

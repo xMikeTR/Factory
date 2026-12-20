@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Factory.Core;
 using Factory.Harness;
 
 namespace Factory.S2;
@@ -37,14 +39,44 @@ public static class Checkpoint
         if (drift.Count > 0) return await EndAsync(svc, runId, DriftStatus, "drift", approved.Change, DriftMessage(runId, approved.Change, drift), commits: drift, ct: ct);
         if (approved.ReapprovedFrom is not { } from) return null;
 
+        // The stored plan stays: built units are never re-planned or rebuilt. It is re-stamped with S2's handover when it still fits it.
+        var (planProblem, digestFrom, digestTo) = await RebasePlanAsync(svc, runId, ct);
         await svc.LogAsync(runId, "registry_approved", LedgerKinds.RegistryReapproved, outcome: "reapproved",
-            payload: JsonSerializer.Serialize(new { change = approved.Change, pr = approved.Pr, from, to = approved.Commit }), ct: ct);
+            payload: JsonSerializer.Serialize(new { change = approved.Change, pr = approved.Pr, from, to = approved.Commit, planDigestFrom = digestFrom, planDigestTo = digestTo }), ct: ct);
+        if (planProblem is not null)
+            return await EndAsync(svc, runId, Status, "replan", approved.Change, PlanMessage(runId, approved.Change, planProblem), ct: ct);
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         var integration = git.IntegrationPath(runId);
         if (!Directory.Exists(integration)) return null; // nothing built yet: the next unit is the first
         var failed = (await Executors.IntegrationVerifyExecutor.RunFullCheckAsync(svc, runId, integration, ct)).Where(o => o.ExitCode != 0).ToList();
         return failed.Count == 0 ? null
             : await EndAsync(svc, runId, Status, "full_check", approved.Change, FullCheckMessage(runId, approved.Change, approved.Commit, Teams.Briefs.Failures(failed)), ct: ct);
+    }
+
+    public static string PlanMessage(string runId, string change, string problem) =>
+        $"the design change needs a re-plan: {problem}. Built units are not rebuilt. Next: {NextStep(runId, change)}, or re-plan the changed tasks";
+
+    /// Checks the stored plan against the re-approved handover by structure and re-stamps it with the new id and digest. Null problem when
+    /// it still fits; otherwise the tasks that no longer map (an element the design dropped) or the validator's errors, and the plan is left as it was.
+    internal static async Task<(string? Problem, string? From, string? To)> RebasePlanAsync(FactoryServices svc, string runId, CancellationToken ct)
+    {
+        var path = svc.Settings.PlanPath(runId);
+        if (!File.Exists(path)) return (null, null, null);
+        var handover = svc.LoadHandover(runId);
+        var plan = JsonNode.Parse(await File.ReadAllTextAsync(path, ct))!;
+        var elements = handover.Elements.Select(e => e.Id.Value).ToHashSet();
+        var gone = (plan["tasks"]?.AsArray() ?? []).Select(t => (Id: t?["id"]?.ToString() ?? "?",
+                Missing: (t?["elements"]?.AsArray() ?? []).Select(e => e?.ToString() ?? "").Where(e => !elements.Contains(e)).ToList()))
+            .Where(t => t.Missing.Count > 0).ToList();
+        if (gone.Count > 0)
+            return ($"task {string.Join(", ", gone.Select(t => $"{t.Id} (element {string.Join(", ", t.Missing)} is no longer in the design)"))} no longer map", null, null);
+        var from = plan["handover"]?["digest"]?.ToString();
+        plan["handover"] = new JsonObject { ["id"] = handover.Id, ["digest"] = handover.Digest };
+        var json = plan.ToJsonString();
+        var validation = Core.Core.ValidatePlan(handover, json, svc.Settings.RepoNames);
+        if (!validation.IsValid) return ($"the stored plan no longer fits it ({string.Join("; ", validation.Errors)})", from, handover.Digest);
+        await File.WriteAllTextAsync(path, json, ct);
+        return (null, from, handover.Digest);
     }
 
     private static async Task<RunFinished> EndAsync(FactoryServices svc, string runId, string status, string kind, string change, string message, IReadOnlyList<string>? commits = null, CancellationToken ct = default)
