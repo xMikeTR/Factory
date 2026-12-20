@@ -77,7 +77,7 @@ public class AzCliPullRequestsTests : IDisposable
     [Fact]
     public async Task Auto_merge_sets_auto_complete_with_squash_on_the_pr_id()
     {
-        await Az().EnableAutoMergeAsync(Url, default);
+        await Az().EnableAutoMergeAsync(Url, "abc", default);
         Assert.Equal(["repos", "pr", "update", "--id", "42", "--auto-complete", "true", "--squash", "true"], Calls().Single());
     }
 

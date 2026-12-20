@@ -18,7 +18,7 @@ public sealed class SplitMergeTests
             Opened.Add((head, baseBranch, title, body));
             return Task.FromResult($"https://host/{name}/pull/1");
         }
-        public Task EnableAutoMergeAsync(string url, CancellationToken ct) { AutoMerges++; return Task.CompletedTask; }
+        public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) { AutoMerges++; return Task.CompletedTask; }
     }
 
     [Fact]
