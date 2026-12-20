@@ -182,6 +182,16 @@ public class ConfigCommandTests : SetupTestBase
 public class DoctorTests : SetupTestBase
 {
     [Fact]
+    public async Task Doctor_names_the_pobserve_logs_folder_in_use()
+    {
+        var (_, o, _) = await Run("doctor", "");
+        Assert.Contains("PObserve logs folder: artifacts/test-logs", o);
+        Env["FACTORY_POBSERVE_LOGS"] = "out/logs";
+        var (_, o2, _) = await Run("doctor", "");
+        Assert.Contains("PObserve logs folder: out/logs", o2);
+    }
+
+    [Fact]
     public async Task A_vertex_setup_with_no_project_says_what_to_run()
     {
         Env["FACTORY_PROVIDER"] = "vertex";
@@ -276,6 +286,17 @@ public class DoctorTests : SetupTestBase
 
 public class SetupWizardTests : SetupTestBase
 {
+    [Fact]
+    public async Task The_pobserve_section_shows_the_default_and_pins_only_a_different_folder()
+    {
+        var (exit, o, _) = await Run("setup", "\n", "--section", "pobserve");
+        Assert.Equal(0, exit);
+        Assert.Contains("[artifacts/test-logs]", o);
+        Assert.DoesNotContain("FACTORY_POBSERVE_LOGS", Saved().Env.Keys);
+        Assert.Equal(0, (await Run("setup", "", "--section", "pobserve", "--pobserve-logs", "out/logs", "--yes")).Exit);
+        Assert.Equal("out/logs", Saved().Env["FACTORY_POBSERVE_LOGS"]);
+    }
+
     [Fact]
     public async Task Vertex_with_adc_accepts_every_default_and_writes_the_expected_file()
     {
@@ -440,7 +461,7 @@ public class SetupSectionTests : SetupTestBase
         Assert.Equal("off", Saved().Env["FACTORY_CONTRACTS"]);
         var (bad, _, e) = await Run("setup", "", "--section", "nope");
         Assert.Equal(2, bad);
-        Assert.Contains("models|sandbox|contracts|langfuse", e);
+        Assert.Contains("models|sandbox|contracts|pobserve|langfuse", e);
     }
 
     [Fact]

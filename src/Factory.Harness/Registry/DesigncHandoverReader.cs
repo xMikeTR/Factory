@@ -82,6 +82,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var propertyTests = PropertyTests(manifest, elements, errors);
         var (change, units) = Change(manifest, errors);
         var (uiUnchecked, uiRequired) = UiContractGaps(manifest, errors);
+        var pobserve = PObserve(manifest, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -125,7 +126,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             change is null ? FSharpOption<string>.None : FSharpOption<string>.Some(change),
             Core.ToList(units),
             Core.ToList(uiUnchecked),
-            uiRequired);
+            uiRequired,
+            Core.ToList(pobserve));
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
     }
@@ -451,6 +453,22 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             tests.Add(new PropertyTest(element, property, operation, string.IsNullOrEmpty(key) ? FSharpOption<string>.None : FSharpOption<string>.Some(key)));
         }
         return tests;
+    }
+
+    /// `pobserve` (designc docs/p-conformance.md): `[{spec, events, elements}]`, the P spec monitors the run's logs must satisfy, absent when empty.
+    /// A spec name is a plain P identifier because it is put on a command line.
+    private static List<PObserveSpec> PObserve(Dictionary<string, object?> manifest, List<string> errors)
+    {
+        var specs = new List<PObserveSpec>();
+        foreach (var entry in List(manifest, "pobserve").OfType<Dictionary<object, object?>>())
+        {
+            var spec = entry.GetValueOrDefault("spec")?.ToString();
+            if (spec is null || !Regex.IsMatch(spec, @"^[A-Za-z_]\w*$")) { errors.Add($"handover.yaml: pobserve spec '{spec}' is not a P identifier"); continue; }
+            if (specs.Any(s => s.Spec == spec)) { errors.Add($"handover.yaml: pobserve spec '{spec}' is listed twice"); continue; }
+            List<string> Names(string key) => (entry.GetValueOrDefault(key) as List<object?> ?? []).Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToList();
+            specs.Add(new PObserveSpec(spec, Core.ToList(Names("events")), Core.ToList(Names("elements"))));
+        }
+        return specs;
     }
 
     /// `references`: `[{key, kind}]` or `[{key, kind, map}]`, no machine paths. A key is a plain name and appears once.

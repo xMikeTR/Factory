@@ -249,8 +249,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
             await svc.LogAsync(msg.RunId, "integration_verify", LedgerKinds.Verify, outcome: "no_suite",
                 payload: JsonSerializer.Serialize(new { reason = "no integration.testCommand and no test project in the repo" }), ct: cancellationToken);
 
-        if (s.PObserveCommand is { } pobserve)
-            outcomes.Add(await svc.Verify.RunCommandAsync(msg.RunId, "PObserve", pobserve, integration, timeout, cancellationToken));
+        outcomes.AddRange(await PObserveRun.RunAsync(svc, msg.RunId, svc.LoadHandover(msg.RunId), integration, timeout, cancellationToken));
 
         if (!frozen.IsEmpty)
             outcomes.Add(await AcceptanceAsync(msg.RunId, integration, cancellationToken));

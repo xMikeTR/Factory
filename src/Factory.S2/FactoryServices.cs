@@ -55,6 +55,8 @@ public sealed record FactorySettings(
     /// Renders each element in each state and breakpoint and writes PNGs to $FACTORY_SCREENSHOT_DIR for one human
     /// review at freeze (FACTORY_SCREENSHOT_CMD); null is off. Never a gate.
     string? ScreenshotCommand = null,
+    /// Where the integration tests leave their logs, relative to the worktree, for `pobserve-check` (FACTORY_POBSERVE_LOGS).
+    string PObserveLogs = "artifacts/test-logs",
     /// Read-only references by handover key, each bound to an absolute folder outside the repo by `--reference key=path`
     /// (validated against the handover before a run starts); null or empty is none.
     IReadOnlyDictionary<string, string>? References = null,
@@ -114,7 +116,8 @@ public sealed record FactorySettings(
         CodegenHandWritten: CodegenPolicyFile.Load(Path.GetFullPath(repo)).HandWritten,
         TokenLintCommand: Environment.GetEnvironmentVariable("FACTORY_TOKEN_LINT_CMD"),
         PlaywrightCli: Environment.GetEnvironmentVariable("FACTORY_PLAYWRIGHT_CLI") != "0",
-        ScreenshotCommand: Environment.GetEnvironmentVariable("FACTORY_SCREENSHOT_CMD"));
+        ScreenshotCommand: Environment.GetEnvironmentVariable("FACTORY_SCREENSHOT_CMD"),
+        PObserveLogs: Env("FACTORY_POBSERVE_LOGS", Factory.S2.Verify.PObserveRun.DefaultLogs));
 
     /// Which browser tool the implementer had, for the CLI-vs-MCP comparison: FACTORY_BROWSER_TOOL (cli | mcp), else cli when
     /// the CLI self-check is on, else none. Logged with every acting turn.

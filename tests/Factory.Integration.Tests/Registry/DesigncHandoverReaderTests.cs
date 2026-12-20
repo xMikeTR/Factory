@@ -44,6 +44,24 @@ public class DesigncHandoverReaderTests
         Assert.Equal(h.PropertyTests, back.PropertyTests);
     }
 
+    /// `pobserve: [{spec, events, elements}]` is one flow line (designc docs/p-conformance.md); an old handover has none and reads as before.
+    [Fact]
+    public async Task A_pobserve_line_is_read_round_trips_and_an_old_handover_has_none()
+    {
+        Assert.Empty((await Load(FixtureCopy())).PObserve);
+        var h = await Load(await WithPropertyTests("pobserve: [{\"spec\":\"NoLostUpdate\",\"events\":[\"eCommitted\"],\"elements\":[\"Fares Platform/Bookings DB\"]},{\"spec\":\"AuditOrder\",\"events\":[],\"elements\":[]}]"));
+        Assert.Equal([("NoLostUpdate", ["eCommitted"], ["Fares Platform/Bookings DB"]), ("AuditOrder", [], [])],
+            h.PObserve.Select(p => (p.Spec, p.Events.ToArray(), p.Elements.ToArray())));
+        Assert.Equal(h.PObserve, Core.Core.ParseHandover(Core.Core.HandoverJson(h)).PObserve);
+        Assert.DoesNotContain("pobserve", Core.Core.HandoverJson(await Load(FixtureCopy())));
+    }
+
+    [Theory]
+    [InlineData("pobserve: [{\"spec\":\"No Lost; rm\",\"events\":[]}]")]
+    [InlineData("pobserve: [{\"spec\":\"A\"},{\"spec\":\"A\"}]")]
+    public async Task A_pobserve_spec_that_is_not_a_p_identifier_or_is_listed_twice_is_refused(string line) =>
+        await Assert.ThrowsAsync<FactoryRejectedException>(async () => await Load(await WithPropertyTests(line)));
+
     [Fact]
     public async Task A_property_test_for_an_unknown_element_or_a_bad_key_is_refused()
     {

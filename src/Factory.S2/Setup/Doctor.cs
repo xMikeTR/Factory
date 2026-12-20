@@ -1,6 +1,7 @@
 using Factory.Core;
 using Factory.Harness;
 using Factory.Harness.Sandbox;
+using Factory.S2.Verify;
 
 namespace Factory.S2.Setup;
 
@@ -113,6 +114,9 @@ public static class Doctor
         var contracts = Get("FACTORY_CONTRACTS");
         if (contracts.Length > 0 && SettingsCatalog.Refusal("FACTORY_CONTRACTS", contracts) is { } contractsWhy)
             Problem(contractsWhy, "factory-s2 config set FACTORY_CONTRACTS warn");
+
+        var pobserveLogs = Get("FACTORY_POBSERVE_LOGS") is { Length: > 0 } pl ? pl : PObserveRun.DefaultLogs;
+        Note($"PObserve logs folder: {pobserveLogs} (inside each run's worktree, so it is checked at the run)");
 
         if (Get("LANGFUSE_HOST").Length > 0 && Get("OTEL_EXPORTER_OTLP_ENDPOINT").Length == 0)
         {

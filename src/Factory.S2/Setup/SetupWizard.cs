@@ -1,9 +1,10 @@
 using Factory.Harness.Sandbox;
+using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
 
 namespace Factory.S2.Setup;
 
-/// `factory-s2 setup [--section models|sandbox|contracts|langfuse|npm] [--sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
+/// `factory-s2 setup [--section models|sandbox|contracts|pobserve|langfuse|npm] [--sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --pobserve-logs <folder> --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
 /// One question at a time, each with a detected default (Enter accepts it); a flag answers its question. It shows the change as a diff against the
 /// current file and asks before writing. It writes only FACTORY_* values that are not secrets, and makes no model call unless asked to test.
 /// `setup profile <name>` saves a run profile for `features` (SetupProfile).
@@ -36,8 +37,8 @@ public static class SetupWizard
 
         o.WriteLine($"factory-s2 setup: writes {ctx.ConfigPath} (no secrets, no model call). Enter accepts the [default].");
         var section = flags.GetValueOrDefault("section") ?? "all";
-        if (section is not ("all" or "models" or "sandbox" or "contracts" or "langfuse" or "npm"))
-            throw new ArgumentException("--section must be models|sandbox|contracts|langfuse|npm");
+        if (section is not ("all" or "models" or "sandbox" or "contracts" or "pobserve" or "langfuse" or "npm"))
+            throw new ArgumentException("--section must be models|sandbox|contracts|pobserve|langfuse|npm");
         var want = new Dictionary<string, string?>();
         var secretHints = new List<(string Name, string Line)>();
         var runModels = section is "all" or "models";
@@ -164,6 +165,13 @@ public static class SetupWizard
             var contracts = Answer("contracts", "Agents without a compiled contract (warn | require | off)", Cur("FACTORY_CONTRACTS") is { Length: > 0 } cc ? cc : "warn",
                 v => v is "warn" or "require" or "off" ? null : "answer warn, require or off");
             want["FACTORY_CONTRACTS"] = contracts == "warn" ? null : contracts;
+        }
+        // asked for only when named (--section pobserve or --pobserve-logs), like npm, so the default walk-through keeps its questions
+        if (section == "pobserve" || flags.ContainsKey("pobserve-logs"))
+        {
+            var logs = Answer("pobserve-logs", "Folder of the PObserve event logs, in the worktree", Cur("FACTORY_POBSERVE_LOGS") is { Length: > 0 } pl ? pl : PObserveRun.DefaultLogs,
+                v => v.Trim().Length > 0 ? null : "a folder is required");
+            want["FACTORY_POBSERVE_LOGS"] = logs == PObserveRun.DefaultLogs ? null : logs;
         }
         if (Wants("langfuse", "Langfuse tracing", "langfuse-host", "capture-content"))
         {
