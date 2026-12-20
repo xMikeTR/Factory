@@ -189,7 +189,9 @@ public class DesigncHandoverReaderTests
         var check = Assert.Single(d.Checks);
         Assert.Equal(("p", "p check -tc tcOptimistic"), (check.Kind, check.Run));
 
-        Assert.Equal(["registry/**", ".github/**", "scripts/verify/**"], h.ProtectedPaths.Select(p => p.Value));
+        Assert.Equal(["registry/**", ".github/**", "scripts/verify/**"], h.ProtectedPaths.Select(p => p.Value).Take(3));
+        Assert.Contains(".github/workflows/**", h.ProtectedPaths.Select(p => p.Value)); // built in, not listed by the handover
+        Assert.Contains("Jenkinsfile", h.ProtectedPaths.Select(p => p.Value));
         Assert.Equal(["eCommitted"], h.EventVocabulary);
 
         // Only relationships between elements that own code are kept (the person and the external vendor do not).

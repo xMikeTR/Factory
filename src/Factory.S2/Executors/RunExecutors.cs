@@ -660,11 +660,14 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 await context.SendMessageAsync(new RunFinished(runId, "merge_blocked", string.Join("\n", blocks)), cancellationToken: cancellationToken);
                 break;
             case MergeAction.AwaitApproval approval when github is not null:
-                var a = Core.Approvals(approval.tier, approval.approvers, comments);
+                // An approval names the commit it was given for: the integration branch head, which is what the PR carries.
+                var head = await svc.Git.HeadAsync(svc.Git.IntegrationPath(runId), cancellationToken);
+                var a = Core.Approvals(approval.tier, approval.approvers, head, comments);
                 if (!a.Approved)
                 {
+                    var stale = a.Stale > 0 ? $"; {a.Stale} earlier /approve named another commit, so it no longer counts" : "";
                     await context.SendMessageAsync(new RunFinished(runId, "parked",
-                        $"awaiting_approval {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)})"), cancellationToken: cancellationToken);
+                        $"awaiting_approval {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)}{stale}). Comment on the PR: {Core.ApproveLine(head)}"), cancellationToken: cancellationToken);
                     break;
                 }
                 await github.MergeAsync(url, cancellationToken);

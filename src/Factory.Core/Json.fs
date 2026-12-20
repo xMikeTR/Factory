@@ -155,7 +155,7 @@ module Json =
               Digest = str "$" o "digest"
               Elements = collect (arr "$" o "elements") decodeElement
               Decisions = collect (arr "$" o "decisions") decodeDecision
-              ProtectedPaths = strs "$" o "protectedPaths" |> List.map (pattern "$.protectedPaths")
+              ProtectedPaths = strs "$" o "protectedPaths" |> List.map (pattern "$.protectedPaths") |> PathPattern.withBuiltIn
               EventVocabulary = strs "$" o "eventVocabulary"
               Relationships =
                 collect (arr "$" o "relationships") (fun p n ->

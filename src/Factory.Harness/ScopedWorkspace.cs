@@ -75,7 +75,7 @@ public sealed record OptionArg(
 public sealed class ScopedWorkspace(
     string root,
     IReadOnlyList<PathPattern> writes,
-    IReadOnlyList<PathPattern> protectedPaths,
+    IReadOnlyList<PathPattern> handoverProtectedPaths,
     IReadOnlyList<string> commandAllowList,
     TurnSignals signals,
     ICommandSandbox? sandbox = null,
@@ -84,6 +84,8 @@ public sealed class ScopedWorkspace(
     TimeSpan? commandCap = null,
     Factory.Harness.Registry.ReferenceMapSource? referenceMaps = null)
 {
+    // The Factory's own CI/pipeline deny list always applies; the handover can only add to it.
+    private readonly IReadOnlyList<PathPattern> protectedPaths = Core.WithBuiltInProtected(handoverProtectedPaths).ToList();
     private readonly string _root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
     private const int MaxReadChars = 200_000;
 
