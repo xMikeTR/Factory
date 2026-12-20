@@ -104,6 +104,13 @@ type UiText = { Path: string; Sha256: string; Text: string }
 /// A holdout acceptance case, named by hash only (handover `ui.json` `holdout_cases`). The case itself never reaches the Factory's run.
 type UiHoldoutCase = { Criterion: string; Case: int; State: string; Sha256: string }
 
+/// One step of a test path of a screen's state machine (`ui.json` `paths[].steps[]`). `On` is the spec's own trigger as JSON text:
+/// `{"event": "..."}`, or `{"click"|"fill"|"select": {"role": ..., "name": ...}}`.
+type UiPathStep = { From: string; Event: string; On: string; To: string }
+
+/// One test path of a screen (`ui.json` `paths[]`, designc docs/ui-state-graph.md): the steps from the initial state to `Target`.
+type UiPath = { Steps: UiPathStep list; Target: string }
+
 /// One bound UI screen of a handover (`ui.json`). `Component` and `File` are read from the spec. `Previews` is (path under
 /// `ui/previews/<screen>/`, sha256); `Holdout` is the holdout sample's sha256, never its content.
 type UiScreen =
@@ -117,7 +124,11 @@ type UiScreen =
       Holdout: string option
       HoldoutCases: UiHoldoutCase list
       /// Names of this screen's components that `ui.json` marks `status: "planned"` (the component did not exist at the freeze); empty for a handover that marks none.
-      Planned: string list }
+      Planned: string list
+      /// The screen's XState v5 machine as JSON text (`ui.json` `machine`); None for a handover frozen before designc wrote it.
+      Machine: string option
+      /// The screen's test paths (`ui.json` `paths`); empty when the handover has none.
+      Paths: UiPath list }
 
 /// One test a handover names (`tests.json`, designc.handover.tests/1). `Command` is None for a test designc lists but cannot run.
 type NamedTest = { Kind: string; Path: string; Command: string option; Via: string option }

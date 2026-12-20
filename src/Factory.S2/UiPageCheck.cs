@@ -107,6 +107,16 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                 }
                 catch (Exception e) when (e is JsonException or IOException) { ranOk = false; notRun = "the request log could not be read: " + e.Message; }
 
+            // The generated path tests (one per `paths` entry) ran in the same vitest run; a failed one names its path.
+            if (report is not null && !screen.Paths.IsEmpty && screen.Machine is not null)
+                try
+                {
+                    foreach (var f in UiReport.pathFailures(screen.Screen, report)) failures.Add((null, null, "path", $"{f.Path}: {f.Detail}", null, null));
+                    if (failures.All(f => f.Kind is "code" or "path") && UiReport.pathExecuted(screen.Screen, report) < screen.Paths.Length)
+                    { ranOk = false; notRun = $"only some of the {screen.Paths.Length} path tests for '{screen.Screen}' ran:\n" + tail; }
+                }
+                catch (JsonException) { }
+
             // designc's scenario tests of this screen ran in the same vitest run (`*.scenarios.page.test.tsx`); their verdict is its own stage.
             var scenarioFailures = new List<ScenarioFailure>();
             string? scenarioOutcome = null;
@@ -131,7 +141,7 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
             var elementId = FSharpOption<string>.get_IsSome(element) ? element.Value : null;
             var blamedIds = blamed.Select(t => t.Value).ToList();
             var lines = failures.Select(f => $"{screen.Screen}{(f.State is null ? "" : " / " + f.State)}: {f.Kind}{(f.Placement is null ? "" : " " + f.Placement)}"
-                + (f.Kind is "code" or "request" or "scenario" ? " - " + f.Detail : "")).ToList();
+                + (f.Kind is "code" or "request" or "scenario" or "path" ? " - " + f.Detail : "")).ToList();
             var summary = outcome switch
             {
                 "pass" => $"ui:{screen.Screen} passed",
@@ -157,7 +167,7 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                     await ledger.AppendAsync(new LedgerEvent(runId, "S2", "integration_verify", LedgerKinds.UiCheckFailed, TaskId: task, Element: elementId, Outcome: "failed",
                         Payload: JsonSerializer.Serialize(new
                         {
-                            screen = screen.Screen, state = f.State, placement = f.Placement, kind = f.Kind, detail = f.Kind is "code" or "request" or "scenario" ? f.Detail : null, criterion = f.Criterion, scenarioKind = f.ScenarioKind, commit,
+                            screen = screen.Screen, state = f.State, placement = f.Placement, kind = f.Kind, detail = f.Kind is "code" or "request" or "scenario" or "path" ? f.Detail : null, criterion = f.Criterion, scenarioKind = f.ScenarioKind, commit,
                             feedback = fb?.Text, images = fb is null ? null : fb.Images.ToArray(),
                         })), ct);
                 }

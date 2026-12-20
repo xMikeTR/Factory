@@ -36,6 +36,10 @@ public static class UiContractSeed
             await Put($"ui-contract/tests/{screen.Screen}.page.test.tsx",
                 UiPageTest.text(screen.Screen, screen.Component, screen.File, ListModule.OfSeq(UiSpecStates.ofSpec(screen.Spec.Text))));
 
+            // A screen with a state machine and test paths gets one generated test per path (docs/ui-state-graph.md); none without them.
+            if (!screen.Paths.IsEmpty && screen.Machine is { Value: var machine } && UiPathTest.initialOf(machine) is { Value: var initial })
+                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiPathTest.text(screen.Screen, screen.Component, screen.File, initial, screen.Paths));
+
             // designc's scenario test for this screen, as written: the Factory never regenerates it, and it sits in the drift baseline with the page test.
             foreach (var sc in handover.ScenarioTests.Where(t => t.Screen == screen.Screen)) await Put(sc.Test.Path, sc.Test.Text);
 

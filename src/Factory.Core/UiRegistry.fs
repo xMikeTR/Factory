@@ -254,5 +254,15 @@ module UiBrief =
                     sb.AppendLine($"- Layout: the template has a `layout`. The page imports `{i}` and uses {how} as the layout, passing each slot as a prop of the same name.") |> ignore
                 | None ->
                     sb.AppendLine("- Layout: the template has no `layout`. Put the top-level slots in template order inside a plain unstyled `<div>`; do not add a layout component of your own.") |> ignore
+            // Prompt context, not a gate: the machine is given verbatim so the page's states and events are the spec's.
+            for s in screens do
+                match s.Machine with
+                | Some m ->
+                    sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}`") |> ignore
+                    sb.AppendLine("Implement this screen with `useMachine(createMachine(machine))` from `@xstate/react`, using the machine below as written (XState v5), so the page's states and events are the spec's. "
+                                  + "Wire each event to the control named in `machine.states[state].meta.events[EVENT].on` (a `click`, `fill` or `select` locator is a role and an accessible name; an `event` trigger is a request outcome, not a control). "
+                                  + "Show which state the machine is in through what the page renders. The Factory's path tests (`ui-contract/tests/*.paths.page.test.tsx`) walk it.") |> ignore
+                    sb.AppendLine("```json").AppendLine(m).AppendLine("```") |> ignore
+                | None -> ()
             sb.AppendLine().AppendLine("If `ui-contract/setup.tsx` (or `.jsx`) exists, it already wraps the page in every test: do not add a theme, router or other wrapper of your own around the page.") |> ignore
             Some(sb.ToString())
