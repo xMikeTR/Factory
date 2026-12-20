@@ -200,6 +200,12 @@ type HandoverUnit =
       InScope: string list
       Touches: string list }
 
+/// One P spec monitor the built code's logs must satisfy (handover.yaml `pobserve`): the events the design says the code logs, and the elements that log them.
+type PObserveSpec =
+    { Spec: string
+      Events: string list
+      Elements: string list }
+
 type Handover =
     { Id: string
       Digest: string
@@ -263,7 +269,9 @@ type Handover =
       /// In-scope UI elements (ids as in elements.json) that have no screen in ui.json (handover.yaml `ui_unchecked`); empty when absent.
       UiUnchecked: string list
       /// The registry requires UI (handover.yaml `ui_required: true`); false when absent.
-      UiRequired: bool }
+      UiRequired: bool
+      /// The P specs to check against the run's logs (handover.yaml `pobserve`); empty when absent, and for older handover JSON.
+      PObserve: PObserveSpec list }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 

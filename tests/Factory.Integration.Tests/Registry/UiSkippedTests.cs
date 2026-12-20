@@ -44,7 +44,7 @@ public sealed class UiSkippedTests
         new(b.Id, b.Digest, b.Elements, b.Decisions, b.ProtectedPaths, b.EventVocabulary, b.Relationships, b.AcceptanceSpecs, b.WorkItem, b.DesignTokens, b.DesignVersion,
             b.AcceptanceCriteria, b.LoopSpecs, b.References, b.Contracts, b.Uncovered, b.ApiContracts, b.RequirementRisk, b.RequirementDataClass, b.Ui, b.Tests,
             b.ScenarioTests, b.ScenarioSkipped, b.Interfaces, b.ApiContractTexts, b.Dependencies, b.ApiScenarios, b.Entities, b.PropertyTests, b.Change, b.Units,
-            ListModule.OfSeq(unchecked_), required);
+            ListModule.OfSeq(unchecked_), required, b.PObserve);
 
     // ---- reader ----
 
@@ -117,7 +117,7 @@ public sealed class UiSkippedTests
         partial = new Handover(partial.Id, partial.Digest, partial.Elements, partial.Decisions, partial.ProtectedPaths, partial.EventVocabulary, partial.Relationships, partial.AcceptanceSpecs,
             partial.WorkItem, partial.DesignTokens, partial.DesignVersion, partial.AcceptanceCriteria, partial.LoopSpecs, partial.References, partial.Contracts, partial.Uncovered, partial.ApiContracts,
             partial.RequirementRisk, partial.RequirementDataClass, ListModule.OfSeq([screen]), partial.Tests, partial.ScenarioTests, partial.ScenarioSkipped, partial.Interfaces, partial.ApiContractTexts,
-            partial.Dependencies, partial.ApiScenarios, partial.Entities, partial.PropertyTests, partial.Change, partial.Units, partial.UiUnchecked, partial.UiRequired);
+            partial.Dependencies, partial.ApiScenarios, partial.Entities, partial.PropertyTests, partial.Change, partial.Units, partial.UiUnchecked, partial.UiRequired, partial.PObserve);
         Assert.False(partial.Ui.IsEmpty);
 
         var file = Path.Combine(Path.GetTempPath(), "s2-uiskipped-" + Guid.NewGuid().ToString("N") + ".json");
@@ -170,7 +170,7 @@ public sealed class UiSkippedTests
         With(new Handover(b.Id, b.Digest, ListModule.OfSeq(b.Elements.Select(e => new ElementSpec(e.Id, e.Name, ListModule.Empty<PathPattern>(), e.Risk, e.InScope, e.Repo, e.Why, e.Gaps, e.Kind))),
             b.Decisions, b.ProtectedPaths, b.EventVocabulary, b.Relationships, b.AcceptanceSpecs, b.WorkItem, b.DesignTokens, b.DesignVersion, b.AcceptanceCriteria,
             b.LoopSpecs, b.References, b.Contracts, b.Uncovered, b.ApiContracts, b.RequirementRisk, b.RequirementDataClass, b.Ui, b.Tests, b.ScenarioTests,
-            b.ScenarioSkipped, b.Interfaces, b.ApiContractTexts, b.Dependencies, b.ApiScenarios, b.Entities, b.PropertyTests, b.Change, b.Units, b.UiUnchecked, b.UiRequired),
+            b.ScenarioSkipped, b.Interfaces, b.ApiContractTexts, b.Dependencies, b.ApiScenarios, b.Entities, b.PropertyTests, b.Change, b.Units, b.UiUnchecked, b.UiRequired, b.PObserve),
             ["Fares Platform/Fares Web"], false);
 
     [Fact]

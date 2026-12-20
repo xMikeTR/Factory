@@ -305,8 +305,15 @@ which compiles the `.p` files in pobserve mode with the factory's generic parser
 (`tools/pobserve-parser`). The logging contract, stated in every brief that has an event
 vocabulary, is one line per event containing `pobserve <event> <payload> key=<id>` (scalar payload or
 none; other text on the line is ignored; each key is checked as its own history), e.g.
-`INFO pobserve eCommitted 3 key=Q-42`. Point the step at
-the handover's behaviour specs, e.g.
+`INFO pobserve eCommitted 3 key=Q-42`.
+
+The design decides which specs run: designc lists them in the handover's `pobserve` line (`handover.yaml`, `[{spec, events, elements}]`).
+Integration verify (and `close`, on the merged commit) runs one `pobserve-check` per listed spec over the logs in
+`FACTORY_POBSERVE_LOGS` (default `artifacts/test-logs`, relative to the worktree). The handover's frozen `behaviour/` is copied under
+the worktree for the run and removed after; each spec runs in the folder of the P project that declares it (a `.pproj` folder, as P
+checks do). Every spec is its own `Verify` row and projects to designc's `checks.jsonl` as `check` with `criterion: "pobserve/<Spec>"`,
+`exit_code`, and `payload {run_id, spec, handover, verdict}` (`verdict`: pass, violation, malformed or error). A handover with no
+`pobserve` line runs nothing, as before. `FACTORY_POBSERVE_CMD` still wins when set: it runs as one command with no per-spec result, e.g.
 `FACTORY_POBSERVE_CMD="pobserve-check /path/to/handover/behaviour NoLostUpdate artifacts/test-logs"`
 (the path must be inside the sandbox's worktree mount when `FACTORY_SANDBOX=docker`). Exit 2 is
 a spec violation, 4 a malformed event line. Tests: `FACTORY_TEST_DOCKER=1 dotnet test --filter PObserve`.

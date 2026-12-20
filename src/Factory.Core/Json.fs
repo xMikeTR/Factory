@@ -288,7 +288,13 @@ module Json =
                       InScope = strs p uo "inScope"
                       Touches = strs p uo "touches" })
               UiUnchecked = strs "$" o "uiUnchecked"
-              UiRequired = (match o.["uiRequired"] with null -> false | v -> (try v.GetValue<bool>() with _ -> fail "$.uiRequired: expected a boolean")) })
+              UiRequired = (match o.["uiRequired"] with null -> false | v -> (try v.GetValue<bool>() with _ -> fail "$.uiRequired: expected a boolean"))
+              PObserve =
+                collect (arr "$" o "pobserve") (fun p n ->
+                    let po = obj p n
+                    { Spec = str p po "spec"
+                      Events = strs p po "events"
+                      Elements = strs p po "elements" }) })
 
     // ---------- plan ----------
 
@@ -537,6 +543,8 @@ module Json =
                        "units", JsonArray(h.Units |> List.map unitNode |> Array.ofList)
                    if not h.UiUnchecked.IsEmpty then "uiUnchecked", strArr h.UiUnchecked
                    if h.UiRequired then "uiRequired", JsonValue.Create true
+                   if not h.PObserve.IsEmpty then
+                       "pobserve", JsonArray(h.PObserve |> List.map (fun p -> node [ "spec", JsonValue.Create p.Spec; "events", strArr p.Events; "elements", strArr p.Elements ]) |> Array.ofList)
                    if not h.ApiContractTexts.IsEmpty then
                        "apiContractTexts", JsonArray(h.ApiContractTexts |> List.map (fun t -> node [ "path", JsonValue.Create t.Path; "sha256", JsonValue.Create t.Sha256; "text", JsonValue.Create t.Text ]) |> Array.ofList) ]
         root.ToJsonString(JsonSerializerOptions(WriteIndented = true))

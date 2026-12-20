@@ -83,17 +83,23 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
     /// test suite on the integration branch, PObserve over the resulting logs.
     /// `decision` is set for a bound decision's check, so the row projects to designc's checks.jsonl.
     /// `stage` labels the ledger row: "integration_verify", or "close" for the suite on the merged commit.
+    /// `spec` (and the `logs` it read) is set for one PObserve spec, so the row projects to designc as that spec's `pobserve/<Spec>` check.
     public async Task<VerifyOutcome> RunCommandAsync(string runId, string name, string command, string workDir, TimeSpan timeout, CancellationToken ct,
-        string? decision = null, string stage = "integration_verify")
+        string? decision = null, string stage = "integration_verify", string? spec = null, string? logs = null)
     {
         await using var sandbox = await sandboxes.ForTeamAsync("integration", workDir, ct);
         // A decision check names the registry's own venv, which in the container is not the one it was built for.
         var run = decision is not null && sandbox.Kind == "docker" ? HostVenv.InContainer(command) : command;
         var r = await sandbox.RunAsync(run, workDir, timeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct);
         var outcome = ToOutcome(name, r);
+        // Only a PObserve row carries spec and logs: every other row keeps its payload as it was.
+        var tail = r.Tail(2000);
+        var declared = run == command ? null : command;
+        var payload = spec is null
+            ? JsonSerializer.Serialize(new { name, command = run, declared, ExitCode = outcome.ExitCode, ms = outcome.DurationMs, sandbox = sandbox.Kind, tail })
+            : JsonSerializer.Serialize(new { name, command = run, declared, ExitCode = outcome.ExitCode, ms = outcome.DurationMs, sandbox = sandbox.Kind, tail, spec, logs });
         await ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, LedgerKinds.Verify, Decision: decision,
-            Outcome: r.Succeeded ? "passed" : "failed",
-            Payload: JsonSerializer.Serialize(new { name, command = run, declared = run == command ? null : command, ExitCode = outcome.ExitCode, ms = outcome.DurationMs, sandbox = sandbox.Kind, tail = r.Tail(2000) })), ct);
+            Outcome: r.Succeeded ? "passed" : "failed", Payload: payload), ct);
         return outcome;
     }
 

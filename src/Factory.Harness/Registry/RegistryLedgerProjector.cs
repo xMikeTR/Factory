@@ -46,6 +46,7 @@ public static partial class RegistryLedgerProjector
         {
             if (e.Kind == LedgerKinds.NeedsDecision && NeedsDecision(e) is { } nd) rows.Add((e.Ts, nd));
             else if (e.Kind == LedgerKinds.Verify && e.Decision is not null && Check(e) is { } check) rows.Add((e.Ts, check));
+            else if (e.Kind == LedgerKinds.Verify && e.Decision is null && PObserveCheck(e, handover) is { } pobserve) rows.Add((e.Ts, pobserve));
             else if (e.Kind == LedgerKinds.PropertyCheck && PropertyCheck(e) is { } property) rows.Add((e.Ts, property));
         }
         rows.AddRange(AcceptanceFailures(run, handover));
@@ -546,6 +547,42 @@ public static partial class RegistryLedgerProjector
             w.WriteString("source", "pipeline");
             if (Prop(p, "ms") is { ValueKind: JsonValueKind.Number } ms) w.WriteNumber("ms", ms.GetInt64());
             if (Prop(p, "exitCode") is { ValueKind: JsonValueKind.Number } code) w.WriteNumber("exit_code", code.GetInt32());
+        });
+    }
+
+    /// One PObserve spec's run (a Verify row tagged with `spec`, no decision) as designc's `check` with criterion `pobserve/<Spec>`
+    /// (designc docs/p-conformance.md, renderer/pobserve.js checkFields). exit_code is pobserve-check's own: 0 holds, 2 violation,
+    /// 4 malformed log line, anything else could not run. A row without a spec or command is not a PObserve row and writes nothing.
+    private static RegistryEvent? PObserveCheck(LedgerEvent e, HandoverRef handover)
+    {
+        if (e.Payload is null) return null;
+        using var doc = TryParse(e.Payload);
+        if (doc is null) return null;
+        var p = doc.RootElement;
+        if (Prop(p, "spec")?.GetString() is not { Length: > 0 } spec || Prop(p, "command")?.GetString() is not { Length: > 0 } command) return null;
+        var code = Prop(p, "exitCode") is { ValueKind: JsonValueKind.Number } n && n.TryGetInt32(out var c) ? c : 1;
+        var (verdict, why) = code switch
+        {
+            0 => ("pass", null),
+            2 => ("violation", "the logs break the spec"),
+            4 => ("malformed", "an event line in the logs is malformed"),
+            _ => ("error", "pobserve-check could not run"),
+        };
+        return Row(Checks, "check", e, w =>
+        {
+            w.WriteString("criterion", "pobserve/" + spec);
+            w.WriteString("check", command);
+            w.WriteString("outcome", verdict == "pass" ? "pass" : "fail");
+            w.WriteString("source", "pipeline");
+            w.WriteNumber("exit_code", code);
+            if (Prop(p, "ms") is { ValueKind: JsonValueKind.Number } ms) w.WriteNumber("ms", ms.GetInt64());
+            if (why is not null) w.WriteString("reason", $"{verdict}: {why}");
+        }, w =>
+        {
+            w.WriteString("spec", spec);
+            w.WriteString("handover", handover.Id);
+            w.WriteString("verdict", verdict);
+            if (Prop(p, "logs")?.GetString() is { Length: > 0 } logs) w.WriteString("logs", logs);
         });
     }
 
