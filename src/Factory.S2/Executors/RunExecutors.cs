@@ -418,19 +418,35 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         if (Directory.Exists(s.RegistryPath))
         {
             var decisions = svc.LoadHandover(runId).Decisions;
-            // `p check` runs a compiled model and the registry holds sources: compile them once, in the sandbox, in a scratch copy.
+            // `p check` runs a compiled model and the registry holds sources: compile each project once, in the sandbox, in its own
+            // folder of a scratch copy. Any project that fails to compile fails the run; its checks then run against the registry as before.
             string? pModel = null;
+            IReadOnlyList<PModel.Project> pProjects = [];
             if (decisions.Any(d => d.Checks.Any(c => c.Kind == "p"))
                 && PModel.Prepare(s.RegistryPath, Path.Combine(s.RunDir(runId), "p-model")) is { } prepared)
             {
-                var compiled = await svc.Verify.RunCommandAsync(runId, "P compile", "p compile", prepared, timeout, ct);
-                outcomes.Add(compiled);
-                if (compiled.ExitCode == 0) pModel = prepared;
+                pProjects = PModel.Projects(prepared);
+                var allCompiled = true;
+                foreach (var step in PModel.CompileSteps(prepared, pProjects))
+                {
+                    var compiled = await svc.Verify.RunCommandAsync(runId, step.Name, step.Command, step.WorkDir, timeout, ct);
+                    outcomes.Add(compiled);
+                    allCompiled &= compiled.ExitCode == 0;
+                }
+                if (allCompiled) pModel = prepared;
             }
             foreach (var d in decisions)
                 foreach (var check in d.Checks)
-                    outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"{d.Id.Value} [{check.Kind}]", check.Run,
-                        check.Kind == "p" && pModel is not null ? pModel : s.RegistryPath, timeout, ct, d.Id.Value));
+                {
+                    if (check.Kind == "p" && pModel is not null)
+                    {
+                        // One outcome per project the check runs in (each names its project); any failure fails the check.
+                        foreach (var step in PModel.CheckSteps(pModel, pProjects, check.Run, $"{d.Id.Value} [{check.Kind}]"))
+                            outcomes.Add(await svc.Verify.RunCommandAsync(runId, step.Name, step.Command, step.WorkDir, timeout, ct, d.Id.Value));
+                    }
+                    else
+                        outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"{d.Id.Value} [{check.Kind}]", check.Run, s.RegistryPath, timeout, ct, d.Id.Value));
+                }
         }
         else
             await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "skipped_decision_checks",
