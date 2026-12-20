@@ -237,39 +237,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
             return;
         }
 
-        var outcomes = new List<VerifyOutcome>();
-        if (split)
-        {
-            foreach (var (name, git) in svc.RepoGits.OrderBy(r => r.Key, StringComparer.Ordinal))
-                await RepoSuiteAsync(msg.RunId, name, git, outcomes, timeout, cancellationToken);
-        }
-        else if (SuiteDiscovery.Plan(s.IntegrationTestCommand, integration) is SuitePlan.Command suite)
-            outcomes.Add(await svc.Verify.RunCommandAsync(msg.RunId, "integration tests", suite.Item, integration, timeout, cancellationToken));
-        else
-            await svc.LogAsync(msg.RunId, "integration_verify", LedgerKinds.Verify, outcome: "no_suite",
-                payload: JsonSerializer.Serialize(new { reason = "no integration.testCommand and no test project in the repo" }), ct: cancellationToken);
-
-        outcomes.AddRange(await PObserveRun.RunAsync(svc, msg.RunId, svc.LoadHandover(msg.RunId), integration, timeout, cancellationToken));
-
-        if (!frozen.IsEmpty)
-            outcomes.Add(await AcceptanceAsync(msg.RunId, integration, cancellationToken));
-
-        var uiOutcomes = await UiChecksAsync(msg.RunId, integration, timeout, cancellationToken);
-        outcomes.AddRange(uiOutcomes);
-
-        // The generated API tests judge the serving repos after their own suites; nothing to do when none were seeded.
-        if (!svc.LoadHandover(msg.RunId).ApiScenarios.IsEmpty)
-            outcomes.AddRange(await new ApiScenarioCheck(svc).RunAsync(msg.RunId, svc.LoadHandover(msg.RunId), svc.LoadValidatedPlan(msg.RunId).Plan.Tasks, cancellationToken));
-
-        if (s.TokenLintCommand is not null && FSharpOption<string>.get_IsSome(svc.LoadHandover(msg.RunId).DesignTokens))
-            outcomes.Add(await TokenLintAsync(msg.RunId, integration, cancellationToken));
-
-        await DecisionChecksAsync(msg.RunId, outcomes, timeout, cancellationToken);
-
-        // After both repos' own checks: the contract between them.
-        if (split && s.Contract is { } contract && svc.RepoGits.TryGetValue("Api", out var apiGit) && svc.RepoGits.TryGetValue("Ui", out var uiWs))
-            outcomes.AddRange(await ContractGate.RunAsync(svc.Verify, contract, msg.RunId,
-                apiGit.IntegrationPath(msg.RunId), uiWs.IntegrationPath(msg.RunId), timeout, cancellationToken));
+        var (outcomes, uiOutcomes) = await FullCheckAsync(msg.RunId, integration, cancellationToken);
 
         var failed = outcomes.Where(o => o.ExitCode != 0).ToList();
         // The holdout runs only when everything visible passed, and before QA: nothing deterministic runs after it.
@@ -295,13 +263,78 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         await context.SendMessageAsync(next, cancellationToken: cancellationToken);
     }
 
+    /// The full check: every built unit's gates again, the whole suite, PObserve, acceptance, UI, API scenarios, token lint, decision
+    /// checks and the repo contract. One operation for before the PR opens, and for checkpoint and resume (a unit's own check is
+    /// only its gates and its TestPlan tests). Returns every outcome and the UI ones separately; nothing here stops at the first failure.
+    internal async Task<(List<VerifyOutcome> Outcomes, List<VerifyOutcome> Ui)> FullCheckAsync(string runId, string integration, CancellationToken ct)
+    {
+        var s = svc.Settings;
+        var split = svc.RepoGits.Count > 0;
+        var timeout = TimeSpan.FromMinutes(30);
+        var uiOutcomes = new List<VerifyOutcome>();
+        var outcomes = new List<VerifyOutcome>();
+        outcomes.AddRange(await UnitGatesAsync(runId, integration, ct));
+        if (split)
+        {
+            foreach (var (name, git) in svc.RepoGits.OrderBy(r => r.Key, StringComparer.Ordinal))
+                await RepoSuiteAsync(runId, name, git, outcomes, timeout, ct);
+        }
+        else if (SuiteDiscovery.Plan(s.IntegrationTestCommand, integration) is SuitePlan.Command suite)
+            outcomes.Add(await svc.Verify.RunCommandAsync(runId, "integration tests", suite.Item, integration, timeout, ct, suite: true));
+        else
+            await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "no_suite",
+                payload: JsonSerializer.Serialize(new { reason = "no integration.testCommand and no test project in the repo" }), ct: ct);
+
+        outcomes.AddRange(await PObserveRun.RunAsync(svc, runId, svc.LoadHandover(runId), integration, timeout, ct));
+
+        if (!svc.LoadHandover(runId).AcceptanceSpecs.IsEmpty)
+            outcomes.Add(await AcceptanceAsync(runId, integration, ct));
+
+        uiOutcomes = await UiChecksAsync(runId, integration, timeout, ct);
+        outcomes.AddRange(uiOutcomes);
+
+        // The generated API tests judge the serving repos after their own suites; nothing to do when none were seeded.
+        if (!svc.LoadHandover(runId).ApiScenarios.IsEmpty)
+            outcomes.AddRange(await new ApiScenarioCheck(svc).RunAsync(runId, svc.LoadHandover(runId), svc.LoadValidatedPlan(runId).Plan.Tasks, ct));
+
+        if (s.TokenLintCommand is not null && FSharpOption<string>.get_IsSome(svc.LoadHandover(runId).DesignTokens))
+            outcomes.Add(await TokenLintAsync(runId, integration, ct));
+
+        await DecisionChecksAsync(runId, outcomes, timeout, ct);
+
+        // After both repos' own checks: the contract between them.
+        if (split && s.Contract is { } contract && svc.RepoGits.TryGetValue("Api", out var apiGit) && svc.RepoGits.TryGetValue("Ui", out var uiWs))
+            outcomes.AddRange(await ContractGate.RunAsync(svc.Verify, contract, runId,
+                apiGit.IntegrationPath(runId), uiWs.IntegrationPath(runId), timeout, ct));
+
+        return (outcomes, uiOutcomes);
+    }
+
+    /// Each built unit's tasks' verify entries once more on the integrated branch. Only a change handover has units; others return none.
+    private async Task<List<VerifyOutcome>> UnitGatesAsync(string runId, string integration, CancellationToken ct)
+    {
+        var outcomes = new List<VerifyOutcome>();
+        var handover = svc.LoadHandover(runId);
+        if (handover.Units.IsEmpty) return outcomes;
+        var built = new List<LedgerEvent>();
+        await foreach (var e in svc.Ledger.ReadAsync(runId, ct)) built.Add(e);
+        var gates = UnitReport.Gates(built);
+        foreach (var task in svc.LoadValidatedPlan(runId).Plan.Tasks.Where(t => t.Unit is { } u && gates.ContainsKey(u.Value)))
+            outcomes.AddRange(await svc.Verify.RunTaskAsync(runId, "integration", task, 1, integration, ct, stage: "unit_regate"));
+        return outcomes;
+    }
+
+    /// The full check as one callable operation (checkpoint, resume and the PR gate call it): outcomes of every check, failures included.
+    public static async Task<List<VerifyOutcome>> RunFullCheckAsync(FactoryServices svc, string runId, string integrationPath, CancellationToken ct) =>
+        (await new IntegrationVerifyExecutor(svc).FullCheckAsync(runId, integrationPath, ct)).Outcomes;
+
     /// One repo's full suite in its own integration checkout: that repo's `integration.testCommand`, else discovered.
     private async Task RepoSuiteAsync(string runId, string repo, GitWorkspace git, List<VerifyOutcome> outcomes, TimeSpan timeout, CancellationToken ct)
     {
         var dir = git.IntegrationPath(runId);
         var command = IntegrationPolicyFile.TestCommand(git.RepoPath) ?? Environment.GetEnvironmentVariable("FACTORY_INTEGRATION_TEST_CMD");
         if (SuiteDiscovery.Plan(command, dir) is SuitePlan.Command suite)
-            outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"integration tests ({repo})", suite.Item, dir, timeout, ct));
+            outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"integration tests ({repo})", suite.Item, dir, timeout, ct, suite: true));
         else
             await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "no_suite",
                 payload: JsonSerializer.Serialize(new { repo, reason = "no integration.testCommand and no test project in the repo" }), ct: ct);
@@ -570,7 +603,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var deferred = ManualChecks.Deferred(policy.Enforcement, manual);
 
         var branch = GitWorkspace.IntegrationBranch(msg.RunId);
-        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken) + await UiSkippedSectionAsync(msg.RunId, cancellationToken);
+        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken) + await UiSkippedSectionAsync(msg.RunId, cancellationToken) + await FlakySectionAsync(msg.RunId, cancellationToken);
         IReadOnlyList<SplitMerge.RepoPr> prs = [];
         string url;
         if (svc.IsSplit)
@@ -759,6 +792,14 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             if (e is { Kind: LedgerKinds.Verify, Stage: "quality" or "mutation", TaskId: not null, Outcome: not null, Payload: not null })
                 rows.Add(new QualityRow(e.Stage, e.TaskId, e.Outcome, e.Payload));
         return QualityReport.Section(rows) is { } section ? "\n" + section : "";
+    }
+
+    private async Task<string> FlakySectionAsync(string runId, CancellationToken ct)
+    {
+        var rows = new List<LedgerEvent>();
+        await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
+            if (e.Stage == FlakeRerun.Stage) rows.Add(e);
+        return FlakeRerun.Section(rows) is { } section ? "\n" + section : "";
     }
 
     private async Task<string> UiSkippedSectionAsync(string runId, CancellationToken ct)

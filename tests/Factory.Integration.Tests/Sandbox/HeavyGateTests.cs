@@ -129,3 +129,60 @@ public class HeavyGateTests
         Assert.Equal(2, inner.Calls);
     }
 }
+
+/// Heavy commands of separate Factory processes on one machine take one slot at a time.
+public class MachineSlotTests : IDisposable
+{
+    private readonly string _lock = Path.Combine(Directory.CreateTempSubdirectory("slot-").FullName, "heavy-slot.lock");
+    public void Dispose() => Directory.Delete(Path.GetDirectoryName(_lock)!, recursive: true);
+
+    // Each MachineSlot opens its own file handle on the same lock file, exactly as another process would.
+    private MachineSlot Slot(Action<string>? onWait = null) => new(_lock, onWait, TimeSpan.FromMilliseconds(10));
+
+    [Fact]
+    public async Task A_second_holder_waits_and_says_so_until_the_first_lets_go()
+    {
+        var waits = new List<string>();
+        var first = await Slot().AcquireAsync(default);
+
+        var second = Slot(waits.Add).AcquireAsync(default);
+        await Task.Delay(100);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(["waiting for the test slot"], waits);
+
+        first.Dispose();
+        (await second.WaitAsync(TimeSpan.FromSeconds(5))).Dispose();
+    }
+
+    [Fact]
+    public async Task Gates_in_two_processes_never_run_heavy_commands_together()
+    {
+        var running = 0;
+        var peak = 0;
+        async Task Process(int n)
+        {
+            var gate = new HeavyGate(3, Slot());
+            for (var i = 0; i < n; i++)
+                await using (await gate.EnterAsync(default))
+                {
+                    var now = Interlocked.Increment(ref running);
+                    lock (this) peak = Math.Max(peak, now);
+                    await Task.Delay(15);
+                    Interlocked.Decrement(ref running);
+                }
+        }
+
+        await Task.WhenAll(Process(4), Process(4), Process(4));
+
+        Assert.Equal(1, peak);
+    }
+
+    [Fact]
+    public async Task A_lock_held_by_a_dead_process_is_free_again()
+    {
+        // The slot is an OS file lock, not a marker file: leaving the file behind does not hold it.
+        (await Slot().AcquireAsync(default)).Dispose();
+        Assert.True(File.Exists(_lock));
+        (await Slot().AcquireAsync(default).WaitAsync(TimeSpan.FromSeconds(2))).Dispose();
+    }
+}

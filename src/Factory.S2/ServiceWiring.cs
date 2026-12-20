@@ -64,7 +64,13 @@ public static class ServiceWiring
         // Heavy commands share the machine's CPU across teams; a timeout is re-run once alone (FACTORY_HEAVY_SLOTS).
         var flaky = settings.QualityPolicy?.Flaky ?? [];
         ISandboxFactory sandboxes = new GatedSandboxFactory(inner, new HeavyGate(
-            int.TryParse(Environment.GetEnvironmentVariable("FACTORY_HEAVY_SLOTS"), out var slots) && slots > 0 ? slots : HeavyGate.DefaultSlots),
+            int.TryParse(Environment.GetEnvironmentVariable("FACTORY_HEAVY_SLOTS"), out var slots) && slots > 0 ? slots : HeavyGate.DefaultSlots,
+            // Across processes too: another Factory on this machine may be running its tests. Say so, in the console and the ledger.
+            new MachineSlot(MachineSlot.DefaultPath, message =>
+            {
+                Console.Error.WriteLine(message);
+                ledger.AppendAsync(new LedgerEvent(runId, "S2", "slot_wait", LedgerKinds.Verify, Outcome: message), default).AsTask().GetAwaiter().GetResult();
+            })),
             isFlaky: command => flaky.Any(command.Contains),
             onFlakyRetry: command => ledger.AppendAsync(new LedgerEvent(runId, "S2", "flaky_retry", LedgerKinds.Verify, Outcome: "re-run alone", Payload: System.Text.Json.JsonSerializer.Serialize(new { command })), default).AsTask());
         // Tool governance: the AGT policy files per role (policies/s2) by default; the in-code
