@@ -13,8 +13,10 @@
   "dependencies": {
     "@types/react": "18.3.31",
     "@types/react-dom": "18.3.7",
+    "@xstate/react": "6.1.0",
     "playwright": "1.65.1",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "xstate": "5.33.5"
   }
 }

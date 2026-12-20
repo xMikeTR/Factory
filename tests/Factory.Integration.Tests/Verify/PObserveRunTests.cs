@@ -81,6 +81,34 @@ public sealed class PObserveRunTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(h.Repo, ".factory-results", "pobserve")), "the specs copy is removed after the run");
     }
 
+    /// The real `pobserve-check` from the runner image, driven by PObserveRun the way integration verify drives it: a log that honours the
+    /// spec passes (exit 0, verdict "pass"), a lost update is exit 2 and the projector's verdict "violation". Opt-in (FACTORY_TEST_DOCKER=1,
+    /// FACTORY_CONTAINER_ENGINE=docker, runner image built).
+    [Trait("needs", "docker")]
+    [Theory]
+    [InlineData(new[] { "INFO pobserve eCommitted 1", "INFO pobserve eCommitted 2" }, 0, "pass")]
+    [InlineData(new[] { "INFO pobserve eCommitted 1", "INFO pobserve eCommitted 1" }, 2, "violation")]
+    public async Task The_real_pobserve_check_in_the_runner_image_runs_end_to_end_and_the_verdict_is_projected(string[] log, int exit, string verdict)
+    {
+        if (Environment.GetEnvironmentVariable("FACTORY_TEST_DOCKER") != "1") return; // opt-in
+        var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), wrapSandboxes: _ => new DockerSandboxFactory(new DockerSandboxOptions(RestoreOnStart: false)));
+        _harnesses.Add(h);
+        var behaviour = Directory.CreateDirectory(Path.Combine(h.Services.Settings.RegistryPath, "handovers", Id, "behaviour")).FullName;
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures/handover/behaviour/bookings-writes.p"), Path.Combine(behaviour, "bookings-writes.p"));
+        var logs = Directory.CreateDirectory(Path.Combine(h.Repo, "artifacts", "test-logs")).FullName;
+        await File.WriteAllLinesAsync(Path.Combine(logs, "test.log"), log);
+
+        var outcomes = await PObserveRun.RunAsync(h.Services, "run-7", With(h.Handover, "NoLostUpdate"), h.Repo, TimeSpan.FromMinutes(5), default);
+
+        var o = Assert.Single(outcomes);
+        Assert.True(o.ExitCode == exit, o.OutputTail);
+        var rows = RegistryLedgerProjector.Project(h.Ledger.Events.ToList(), new HandoverRef(Id, []), new(5, 3)).Where(r => r.Stream == "checks.jsonl").ToList();
+        var row = JsonDocument.Parse(Assert.Single(rows).Line).RootElement;
+        Assert.Equal("pobserve/NoLostUpdate", row.GetProperty("criterion").GetString());
+        Assert.Equal(exit, row.GetProperty("exit_code").GetInt32());
+        Assert.Equal(verdict, row.GetProperty("payload").GetProperty("verdict").GetString());
+    }
+
     [Fact]
     public async Task FACTORY_POBSERVE_CMD_still_wins_and_runs_once_with_no_spec()
     {
