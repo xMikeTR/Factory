@@ -143,7 +143,36 @@ try
             using var cts = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
-            var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(Required(opts, "handover"), settings.StateDir, cts.Token));
+            // A change handover builds from the registry commit a person approved on the PR host, read from a worktree at that commit.
+            var handoverArg = Required(opts, "handover");
+            if (Directory.Exists(handoverArg))
+            {
+                var approvers = settings.MergePolicy?.Enforcement is Factory.Core.MergeEnforcement.Tiered tiered ? [.. tiered.approvers] : new List<string>();
+                var (approved, refusal, _) = await RegistryApproval.StartAsync(handoverArg, settings.RegistryPath, settings.RunDir(runId),
+                    PullRequestHost(opts, settings.RegistryPath) as IApprovalComments, approvers,
+                    opts.GetValueOrDefault("registry-pr"), opts.GetValueOrDefault("registry-commit"), cts.Token);
+                if (refusal is not null)
+                {
+                    Console.Error.WriteLine("refused: " + refusal);
+                    return new RunOutcome("refused", refusal.ToString(), 4);
+                }
+                if (approved is not null)
+                {
+                    var inCommit = RegistryApproval.InWorktree(handoverArg, approved.Worktree);
+                    if (inCommit is null)
+                    {
+                        var missing = $"registry_handover_missing: {Path.GetFileName(Path.TrimEndingDirectorySeparator(handoverArg))} is not in the registry at {approved.Commit}; freeze and send the change again";
+                        Console.Error.WriteLine("refused: " + missing);
+                        return new RunOutcome("refused", missing, 4);
+                    }
+                    Console.WriteLine($"registry PR {approved.Pr} is approved at {approved.Commit}; reading the handover from it");
+                    await new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")).AppendAsync(new LedgerEvent(runId, "S2", "registry_approved", LedgerKinds.RegistryApproved,
+                        Outcome: "approved", Payload: System.Text.Json.JsonSerializer.Serialize(new { change = approved.Change, pr = approved.Pr, commit = approved.Commit })), cts.Token);
+                    settings = settings with { ApprovedRegistry = approved.Worktree };
+                    handoverArg = inCommit;
+                }
+            }
+            var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(handoverArg, settings.StateDir, cts.Token));
             var parsed = Core.ParseHandover(await File.ReadAllTextAsync(handoverPath, cts.Token));
             RequireNewestHandover(Required(opts, "handover"), settings.RegistryPath, opts.ContainsKey(Factory.Harness.Registry.StaleHandover.Flag),
                 resuming: File.Exists(settings.HandoverCopyPath(runId)), Console.Error);

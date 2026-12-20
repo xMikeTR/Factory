@@ -26,7 +26,7 @@ public static class PObserveRun
         try
         {
             // A missing frozen behaviour/ leaves no scratch: pobserve-check then fails to find specs, which reads as "error", never a pass.
-            var prepared = PModel.Prepare(Path.Combine(s.RegistryPath, "handovers", handover.Id), scratch);
+            var prepared = PModel.Prepare(Path.Combine(s.RegistryRead, "handovers", handover.Id), scratch);
             var projects = prepared is null ? [] : PModel.Projects(prepared);
             foreach (var spec in handover.PObserve.OrderBy(p => p.Spec, StringComparer.Ordinal))
             {

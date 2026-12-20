@@ -171,6 +171,15 @@ dotnet run --project src/Factory.S2 -- run --handover <registry>/handovers/fares
 
 Without `--github` or `--azdo`, the PR is written to `.factory/runs/<id>/`.
 
+A change handover directory (`handover.yaml` names a `change`) builds only from an approved registry commit. designc sends a change
+as a registry PR and its `change_sent` row names the PR and the pushed commit S. Before the run starts the Factory asks the PR host
+(`--azdo` or `--github`, bound to the registry repo) whether S is still the PR head and the PR is approved at S (Azure DevOps: the
+branch policies; GitHub: an `/approve <sha>` from `Merge.approvals`). It refuses with `registry_not_pushed`, `registry_head_moved`
+(naming both commits) or `registry_not_approved`. The handover and the P/UI files are then read from a detached worktree of the
+registry at S under `.factory/runs/<id>/registry-at-commit`, and S and the PR are recorded in `registry.json` there and in the run
+ledger (`registry_approved`). `--registry-pr <url> --registry-commit <sha>` give them by hand when the ledger row is not available.
+A change sent before registry PRs (a `merge_commit`, no `pr`) and single-item handovers run as before.
+
 ### New projects and run results
 
 A brand-new project needs no repository first: when `--repo` is missing or an empty folder, `run`

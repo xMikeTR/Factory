@@ -80,8 +80,14 @@ public sealed record FactorySettings(
     /// `codegen: { typescript: [...] }`; null is the default (repos that call an operation and have a package.json on the base branch).
     IReadOnlyList<string>? CodegenTypescript = null,
     /// `codegen: { handWritten: off|report|block }`: how the `generated_boundary` stage treats hand-written clients and DTOs. Default report.
-    QualityMode CodegenHandWritten = QualityMode.Report)
+    QualityMode CodegenHandWritten = QualityMode.Report,
+    /// A change run's registry checked out (detached) at the approved commit, under the run folder; null for a single-item handover.
+    /// Frozen inputs (P models, UI specs) are read from it; the registry's ledger and decisions stay in RegistryPath.
+    string? ApprovedRegistry = null)
 {
+    /// Where frozen design files are read from: the approved commit's worktree for a change run, else the registry folder.
+    public string RegistryRead => ApprovedRegistry ?? RegistryPath;
+
     /// The names the plan validator checks task repos against; empty means unchecked (single repo).
     public string[] RepoNames => Repos is null ? [] : [.. Repos.Keys];
 
