@@ -68,6 +68,7 @@ public static class LedgerKinds
     public const string UiSkipped = "ui_skipped";   // payload {elements:[id], reason: "no_contract"}: in-scope UI elements the handover has no screen for, so no `ui:` check ran for them. Once per run (not repeated on resume); projected to designc pipeline.jsonl
     public const string UnitGate = "unit_gate";     // stage unit, outcome passed|failed, payload {unit, order, kind, jira?, tasks, checks}: a change handover's unit at the end of its tasks (every task verified, or one of its teams failed). Run ledger only: not in RegistryStreams
     public const string UnitDropped = "unit_dropped"; // stage unit, outcome dropped, payload {run, unit, reverted:[shas]}: `factory-s2 unit drop` reverted the unit's commits (newest first) on the change branch. Run ledger only: not in RegistryStreams
+    public const string RegistryApproved = "registry_approved"; // stage registry_approved, outcome approved, payload {change, pr, commit}: a change run started from this registry commit, the head of the approved registry PR. Run ledger only: not in RegistryStreams
     public const string Run = "run";
     public const string RunStarted = "run_started"; // an attempt at the run began (a resume is a new attempt)
     public const string RunStage = "run_stage";     // outcome = the stage name + payload {detail?, index?, total?}: the run entered a stage (planning, building, review, integration, merge). Projected as designc's run_stage so Build shows where a run is

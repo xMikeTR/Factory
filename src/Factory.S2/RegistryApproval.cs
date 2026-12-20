@@ -1,0 +1,172 @@
+using System.Text.Json;
+using Factory.Core;
+using Factory.Harness;
+using YamlDotNet.Serialization;
+
+namespace Factory.S2;
+
+using Core = Factory.Core.Core;
+
+/// A change handover is built only from a registry commit a person approved on the PR host. `Code` is one of
+/// registry_not_pushed, registry_head_moved, registry_not_approved (or registry_handover_missing).
+public sealed record RegistryRefusal(string Code, string Message)
+{
+    public override string ToString() => $"{Code}: {Message}";
+}
+
+/// What the run recorded about its registry: the change, its PR and the approved commit S (registry.json in the run folder).
+public sealed record ApprovedRegistry(string Change, string Pr, string Commit, string Worktree);
+
+/// designc sends a change by pushing `change/<id>` and opening a registry PR; its `change_sent` row carries the PR url and the pushed commit S.
+/// Before a change run starts the Factory checks that S is the PR head on the host and that the PR is approved at S, then reads the
+/// handover from a detached worktree of the registry at S, never from the working folder.
+public static class RegistryApproval
+{
+    public const string RecordFile = "registry.json";
+    private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
+
+    /// The `change` a frozen handover directory names (handover.yaml), or null for a single-item handover or anything unreadable.
+    public static string? ChangeOf(string handoverDir)
+    {
+        try
+        {
+            var file = Path.Combine(handoverDir, "handover.yaml");
+            if (!File.Exists(file)) return null;
+            var m = new DeserializerBuilder().Build().Deserialize<Dictionary<string, object?>>(File.ReadAllText(file)) ?? [];
+            return m.TryGetValue("change", out var c) && c?.ToString() is { Length: > 0 } s ? s : null;
+        }
+        catch (Exception e) when (e is YamlDotNet.Core.YamlException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    public static string RecordPath(string runDir) => Path.Combine(runDir, RecordFile);
+    public static string WorktreePath(string runDir) => Path.Combine(runDir, "registry-at-commit");
+
+    public static ApprovedRegistry? Recorded(string runDir)
+    {
+        try
+        {
+            return File.Exists(RecordPath(runDir)) ? JsonSerializer.Deserialize<ApprovedRegistry>(File.ReadAllText(RecordPath(runDir))) : null;
+        }
+        catch (Exception e) when (e is JsonException or IOException) { return null; }
+    }
+
+    /// The change_sent row to build from: `--registry-pr` and `--registry-commit` when both are given, else the newest `change_sent` of the
+    /// change in designc's ledger (the change branch's copy first: send-off commits the row on the branch). A row from before registry PRs
+    /// (`merge_commit`, no `pr`) is a legacy change: `Legacy` is true and no check applies.
+    public static async Task<(string? Pr, string? Commit, bool Legacy)> SentAsync(
+        string registryPath, string change, string? prFlag, string? commitFlag, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(prFlag) && !string.IsNullOrWhiteSpace(commitFlag)) return (prFlag, commitFlag, false);
+        string? text = null;
+        foreach (var rev in new[] { $"refs/heads/change/{change}", $"refs/remotes/origin/change/{change}" })
+        {
+            var r = await GitAsync(registryPath, ct, "show", $"{rev}:ledger/designc.jsonl");
+            if (r.Succeeded) { text = r.Output; break; }
+        }
+        var file = Path.Combine(registryPath, "ledger", "designc.jsonl");
+        text ??= File.Exists(file) ? await File.ReadAllTextAsync(file, ct) : null;
+        if (text is null) return (prFlag, commitFlag, false);
+        string? pr = null, commit = null;
+        var legacy = false;
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var e = doc.RootElement;
+                if (Str(e, "kind") != "change_sent" || Str(e, "change") != change) continue;
+                (pr, commit, legacy) = (Str(e, "pr"), Str(e, "commit"), Str(e, "pr") is null && Str(e, "merge_commit") is not null);
+            }
+            catch (JsonException) { }
+        }
+        return (prFlag ?? pr, commitFlag ?? commit, legacy && prFlag is null);
+    }
+
+    private static string? Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+
+    /// Null when `commit` is the PR's head on the host and the PR is approved at it; else the refusal. Azure DevOps asks its branch
+    /// policies; any other host counts allow-listed `/approve <sha>` comments against `commit` (one approval, from `approvers`).
+    public static async Task<RegistryRefusal?> VerifyAsync(IApprovalComments host, string pr, string commit, IReadOnlyList<string> approvers, CancellationToken ct)
+    {
+        var head = await host.HeadAsync(pr, ct);
+        if (!string.Equals(head, commit, StringComparison.OrdinalIgnoreCase))
+            return new("registry_head_moved", $"the registry PR {pr} is at {head} on the host, but the design was sent at {commit}. " +
+                "Someone pushed to the change branch (or the host is catching up). Send the change again from designc, approve the new head, then re-run.");
+        if (host is IPolicyApprovals policies)
+        {
+            var p = await policies.ApprovedPerPolicyAsync(pr, ct);
+            return p.Approved ? null : new("registry_not_approved",
+                p.PolicyMissing ? $"{pr}: {p.Why}" : $"the registry PR {pr} is not approved at {commit}: {p.Why}. Approve it on Azure DevOps, then re-run.");
+        }
+        if (approvers.Count == 0)
+            return new("registry_not_approved", $"{pr}: no approvers are configured (Merge.approvals in .factory/policy.yaml), so a registry PR comment cannot count as approval");
+        var a = Core.Approvals(MergeTier.OneApproval, Core.ToList(approvers), commit, await host.CommentsAsync(pr, ct));
+        return a.Approved ? null : new("registry_not_approved",
+            $"the registry PR {pr} has no /approve from {string.Join(", ", approvers)} at {commit}. Comment on it: {Core.ApproveLine(commit)}");
+    }
+
+    /// Checks out the registry at `commit`, detached, in `dest` (reused when it is already there). Fetches `change/<id>` when the commit
+    /// is not known locally; a commit still missing was never pushed.
+    public static async Task<(string? Worktree, RegistryRefusal? Refusal)> CheckoutAsync(string registryPath, string change, string commit, string dest, CancellationToken ct)
+    {
+        if (!(await GitAsync(registryPath, ct, "cat-file", "-e", $"{commit}^{{commit}}")).Succeeded)
+        {
+            await GitAsync(registryPath, ct, "fetch", "origin", $"change/{change}");
+            if (!(await GitAsync(registryPath, ct, "cat-file", "-e", $"{commit}^{{commit}}")).Succeeded)
+                return (null, new("registry_not_pushed", $"commit {commit} is not in the registry at {registryPath} and is not on origin change/{change}: send the change from designc (it pushes the branch), then re-run"));
+        }
+        var full = (await GitAsync(registryPath, ct, "rev-parse", $"{commit}^{{commit}}")).Output.Trim();
+        if (Directory.Exists(dest))
+        {
+            var there = await GitAsync(dest, ct, "rev-parse", "HEAD");
+            if (there.Succeeded && there.Output.Trim() == full) return (dest, null);
+            await GitAsync(registryPath, ct, "worktree", "remove", "--force", dest);
+            if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true);
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        await GitAsync(registryPath, ct, "worktree", "prune"); // a deleted run folder leaves the worktree registered
+        var add = await GitAsync(registryPath, ct, "worktree", "add", "--detach", dest, full);
+        return add.Succeeded ? (dest, null) : (null, new("registry_not_pushed", $"could not check out {commit}: {add.Tail()}"));
+    }
+
+    /// The whole start-of-run check for a change handover. Returns the approved registry to build from, or the refusal.
+    /// `host` is the PR host bound to the registry repo (null on a dry run, which cannot show an approval).
+    public static async Task<(ApprovedRegistry? Approved, RegistryRefusal? Refusal, bool Skipped)> StartAsync(
+        string handoverDir, string registryPath, string runDir, IApprovalComments? host, IReadOnlyList<string> approvers,
+        string? prFlag, string? commitFlag, CancellationToken ct)
+    {
+        if (ChangeOf(handoverDir) is not { } change) return (null, null, true); // a single-item handover: as before
+        var dest = WorktreePath(runDir);
+        if (Recorded(runDir) is { } recorded && recorded.Change == change)
+        {
+            // A resume builds from the commit the run started with; checking out again is cheap and repairs a deleted worktree.
+            var (wt, refusal) = await CheckoutAsync(registryPath, change, recorded.Commit, dest, ct);
+            return wt is null ? (null, refusal, false) : (recorded with { Worktree = wt }, null, false);
+        }
+        var (pr, commit, legacy) = await SentAsync(registryPath, change, prFlag, commitFlag, ct);
+        if (legacy) return (null, null, true); // sent before registry PRs: the design was merged locally, nothing to check
+        if (pr is null || commit is null)
+            return (null, new("registry_not_pushed", $"change {change} has no registry PR: designc's change_sent row names no pr and commit. Send the change from designc, or pass --registry-pr <url> --registry-commit <sha>"), false);
+        if (host is null)
+            return (null, new("registry_not_approved", $"{pr}: a change run needs the registry PR host to show the approval; pass --azdo or --github"), false);
+        var (worktree, pushed) = await CheckoutAsync(registryPath, change, commit, dest, ct);
+        if (worktree is null) return (null, pushed, false);
+        var full = (await GitAsync(worktree, ct, "rev-parse", "HEAD")).Output.Trim(); // the flag or row may be abbreviated
+        if (await VerifyAsync(host, pr, full, approvers, ct) is { } refused) return (null, refused, false);
+        var approved = new ApprovedRegistry(change, pr, full, worktree);
+        Directory.CreateDirectory(runDir);
+        await File.WriteAllTextAsync(RecordPath(runDir), JsonSerializer.Serialize(approved), ct);
+        return (approved, null, false);
+    }
+
+    /// Where `handoverDir` lives inside the worktree (same folder name under `handovers/`), or null when commit S has no such handover.
+    public static string? InWorktree(string handoverDir, string worktree)
+    {
+        var path = Path.Combine(worktree, "handovers", Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(handoverDir))));
+        return Directory.Exists(path) ? path : null;
+    }
+
+    private static Task<ProcessResult> GitAsync(string dir, CancellationToken ct, params string[] args) =>
+        ProcessRunner.RunAsync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", .. args], dir, GitTimeout, ct: ct);
+}
