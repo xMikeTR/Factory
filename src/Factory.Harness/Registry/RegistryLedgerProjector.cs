@@ -306,6 +306,14 @@ public static partial class RegistryLedgerProjector
                 {
                     w.WriteString("run", e.RunId);
                     w.WriteString("handover", handover.Id);
+                    if (ResumeArgsOf(e) is { Count: > 0 } resume)
+                    {
+                        w.WriteStartObject("resume");
+                        w.WriteStartArray("args");
+                        foreach (var a in resume) w.WriteStringValue(a);
+                        w.WriteEndArray();
+                        w.WriteEndObject();
+                    }
                 }));
             else if (e.Kind == LedgerKinds.RunStage && e.Outcome is { Length: > 0 } stage)
             {
@@ -345,6 +353,18 @@ public static partial class RegistryLedgerProjector
                     }
                 }));
             }
+        }
+    }
+
+    /// The `run` command line the run start row recorded (payload {resume:{args}}), so designc can show the whole resume command. Null on an older row.
+    private static List<string>? ResumeArgsOf(LedgerEvent row)
+    {
+        if (row.Payload is null || TryParse(row.Payload) is not { } doc) return null;
+        using (doc)
+        {
+            if (Prop(doc.RootElement, "resume") is not { ValueKind: JsonValueKind.Object } r || Prop(r, "args") is not { ValueKind: JsonValueKind.Array } a) return null;
+            var args = a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList();
+            return args.Count == a.GetArrayLength() ? args : null;
         }
     }
 

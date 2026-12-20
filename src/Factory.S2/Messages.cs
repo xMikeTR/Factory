@@ -5,7 +5,7 @@ namespace Factory.S2;
 
 /// Entry point: run System 2 on one frozen handover package. Since: a previous run of an earlier
 /// freeze of this handover; its plan is reused and only the tasks a changed decision touches re-run.
-public sealed record StartRun(string RunId, string HandoverPath, string? Since = null);
+public sealed record StartRun(string RunId, string HandoverPath, string? Since = null, string[]? ResumeArgs = null);
 
 /// Planner -> validator: a plan.json has been written for validation.
 public sealed record PlanDraft(string RunId, int Attempt);

@@ -36,7 +36,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         HandoverInput.CopyReferenceMapsToRun(handover, msg.HandoverPath, runDir);
         // A resume is a new attempt, and names the procedures it runs with: each trace says which prompts and policies ran it.
         await svc.LogAsync(msg.RunId, "start", LedgerKinds.RunStarted,
-            payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath)), ct: cancellationToken);
+            payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath), msg.ResumeArgs), ct: cancellationToken);
         // Once per run: a resume reads the row back and does not write it again.
         if (!handover.UiUnchecked.IsEmpty)
         {

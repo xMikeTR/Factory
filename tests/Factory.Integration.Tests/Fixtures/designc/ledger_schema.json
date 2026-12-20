@@ -96,6 +96,7 @@
     "spec_bound_shape",
     "hash_not_blank",
     "checkpoint_shape",
+    "resume_shape",
     "ended_needs_reason",
     "aborted_needs_reason",
     "caught_by_member",
@@ -1085,13 +1086,18 @@
         "run",
         "handover"
       ],
-      "optional": [],
+      "optional": [
+        "resume"
+      ],
       "enums": {},
       "types": {
         "run": "string",
-        "handover": "string"
+        "handover": "string",
+        "resume": "object"
       },
-      "rules": []
+      "rules": [
+        "resume_shape"
+      ]
     },
     "stage_verdict": {
       "stream": "pipeline.jsonl",

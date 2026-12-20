@@ -22,8 +22,14 @@ public static partial class Procedures
     }
 
     /// run_started payload: {"procedures":[{id, version, hash}]}, what TraceReader reads back.
-    public static string RunStartedPayload(IReadOnlyList<ProcedureRef> refs) =>
-        JsonSerializer.Serialize(new { procedures = refs.Select(r => new { id = r.Id, version = r.Version, hash = r.Hash }) });
+    /// With `resumeArgs` (the `run` command line, see ResumeCommand) it also carries {"resume":{"args":[...]}}, which designc shows as the resume command.
+    public static string RunStartedPayload(IReadOnlyList<ProcedureRef> refs, IReadOnlyList<string>? resumeArgs = null)
+    {
+        var procedures = refs.Select(r => new { id = r.Id, version = r.Version, hash = r.Hash });
+        return resumeArgs is null
+            ? JsonSerializer.Serialize(new { procedures })
+            : JsonSerializer.Serialize(new { procedures, resume = new { args = resumeArgs } });
+    }
 
     private static IEnumerable<string> Files(string dir, string pattern) =>
         Directory.Exists(dir) ? Directory.EnumerateFiles(dir, pattern) : [];
