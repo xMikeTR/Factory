@@ -233,9 +233,16 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                 var holdout = sc.GetProperty("holdout") is { ValueKind: JsonValueKind.Object } h ? h.GetProperty("sha256").GetString() : null;
                 var cases = sc.GetProperty("holdout_cases").EnumerateArray()
                     .Select(c => new UiHoldoutCase(c.GetProperty("criterion").GetString()!, c.GetProperty("case").GetInt32(), c.GetProperty("state").GetString()!, c.GetProperty("sha256").GetString()!)).ToList();
+                // `machine` and `paths` are optional: a handover frozen before designc wrote them reads as it always did.
+                var machine = sc.TryGetProperty("machine", out var m) && m.ValueKind == JsonValueKind.Object ? FSharpOption<string>.Some(m.GetRawText()) : FSharpOption<string>.None;
+                var paths = sc.TryGetProperty("paths", out var ps) && ps.ValueKind == JsonValueKind.Array
+                    ? ps.EnumerateArray().Select(p => new UiPath(Core.ToList(p.GetProperty("steps").EnumerateArray().Select(st =>
+                        new UiPathStep(st.GetProperty("from").GetString()!, st.GetProperty("event").GetString()!, st.GetProperty("on").GetRawText(), st.GetProperty("to").GetString()!))),
+                        p.GetProperty("target").GetString()!)).ToList()
+                    : [];
                 if (spec is null || template is null || components.Any(c => c is null) || component is null || file is null) continue;
                 screens.Add(new UiScreen(name, component, file, spec, template, Core.ToList(components.Select(c => c!)), Core.ToList(previews.Select(p => Tuple.Create(p.Name, p.Item2))),
-                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames)));
+                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames), machine, Core.ToList(paths)));
             }
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); }

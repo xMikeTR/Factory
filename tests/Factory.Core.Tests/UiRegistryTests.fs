@@ -134,6 +134,41 @@ let tests : (string * (unit -> unit)) list =
           equal 2 d.Length "registry and setup"
           let changed = UiBaseline.drift (Map [ "ui-contract/setup.tsx", "a" ]) (Map [ "ui-contract/setup.tsx", "b" ])
           equal [ "modified: ui-contract/setup.tsx" ] changed "a changed setup"
+      "ui brief: a screen with a machine is told to use useMachine with the machine verbatim; one without is not", fun () ->
+          let machine = """{"id":"b","initial":"loading","states":{"loading":{"on":{"DATA_ARRIVES":"ready"}},"ready":{}}}"""
+          let screen m : UiScreen =
+              { Screen = "bordereaux"; Component = "BordereauxList"; File = "src/BordereauxList.tsx"
+                Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
+                Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = "{}" }
+                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = [] }
+          let with' = (UiBrief.section [ screen (Some machine) ]).Value
+          has "useMachine(createMachine(machine))" with' "useMachine"
+          has machine with' "machine verbatim"
+          let without = (UiBrief.section [ screen None ]).Value
+          equal false (without.Contains "useMachine") "no machine, no instruction"
+      "ui paths: one generated test per path, in order, each titled with its states", fun () ->
+          let step f e on t : UiPathStep = { From = f; Event = e; On = on; To = t }
+          let paths : UiPath list =
+              [ { Steps = [ step "loading" "DATA_ARRIVES" """{"event":"data arrives"}""" "ready" ]; Target = "ready" }
+                { Steps = [ step "loading" "DATA_ARRIVES" """{"event":"data arrives"}""" "ready"
+                            step "ready" "CLICK_CLEAR" """{"click":{"role":"button","name":"Clear all"}}""" "ready" ]; Target = "ready" } ]
+          let text = UiPathTest.text "bordereaux" "BordereauxList" "src/BordereauxList.tsx" "loading" paths
+          has "describe(\"bordereaux paths\"" text "describe"
+          has "const initial = \"loading\";" text "initial"
+          has "test(\"path 1: loading > ready\", async () => { await walk(paths[0].steps); });" text "path 1"
+          has "test(\"path 2: loading > ready > ready\", async () => { await walk(paths[1].steps); });" text "path 2"
+          has """on: {"click":{"role":"button","name":"Clear all"}}""" text "the trigger as written"
+          has "../../src/BordereauxList" text "page import"
+          equal 2 (System.Text.RegularExpressions.Regex.Matches(text, "  test\\(").Count) "two tests"
+      "ui paths: a failed path test is named by its title, and an unexecuted one is not counted", fun () ->
+          let report =
+              """{"testResults":[{"assertionResults":[
+                {"title":"path 1: loading > ready","status":"passed","ancestorTitles":["bordereaux paths"],"failureMessages":[]},
+                {"title":"path 2: loading > error","status":"failed","ancestorTitles":["bordereaux paths"],"failureMessages":["AssertionError: aria drift in error\n  at x"]},
+                {"title":"ready aria","status":"failed","ancestorTitles":["bordereaux page"],"failureMessages":["nope"]}]}]}"""
+          equal [ { Path = "path 2: loading > error"; Detail = "AssertionError: aria drift in error" } ] (UiReport.pathFailures "bordereaux" report) "named"
+          equal 2 (UiReport.pathExecuted "bordereaux" report) "executed"
+          equal 1 (UiReport.executed "bordereaux" report) "the page tests do not count path tests"
       "ui brief: no owned screen means no section, so such a task's brief is unchanged", fun () ->
           equal None (UiBrief.section []) "none"
       "ui brief: a screen names its files and the plain layout rule, and the setup rule", fun () ->
@@ -142,7 +177,7 @@ let tests : (string * (unit -> unit)) list =
                 Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
                 Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = tpl }
                 Components = [ { Path = "ui/pack/components/Button.json"; Sha256 = ""; Text = "{}" } ]
-                Previews = []; Holdout = None; HoldoutCases = []; Planned = [] }
+                Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = [] }
           let plain = (UiBrief.section [ screen plainTemplate ]).Value
           has "`src/BordereauxList.tsx`, component `BordereauxList`" plain "page"
           has "`ui-contract/specs/bordereaux.json`" plain "spec"

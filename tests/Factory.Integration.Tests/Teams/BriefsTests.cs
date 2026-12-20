@@ -184,7 +184,7 @@ public class BriefsTests
         if (template is null) return handover;
         var s = handover.Ui.Single();
         var t = template(s.Template.Text);
-        return handover.WithUi(FactoryCore.ToList([new UiScreen(s.Screen, s.Component, s.File, s.Spec, new UiText(s.Template.Path, s.Template.Sha256, t), s.Components, s.Previews, s.Holdout, s.HoldoutCases, s.Planned)]));
+        return handover.WithUi(FactoryCore.ToList([new UiScreen(s.Screen, s.Component, s.File, s.Spec, new UiText(s.Template.Path, s.Template.Sha256, t), s.Components, s.Previews, s.Holdout, s.HoldoutCases, s.Planned, s.Machine, s.Paths)]));
     }
 
     private static PlannedTask Writer(string path) =>

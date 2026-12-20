@@ -129,7 +129,20 @@ module Json =
             collect (arr p o "holdoutCases") (fun q v ->
                 let co = obj q v
                 { Criterion = str q co "criterion"; Case = int q co "case" 0; State = str q co "state"; Sha256 = str q co "sha256" })
-          Planned = (match o.["planned"] with null -> [] | _ -> strs p o "planned") }
+          Planned = (match o.["planned"] with null -> [] | _ -> strs p o "planned")
+          Machine = (match o.["machine"] with null -> None | m -> Some(m.ToJsonString()))
+          Paths =
+            (match o.["paths"] with
+             | null -> []
+             | _ ->
+                collect (arr p o "paths") (fun q v ->
+                    let po = obj q v
+                    { Target = str q po "target"
+                      Steps =
+                        collect (arr q po "steps") (fun r sv ->
+                            let so = obj r sv
+                            { From = str r so "from"; Event = str r so "event"; To = str r so "to"
+                              On = (match so.["on"] with null -> fail $"{r}.on: required" | t -> t.ToJsonString()) }) })) }
 
     let private decodeNamedTest p n =
         let o = obj p n
@@ -432,7 +445,13 @@ module Json =
                                   match s.Holdout with Some h -> "holdout", JsonValue.Create h | None -> ()
                                   "holdoutCases",
                                   JsonArray(s.HoldoutCases |> List.map (fun c -> node [ "criterion", JsonValue.Create c.Criterion; "case", JsonValue.Create c.Case; "state", JsonValue.Create c.State; "sha256", JsonValue.Create c.Sha256 ]) |> Array.ofList)
-                                  if not s.Planned.IsEmpty then "planned", strArr s.Planned ]
+                                  if not s.Planned.IsEmpty then "planned", strArr s.Planned
+                                  match s.Machine with Some m -> "machine", JsonNode.Parse m | None -> ()
+                                  if not s.Paths.IsEmpty then
+                                      "paths",
+                                      JsonArray(s.Paths |> List.map (fun p ->
+                                          node [ "steps", JsonArray(p.Steps |> List.map (fun st -> node [ "from", JsonValue.Create st.From; "event", JsonValue.Create st.Event; "on", JsonNode.Parse st.On; "to", JsonValue.Create st.To ]) |> Array.ofList)
+                                                 "target", JsonValue.Create p.Target ]) |> Array.ofList) ]
                        "ui", JsonArray(h.Ui |> List.map screen |> Array.ofList)
                    match h.Tests with
                    | Some t ->

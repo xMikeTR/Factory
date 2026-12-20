@@ -369,7 +369,9 @@ let tests: (string * (unit -> unit)) list =
               { Screen = "bordereaux"; Component = "BordereauxList"; File = "src/BordereauxList.tsx"; Spec = txt "ui/specs/bordereaux.json"
                 Template = txt "ui/pack/templates/list-detail.json"; Components = [ txt "ui/pack/components/Button.json" ]
                 Previews = [ "ready-chromium-linux.png", "cd" ]; Holdout = Some "ef"
-                HoldoutCases = [ { Criterion = "AC-UI-1"; Case = 4; State = "ready"; Sha256 = "01" } ]; Planned = [] }
+                HoldoutCases = [ { Criterion = "AC-UI-1"; Case = 4; State = "ready"; Sha256 = "01" } ]; Planned = []
+                Machine = Some """{"id":"b","initial":"loading","states":{"loading":{}}}"""
+                Paths = [ { Steps = [ { From = "loading"; Event = "E"; On = """{"event":"e"}"""; To = "loading" } ]; Target = "loading" } ] }
           let back = match Json.parseHandover (Json.writeHandover { specHandover with Ui = [ screen ] }) with Ok h -> h | Error es -> failwithf "%A" es
           equal [ screen ] back.Ui "round trip"
           let old = match Json.parseHandover (Json.writeHandover specHandover) with Ok h -> h | Error es -> failwithf "%A" es

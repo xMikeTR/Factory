@@ -147,6 +147,15 @@ Not useful here: in-source testing, benchmarking, type testing. Sharding (`--sha
 
 desigc's `scenarios.json` (pinned: `handover-scenarios.example.json`) lists generated tests `ui-contract/tests/<screen>.scenarios.page.test.tsx`. `DesigncHandoverReader` verifies each sha256 and refuses the handover on a mismatch; `UiContractSeed` writes them verbatim into the seed commit, so they are in the drift baseline and read-only to agents. The `ui:` run executes them with the page tests; `UiReport.scenarioFailures` reads describe `"<screen> scenarios"`, titles `"<id> example <n>"`, and maps each failure to `body` (wrong value), `not_sent` (nothing sent) or `other`. Page-test counting ignores them. The verdict is a `stage_verdict` row, stage `scenario`, with `failures[].criterion` = `<id> example <n>` and `scenario` set when exactly one scenario failed; escapes tied to a scenario are `spec_gap`. Proof: `ScenarioDockerTests` (page sending the right body passes, wrong field name fails naming scenario and example), `UiContractSeedTests` (edit is drift).
 
+## 9a. State machines and path tests (B3)
+
+designc's `ui.json` screens may carry `machine` (an XState v5 config) and `paths` (a transition cover; designc `docs/ui-state-graph.md`). Both are optional: an older handover reads as before. `Handover.Ui[].Machine` holds the machine as JSON text, `Paths` the steps.
+
+- **Brief.** A task that owns a screen with a machine is told to build it with `useMachine(createMachine(machine))` from `@xstate/react`, and gets the machine verbatim (`UiBrief.section`). This is context, not a gate: nothing checks that the page really uses `useMachine`.
+- **Tests.** `UiContractSeed` writes `ui-contract/tests/<screen>.paths.page.test.tsx` (`UiPathTest`), one test per path, titled `path <n>: a > b > c`. The Factory writes it, so it is in the drift baseline and read-only to agents. It runs in the same `ui-page` Vitest project as the page test (browser mode, Chromium in the runner image), not in a separate Playwright runner. A `click`, `fill` or `select` step acts on `getByRole(role, {name})`. An `event` step (data arrives, request fails) serves the target state's data and mounts the page again. After each step the screen must match the approved ARIA snapshot of the step's `to` state.
+- **Verdict.** `UiReport.pathFailures` reads describe `"<screen> paths"`. A failed path is a `ui_check_failed` row of kind `path` whose detail names the path; a run that did not execute every path is `could_not_run`. Page-test counting ignores path tests.
+- **Not proved here.** The generated test has not been run in the runner image (that needs Docker and the app's browser setup); the tests prove the text, the reader, the brief and the verdict.
+
 ## Slices
 
 1. **Preview run.** `factory-s2 preview`, `ui_preview_rendered`, the generated preview test, sandbox command and exit codes.

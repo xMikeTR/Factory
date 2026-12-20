@@ -193,6 +193,89 @@ describe("@SCREEN@ page", () => {
         let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen)
         head + String.Join("", states |> List.map (fun s -> perState.Replace("@S@", s))) + "});\n"
 
+/// The generated path test of a screen with a state machine (docs/ui-state-graph.md, "How the Factory can use them"): one test per
+/// `paths` entry, written by the Factory beside the page test and never by an agent. It runs in the same Vitest `ui-page` project
+/// (Chromium via the browser provider, the runner image's harness), not Playwright's own runner: that is the harness the page tests
+/// already use. A `click`, `fill` or `select` step acts on `getByRole(role, {name})`. An `event` step is not a user action, so the
+/// test serves the target state's data (`handlersFor`) and mounts the page again. After every step the screen must show the step's
+/// `to` state: the same ARIA check the page test makes against the approved picture of that state.
+[<RequireQualifiedAccess>]
+module UiPathTest =
+    let private header = """import React from "react";
+import { describe, test, expect } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import spec from "../specs/@SCREEN@.json";
+import { ariaFiles, checkAria, handlersFor, useWorker } from "../preview/vitest-ui";
+@PAGE@
+
+const approvedAria = ariaFiles(import.meta.glob("../previews/**/*.aria.yml", { query: "?raw", import: "default", eager: true }) as Record<string, string>);
+
+type On = { event: string } | { click: { role: string; name: string } } | { fill: { role: string; name: string } } | { select: { role: string; name: string } };
+type Step = { from: string; event: string; on: On; to: string };
+const initial = @INITIAL@;
+const paths: { target: string; steps: Step[] }[] = @PATHS@;
+
+describe("@SCREEN@ paths", () => {
+  const worker = useWorker();
+
+  const mount = async (state: string) => {
+    worker.use(...handlersFor(spec as any, state));
+    const view = await render(<div data-testid="ui-root"><Page /></div>);
+    await expect.element(page.getByTestId("ui-root")).toBeInTheDocument();
+    return view;
+  };
+
+  const act = async (on: On) => {
+    const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
+    const { role, name } = (on as any)[verb] as { role: string; name: string };
+    const target = page.getByRole(role as any, { name });
+    if (verb === "click") { await target.click(); return; }
+    // A list control takes its last option; anything else is typed into.
+    if (role === "combobox" || role === "listbox" || verb === "select") {
+      const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
+      await target.selectOptions(options[options.length - 1]);
+    } else await target.fill("x");
+  };
+
+  const walk = async (steps: Step[]) => {
+    let view = await mount(initial);
+    await checkAria(spec as any, initial, "../previews", approvedAria);
+    for (const step of steps) {
+      if ("event" in step.on) { await view.unmount(); view = await mount(step.to); }
+      else await act(step.on);
+      await checkAria(spec as any, step.to, "../previews", approvedAria);
+    }
+  };
+
+"""
+    /// The title of path `n` (1-based): `path 2: loading > ready`. The Factory reads it back from the Vitest report to name the path.
+    let title (n: int) (path: UiPath) : string =
+        let states = (match path.Steps with | [] -> [ path.Target ] | first :: _ -> first.From :: (path.Steps |> List.map (fun s -> s.To)))
+        $"path {n}: " + String.Join(" > ", states)
+
+    // Relaxed escaping keeps `>` and `'` readable in the test file; quotes, backslashes and control characters are still escaped.
+    let private jsOptions = JsonSerializerOptions(Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)
+    let private js (s: string) = JsonSerializer.Serialize(s, jsOptions)
+
+    /// The machine's `initial` state, or None when the machine text has none.
+    let initialOf (machineJson: string) : string option =
+        try
+            use d = JsonDocument.Parse machineJson
+            match d.RootElement.TryGetProperty "initial" with
+            | true, i when i.ValueKind = JsonValueKind.String -> Some(i.GetString())
+            | _ -> None
+        with :? JsonException -> None
+
+    let text (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) : string =
+        let step (st: UiPathStep) = $"{{ from: {js st.From}, event: {js st.Event}, on: {st.On}, to: {js st.To} }}"
+        let one (p: UiPath) =
+            let steps = String.Join(", ", p.Steps |> List.map step)
+            $"{{ target: {js p.Target}, steps: [{steps}] }}"
+        let literal = "[\n" + String.Join("", paths |> List.map (fun p -> "  " + one p + ",\n")) + "]"
+        let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial).Replace("@PATHS@", literal)
+        head + String.Join("", paths |> List.mapi (fun i p -> $"  test({js (title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n")) + "});\n"
+
 type UiFailure = { State: string; Kind: string; Placement: string option; Detail: string }
 
 /// A scenario test that failed. `Criterion` is the test title, `<scenario id> example <n>`. `Kind` is `body` (a request arrived with a
@@ -212,6 +295,9 @@ module UiBlame =
                 || t.Writes |> List.exists (fun w -> PathPattern.matches w file))
             |> List.map (fun t -> t.Id)
         element |> Option.map (fun e -> e.Id.Value), blamed
+
+/// A path test that failed: `Path` is its title (`path 2: loading > ready`), `Detail` the first line of the failure.
+type UiPathFailure = { Path: string; Detail: string }
 
 /// Reads a Vitest JSON report of the generated page test. A failed `<state> placements` test is
 /// `placement-missing` when the kit says the element is absent, else `placement-pixels`.
@@ -247,6 +333,41 @@ module UiReport =
     /// How many of this screen's tests ran to a verdict (passed or failed): fewer than 3 per state means some never ran.
     let executed (screen: string) (reportJson: string) : int =
         results screen reportJson |> List.filter (fun (_, _, st, _) -> st = "passed" || st = "failed") |> List.length
+
+    /// (title, status, message) of this screen's path tests: the ones under describe `<screen> paths`.
+    let private pathResults (screen: string) (reportJson: string) =
+        let start = reportJson.IndexOf '{'
+        use d = JsonDocument.Parse(if start > 0 then reportJson.Substring start else reportJson)
+        match d.RootElement.TryGetProperty "testResults" with
+        | true, files when files.ValueKind = JsonValueKind.Array ->
+            [ for f in files.EnumerateArray() do
+                  match f.TryGetProperty "assertionResults" with
+                  | true, a ->
+                      for r in a.EnumerateArray() |> Seq.map (fun x -> x.Clone()) do
+                          let ours =
+                              match r.TryGetProperty "ancestorTitles" with
+                              | true, t when t.ValueKind = JsonValueKind.Array && t.GetArrayLength() > 0 -> t[0].GetString() = screen + " paths"
+                              | _ -> false
+                          if ours then
+                              let str (name: string) = match r.TryGetProperty name with | true, v when v.ValueKind = JsonValueKind.String -> v.GetString() | _ -> ""
+                              let msg =
+                                  match r.TryGetProperty "failureMessages" with
+                                  | true, m when m.ValueKind = JsonValueKind.Array -> String.Join("\n", [ for x in m.EnumerateArray() -> x.GetString() ])
+                                  | _ -> ""
+                              yield str "title", str "status", msg
+                  | _ -> () ]
+        | _ -> []
+
+    /// How many of this screen's path tests ran to a verdict (passed or failed).
+    let pathExecuted (screen: string) (reportJson: string) : int =
+        pathResults screen reportJson |> List.filter (fun (_, st, _) -> st = "passed" || st = "failed") |> List.length
+
+    /// The failed path tests of a screen, each named by its path title.
+    let pathFailures (screen: string) (reportJson: string) : UiPathFailure list =
+        [ for (title, status, msg) in pathResults screen reportJson do
+              if status = "failed" then
+                  let first = msg.Split('\n') |> Array.tryFind (fun l -> l.Trim() <> "") |> Option.defaultValue "failed"
+                  yield { Path = title; Detail = first.Trim() } ]
 
     /// (title, status, message) of this screen's scenario tests: the ones under describe `<screen> scenarios`.
     let private scenarioResults (screen: string) (reportJson: string) =

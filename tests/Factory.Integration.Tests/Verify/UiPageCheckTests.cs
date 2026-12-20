@@ -80,7 +80,7 @@ public sealed class UiPageCheckTests : IDisposable
     }
 
     private static Seeded Planned(Seeded s, params string[] names) =>
-        s with { Handover = s.Handover.WithUi(Core.ToList(s.Handover.Ui.Select(u => new UiScreen(u.Screen, u.Component, u.File, u.Spec, u.Template, u.Components, u.Previews, u.Holdout, u.HoldoutCases, Core.ToList(names))))) };
+        s with { Handover = s.Handover.WithUi(Core.ToList(s.Handover.Ui.Select(u => new UiScreen(u.Screen, u.Component, u.File, u.Spec, u.Template, u.Components, u.Previews, u.Holdout, u.HoldoutCases, Core.ToList(names), u.Machine, u.Paths)))) };
 
     private static IEnumerable<string> PlannedFailures(Seeded s) =>
         s.Ledger.Events.Where(e => e.Kind == LedgerKinds.UiCheckFailed).Select(e => Payload(e).GetProperty("detail").GetString()!).Where(d => d.Contains("still not built"));

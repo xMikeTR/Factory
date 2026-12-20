@@ -17,6 +17,8 @@ public sealed class FakeUiSandboxes(ISandboxFactory inner, string[] states) : IS
     /// What the holdout run saw in its working directory: the generated test and the sample were there while it ran.
     public List<(string Workdir, bool Test, bool Sample, string Command)> HoldoutRuns { get; } = [];
     public int PageRuns { get; private set; }
+    /// Path tests (`<screen> paths`) the page run also reports: title and status. Empty: none ran.
+    public List<(string Title, string Status)> PathResults { get; } = [];
     /// Acceptance holdout specs (`*.holdout-<n>.spec.ts`) whose run is reported failed, by file name.
     public HashSet<string> AcceptanceHoldoutFailing { get; } = [];
     /// What the acceptance holdout run saw: the spec files that were in its working directory, and the command.
@@ -43,7 +45,9 @@ public sealed class FakeUiSandboxes(ISandboxFactory inner, string[] states) : IS
     private string PageReport() => JsonSerializer.Serialize(new
     {
         testResults = new[] { new { assertionResults = states.SelectMany(s => new[] { "aria", "pixels", "placements" }.Select(k =>
-            new { ancestorTitles = new[] { Screen + " page" }, title = $"{s} {k}", status = "passed", failureMessages = Array.Empty<string>() })).ToArray() } },
+            new { ancestorTitles = new[] { Screen + " page" }, title = $"{s} {k}", status = "passed", failureMessages = Array.Empty<string>() }))
+            .Concat(PathResults.Select(p => new { ancestorTitles = new[] { Screen + " paths" }, title = p.Title, status = p.Status,
+                failureMessages = p.Status == "failed" ? new[] { "AssertionError: the aria snapshot differs" } : Array.Empty<string>() })).ToArray() } },
     });
 
     /// A runner that echoes the sample it was given into its failure messages, as a real assertion diff would.
