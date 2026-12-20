@@ -7,6 +7,8 @@ namespace Factory.S2.Verify;
 /// Each run is its own Verify row tagged with the spec, so the projector can write one `pobserve/<Spec>` check per spec.
 public static class PObserveRun
 {
+    public const string DefaultLogs = "artifacts/test-logs";
+
     /// Where the handover's frozen `behaviour/` is copied under the worktree: it has to be inside the sandbox mount.
     public const string SpecsDir = ".factory-results/pobserve/specs";
 

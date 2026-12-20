@@ -117,7 +117,7 @@ public sealed record FactorySettings(
         TokenLintCommand: Environment.GetEnvironmentVariable("FACTORY_TOKEN_LINT_CMD"),
         PlaywrightCli: Environment.GetEnvironmentVariable("FACTORY_PLAYWRIGHT_CLI") != "0",
         ScreenshotCommand: Environment.GetEnvironmentVariable("FACTORY_SCREENSHOT_CMD"),
-        PObserveLogs: Env("FACTORY_POBSERVE_LOGS", "artifacts/test-logs"));
+        PObserveLogs: Env("FACTORY_POBSERVE_LOGS", Factory.S2.Verify.PObserveRun.DefaultLogs));
 
     /// Which browser tool the implementer had, for the CLI-vs-MCP comparison: FACTORY_BROWSER_TOOL (cli | mcp), else cli when
     /// the CLI self-check is on, else none. Logged with every acting turn.
