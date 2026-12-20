@@ -155,7 +155,7 @@ public class MachineSlotTests : IDisposable
     }
 
     [Fact]
-    public async Task Gates_in_two_processes_never_run_heavy_commands_together()
+    public async Task Full_checks_in_two_processes_never_run_together()
     {
         var running = 0;
         var peak = 0;
@@ -163,18 +163,67 @@ public class MachineSlotTests : IDisposable
         {
             var gate = new HeavyGate(3, Slot());
             for (var i = 0; i < n; i++)
-                await using (await gate.EnterAsync(default))
+                await gate.HoldMachineAsync(async () =>
                 {
                     var now = Interlocked.Increment(ref running);
                     lock (this) peak = Math.Max(peak, now);
                     await Task.Delay(15);
                     Interlocked.Decrement(ref running);
-                }
+                    return 0;
+                }, default);
         }
 
         await Task.WhenAll(Process(4), Process(4), Process(4));
 
         Assert.Equal(1, peak);
+    }
+
+    [Fact]
+    public async Task Ordinary_heavy_commands_use_only_the_in_process_slots_while_another_process_holds_the_machine_slot()
+    {
+        using var other = await Slot().AcquireAsync(default);
+        var gate = new HeavyGate(2, Slot());
+        var running = 0;
+        var peak = 0;
+
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+        {
+            await using (await gate.EnterAsync(default))
+            {
+                var now = Interlocked.Increment(ref running);
+                lock (this) peak = Math.Max(peak, now);
+                await Task.Delay(100);
+                Interlocked.Decrement(ref running);
+            }
+        })).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(2, peak);
+    }
+
+    [Fact]
+    public async Task An_isolated_re_run_inside_a_full_check_does_not_wait_on_its_own_machine_slot()
+    {
+        var gate = new HeavyGate(2, Slot());
+
+        await gate.HoldMachineAsync(async () =>
+        {
+            await using (await gate.EnterExclusiveAsync(default)) { }
+            return 0;
+        }, default).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task An_isolated_re_run_outside_a_full_check_waits_for_the_machine_slot()
+    {
+        var other = await Slot().AcquireAsync(default);
+        var gate = new HeavyGate(2, Slot());
+
+        var entering = gate.EnterExclusiveAsync(default);
+        await Task.Delay(100);
+        Assert.False(entering.IsCompleted);
+
+        other.Dispose();
+        await (await entering.WaitAsync(TimeSpan.FromSeconds(5))).DisposeAsync();
     }
 
     [Fact]

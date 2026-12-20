@@ -4,7 +4,8 @@ namespace Factory.Harness.Sandbox;
 /// a passing check into a timeout. `slots` run at once; `EnterExclusiveAsync` waits for all of them
 /// to drain and keeps new ones out, for the isolated re-run of a command that timed out.
 ///
-/// With a `MachineSlot`, heavy commands of separate Factory processes on one machine also take turns, one at a time.
+/// With a `MachineSlot`, full checks and isolated re-runs of separate Factory processes on one machine take turns, one at a time;
+/// ordinary heavy commands only use this process's slots.
 public sealed class HeavyGate(int slots, MachineSlot? machine = null)
 {
     public static int DefaultSlots => Math.Max(1, Environment.ProcessorCount / 4);
@@ -17,13 +18,26 @@ public sealed class HeavyGate(int slots, MachineSlot? machine = null)
         await _turnstile.WaitAsync(ct);
         _turnstile.Release();
         await _slots.WaitAsync(ct);
-        try { return await WithMachineAsync(() => _slots.Release(), ct); }
-        catch { _slots.Release(); throw; }
+        return new Release(() => _slots.Release());
+    }
+
+    // Set while this async flow already holds the machine slot (a full check): its isolated re-runs must not wait on themselves.
+    private static readonly AsyncLocal<bool> Holding = new();
+
+    /// Runs `work` holding the machine-wide slot: one full check at a time across Factory processes. Per-unit commands inside it
+    /// still go through the in-process slots, and its isolated re-runs do not take the machine slot a second time.
+    public async Task<T> HoldMachineAsync<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        if (machine is null || Holding.Value) return await work();
+        using var held = await machine.AcquireAsync(ct);
+        Holding.Value = true;
+        try { return await work(); }
+        finally { Holding.Value = false; }
     }
 
     private async Task<IAsyncDisposable> WithMachineAsync(Action release, CancellationToken ct)
     {
-        if (machine is null) return new Release(release);
+        if (machine is null || Holding.Value) return new Release(release);
         var held = await machine.AcquireAsync(ct);
         return new Release(() => { held.Dispose(); release(); });
     }
@@ -96,6 +110,8 @@ public interface IRunsAlone
 /// isolated re-run after a plain failure; the second answer stands, and `onFlakyRetry` is told so the retry is never hidden.
 public sealed class GatedSandboxFactory(ISandboxFactory inner, HeavyGate gate, Func<string, bool>? isFlaky = null, Func<string, Task>? onFlakyRetry = null) : ISandboxFactory
 {
+    public HeavyGate Gate => gate;
+
     public async Task<ICommandSandbox> ForTeamAsync(string teamId, string worktree, CancellationToken ct) =>
         new GatedSandbox(await inner.ForTeamAsync(teamId, worktree, ct), gate, isFlaky, onFlakyRetry);
 

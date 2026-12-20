@@ -1,3 +1,4 @@
+using Factory.Harness.Sandbox;
 using System.Text;
 using System.Text.Json;
 using Factory.Core;
@@ -237,7 +238,10 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
             return;
         }
 
-        var (outcomes, uiOutcomes) = await FullCheckAsync(msg.RunId, integration, cancellationToken);
+        // One full check at a time on this machine (other sessions may be running theirs).
+        var (outcomes, uiOutcomes) = svc.Sandboxes is GatedSandboxFactory gated
+            ? await gated.Gate.HoldMachineAsync(() => FullCheckAsync(msg.RunId, integration, cancellationToken), cancellationToken)
+            : await FullCheckAsync(msg.RunId, integration, cancellationToken);
 
         var failed = outcomes.Where(o => o.ExitCode != 0).ToList();
         // The holdout runs only when everything visible passed, and before QA: nothing deterministic runs after it.
@@ -326,7 +330,9 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
 
     /// The full check as one callable operation (checkpoint, resume and the PR gate call it): outcomes of every check, failures included.
     public static async Task<List<VerifyOutcome>> RunFullCheckAsync(FactoryServices svc, string runId, string integrationPath, CancellationToken ct) =>
-        (await new IntegrationVerifyExecutor(svc).FullCheckAsync(runId, integrationPath, ct)).Outcomes;
+        (svc.Sandboxes is GatedSandboxFactory gated
+            ? await gated.Gate.HoldMachineAsync(() => new IntegrationVerifyExecutor(svc).FullCheckAsync(runId, integrationPath, ct), ct)
+            : await new IntegrationVerifyExecutor(svc).FullCheckAsync(runId, integrationPath, ct)).Outcomes;
 
     /// One repo's full suite in its own integration checkout: that repo's `integration.testCommand`, else discovered.
     private async Task RepoSuiteAsync(string runId, string repo, GitWorkspace git, List<VerifyOutcome> outcomes, TimeSpan timeout, CancellationToken ct)
