@@ -165,6 +165,8 @@ public sealed class FactoryServices(
     ICodeGenerator? codegen = null)
 {
     public FactorySettings Settings { get; } = settings;
+    /// The PR host bound to the registry repo, for a change run: its registry PR completes after the code PR (PairedMerge). Null on a dry run.
+    public IApprovalComments? RegistryHost { get; set; }
     /// One workspace per named repo (`--repo Api=.. --repo Ui=..`); empty for a single-repo run, where `Git` is the only one.
     public IReadOnlyDictionary<string, GitWorkspace> RepoGits { get; } = repoGits ?? new Dictionary<string, GitWorkspace>();
 

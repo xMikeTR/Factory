@@ -32,7 +32,7 @@ public interface IApprovalComments
 
 /// GitHub via the gh CLI, authenticated as the operator. Who may approve is the policy's
 /// allow-list (Merge.approvals), never "whoever commented".
-public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprovalComments, IMergedPullRequests
+public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprovalComments, IMergedPullRequests, IPullRequestState
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
@@ -52,6 +52,9 @@ public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprova
     public Task MergeAsync(string url, string headSha, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--squash", "--match-head-commit", headSha);
 
     public Task<string> HeadAsync(string url, CancellationToken ct) => Gh(ct, "pr", "view", url, "--json", "headRefOid", "--jq", ".headRefOid");
+
+    public async Task<bool> IsCompletedAsync(string url, CancellationToken ct) =>
+        await Gh(ct, "pr", "view", url, "--json", "state", "--jq", ".state") == "MERGED";
 
     public async Task<string?> MergedPullRequestAsync(string head, CancellationToken ct)
     {
@@ -89,7 +92,7 @@ public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprova
 /// Azure DevOps Repos via the az CLI (azure-devops extension), signed in as the operator. The organisation,
 /// project and repository come from the repo's origin remote (az's --detect), so nothing about them is configured.
 /// Approval is the branch policy (required reviewers, reset votes on push) at the head the Factory built, never comments or a Factory allow-list.
-public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPullRequests, IMergedPullRequests, IApprovalComments, IPolicyApprovals
+public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPullRequests, IMergedPullRequests, IApprovalComments, IPolicyApprovals, IPullRequestState
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
@@ -120,6 +123,9 @@ public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPull
     public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
 
     public async Task<string> HeadAsync(string url, CancellationToken ct) => (await ShowAsync(url, ct)).Head;
+
+    public async Task<bool> IsCompletedAsync(string url, CancellationToken ct) =>
+        await Az(ct, "repos", "pr", "show", "--id", IdOf(url), "--query", "status", "-o", "tsv") == "completed";
 
     public async Task<PolicyApproval> ApprovedPerPolicyAsync(string url, CancellationToken ct) =>
         AzdoPolicies.Evaluate(await Az(ct, "repos", "pr", "policy", "list", "--id", IdOf(url), "-o", "json"));

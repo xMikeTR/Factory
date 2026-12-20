@@ -4,7 +4,12 @@ using Factory.Core;
 namespace Factory.S2;
 
 /// How a run ended: a RunFinished status (merged, parked, ...), or refused / no_result from the CLI.
-public sealed record RunOutcome(string Status, string Reason, int ExitCode);
+public sealed record RunOutcome(string Status, string Reason, int ExitCode)
+{
+    /// 0 done, 3 parked for a person (including checkpoints), 1 anything else.
+    public static int ExitCodeOf(string status) =>
+        status switch { "merged" or "auto_merge_enabled" or "ready_for_review" => 0, "parked" or Checkpoint.Status or Checkpoint.DriftStatus => 3, _ => 1 };
+}
 
 /// `.factory/runs/<id>/result.json`: how the last attempt at a run ended and why, written on every exit
 /// path (a crash is `failed`, a rejected input `rejected`, Ctrl+C `cancelled`) so the reason is on disk,
