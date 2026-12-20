@@ -741,6 +741,14 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                         $"merge_refused {url}: the host would not merge commit {head} (the PR head probably moved after approval, or a required check is pending). Nothing was merged. Look at the PR and re-run with --run-id. {e.Message}"), cancellationToken: cancellationToken);
                     break;
                 }
+                if (RegistryApproval.Recorded(s.RunDir(runId)) is { } registry)
+                {
+                    // A change run: the code is merged, now the registry PR at the approved commit. One `merged` row carries both.
+                    var code = new CodeMerge(url, head, by, singleOperator);
+                    await PairedMerge.RecordCodeMergedAsync(svc, runId, code, cancellationToken);
+                    await context.SendMessageAsync(await PairedMerge.FinishAsync(svc, runId, registry, code, cancellationToken), cancellationToken: cancellationToken);
+                    break;
+                }
                 await svc.LogAsync(runId, "merge", LedgerKinds.Merge, outcome: "merged",
                     payload: JsonSerializer.Serialize(new { url, head, by, single_operator = singleOperator }), ct: cancellationToken);
                 await context.SendMessageAsync(new RunFinished(runId, "merged", string.Join(", ", by)), cancellationToken: cancellationToken);
@@ -753,6 +761,12 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 // No PR host can merge: a person merges the branch and says so, so the run never claims a merge that did not happen.
                 await context.SendMessageAsync(new MergeApprovalRequest(runId, url, verdict.Tier.ToString(),
                     [$"no pull request host: merge {branch} into {s.BaseBranch} yourself", .. verdict.Reasons]), cancellationToken: cancellationToken);
+                break;
+            case { IsMergeNow: true } when RegistryApproval.Recorded(s.RunDir(runId)) is not null:
+                // Host auto-merge completes the code PR later, unpinned and without the registry PR: a change run ships both together or neither.
+                await context.SendMessageAsync(new RunFinished(runId, "parked",
+                    $"auto_merge_refused {url}: a change run completes its code PR and its registry PR together, each pinned to the commit that was approved, and host auto-merge cannot do that. " +
+                    "Nothing was merged. Use a tiered merge policy (Merge.enforcement tiered in .factory/policy.yaml) and re-run with --run-id."), cancellationToken: cancellationToken);
                 break;
             default: // MergeNow
                 await svc.PullRequests.EnableAutoMergeAsync(url, cancellationToken);

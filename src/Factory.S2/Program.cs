@@ -194,6 +194,8 @@ try
                 // One PR host per named repo, bound to that repo's path; a dry run writes each repo's PR body in its own folder.
                 (name, path) => PullRequestHost(opts, path) as IPullRequests
                     ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId, name)));
+            // A change run completes its registry PR after the code PR: that PR lives on the registry's host.
+            if (approvedRegistry is not null) services.RegistryHost = PullRequestHost(opts, settings.RegistryPath) as IApprovalComments;
 
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
             RequireUiContract(parsed, Console.Error);
@@ -254,6 +256,14 @@ try
                 return new RunOutcome(checkpoint.Status, checkpoint.Detail, 3);
             }
 
+            // The code PR already merged on an earlier attempt: only the registry PR is left; nothing is rebuilt.
+            if (approvedRegistry is not null && await PairedMerge.CodeMergedAsync(services.Ledger, runId, cts.Token) is { } merged)
+            {
+                var finished = await PairedMerge.FinishAsync(services, runId, approvedRegistry, merged, cts.Token);
+                Console.WriteLine(RunReport.Line(finished));
+                return new RunOutcome(finished.Status, finished.Detail, RunOutcome.ExitCodeOf(finished.Status));
+            }
+
             Console.WriteLine($"run {runId}: re-run with --run-id {runId} to resume");
             var result = await WorkflowHost.RunAsync(
                 S2Workflow.Build(services),
@@ -265,7 +275,7 @@ try
             Console.WriteLine(result is null ? "run ended without a result" : RunReport.Line(result));
             return result is null
                 ? new RunOutcome("no_result", "run ended without a result", 1)
-                : new RunOutcome(result.Status, result.Detail, result.Status switch { "merged" or "auto_merge_enabled" or "ready_for_review" => 0, "parked" or Checkpoint.Status or Checkpoint.DriftStatus => 3, _ => 1 });
+                : new RunOutcome(result.Status, result.Detail, RunOutcome.ExitCodeOf(result.Status));
             }, Ended);
         }
 
