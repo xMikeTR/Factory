@@ -224,7 +224,9 @@ internal sealed class TaskLoop(
             if (green.Count > 0 && green.All(o => o.ExitCode == 0)
                 && await svc.Verify.P2pAsync(runId, _teamId, task, attempt, TestPlan.ofHandover(handover, task)?.Value, svc.Git, worktree, ct) is { } named)
                 green.Add(named);
-            if (green.Count > 0 && green.All(o => o.ExitCode == 0) && baseline is not null
+            // A task whose tests the handover names is checked on those (P2P above); the whole suite waits for the full check.
+            var ownTests = TestPlan.ofHandover(handover, task)?.Value is { } own && !TestPlan.isEmpty(own);
+            if (green.Count > 0 && green.All(o => o.ExitCode == 0) && baseline is not null && !ownTests
                 && SuiteDiscovery.Plan(svc.Settings.IntegrationTestCommand, worktree) is SuitePlan.Command suite
                 && await svc.Verify.RegressionAsync(runId, _teamId, task, baseline, suite.Item, worktree, ct) is { } regressed)
                 green.Add(regressed); // P2P: a test that passed before fails now, so this is not green

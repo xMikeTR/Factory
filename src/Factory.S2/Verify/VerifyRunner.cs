@@ -85,12 +85,27 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
     /// `stage` labels the ledger row: "integration_verify", or "close" for the suite on the merged commit.
     /// `spec` (and the `logs` it read) is set for one PObserve spec, so the row projects to designc as that spec's `pobserve/<Spec>` check.
     public async Task<VerifyOutcome> RunCommandAsync(string runId, string name, string command, string workDir, TimeSpan timeout, CancellationToken ct,
-        string? decision = null, string stage = "integration_verify", string? spec = null, string? logs = null)
+        string? decision = null, string stage = "integration_verify", string? spec = null, string? logs = null, bool suite = false)
     {
         await using var sandbox = await sandboxes.ForTeamAsync("integration", workDir, ct);
         // A decision check names the registry's own venv, which in the container is not the one it was built for.
         var run = decision is not null && sandbox.Kind == "docker" ? HostVenv.InContainer(command) : command;
-        var r = await sandbox.RunAsync(run, workDir, timeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct);
+        var env = new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId };
+        if (suite) env["FACTORY_TEST_RESULTS"] = ResultsPath;
+        var resultsFile = Path.Combine(workDir, ResultsPath);
+        ProcessResult r;
+        try
+        {
+            r = await sandbox.RunAsync(run, workDir, timeout, env, ct);
+            if (suite && !r.Succeeded && !r.TimedOut)
+            {
+                // A failing test suite: sort the failures into flaky and real by re-running them alone.
+                var results = Path.Combine(workDir, ResultsPath);
+                var tests = File.Exists(results) ? JUnit.Parse(await File.ReadAllTextAsync(results, ct)) : null;
+                r = (await ClassifyAsync(runId, "integration", sandbox, run, workDir, timeout, env, r, tests, ct)).Run;
+            }
+        }
+        finally { if (suite && File.Exists(resultsFile)) File.Delete(resultsFile); }
         var outcome = ToOutcome(name, r);
         // Only a PObserve row carries spec and logs: every other row keeps its payload as it was.
         var tail = r.Tail(2000);
@@ -273,9 +288,10 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         try
         {
             await using var sandbox = await sandboxes.ForTeamAsync(teamId, worktree, ct);
-            var r = await sandbox.RunAsync(command, worktree, SuiteTimeout,
-                new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId, ["FACTORY_TEST_RESULTS"] = ResultsPath }, ct);
-            return (File.Exists(results) ? JUnit.Parse(await File.ReadAllTextAsync(results, ct)) : null, r);
+            var env = new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId, ["FACTORY_TEST_RESULTS"] = ResultsPath };
+            var r = await sandbox.RunAsync(command, worktree, SuiteTimeout, env, ct);
+            var tests = File.Exists(results) ? JUnit.Parse(await File.ReadAllTextAsync(results, ct)) : null;
+            return await ClassifyAsync(runId, teamId, sandbox, command, worktree, SuiteTimeout, env, r, tests, ct);
         }
         finally
         {

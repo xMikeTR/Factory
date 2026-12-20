@@ -103,7 +103,7 @@ public static class RunClose
         await using var checkout = await svc.Git.BaselineCheckoutAsync(runId, ct, commitish);
         var outcomes = new List<VerifyOutcome>();
         if (SuiteDiscovery.Plan(s.IntegrationTestCommand, checkout.Path) is SuitePlan.Command suite)
-            outcomes.Add(await svc.Verify.RunCommandAsync(runId, "integration tests", suite.Item, checkout.Path, timeout, ct, stage: "close"));
+            outcomes.Add(await svc.Verify.RunCommandAsync(runId, "integration tests", suite.Item, checkout.Path, timeout, ct, stage: "close", suite: true));
         var handover = svc.LoadHandover(runId);
         outcomes.AddRange(await PObserveRun.RunAsync(svc, runId, handover, checkout.Path, timeout, ct, stage: "close"));
         if (!handover.AcceptanceSpecs.IsEmpty)
@@ -128,7 +128,7 @@ public static class RunClose
             await using var checkout = await git.BaselineCheckoutAsync(runId, ct, onHost ? $"origin/{svc.Settings.BaseBranch}" : svc.Settings.BaseBranch);
             var command = Factory.Harness.Policy.IntegrationPolicyFile.TestCommand(git.RepoPath) ?? Environment.GetEnvironmentVariable("FACTORY_INTEGRATION_TEST_CMD");
             if (SuiteDiscovery.Plan(command, checkout.Path) is SuitePlan.Command suite)
-                outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"integration tests ({repo})", suite.Item, checkout.Path, TimeSpan.FromMinutes(30), ct, stage: "close"));
+                outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"integration tests ({repo})", suite.Item, checkout.Path, TimeSpan.FromMinutes(30), ct, stage: "close", suite: true));
             commits.Add($"{repo}@{await git.HeadAsync(checkout.Path, ct)}");
         }
         var failed = outcomes.Where(o => o.ExitCode != 0).ToList();
