@@ -744,7 +744,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 if (RegistryApproval.Recorded(s.RunDir(runId)) is { } registry)
                 {
                     // A change run: the code is merged, now the registry PR at the approved commit. One `merged` row carries both.
-                    var code = new CodeMerge(url, head, by, singleOperator);
+                    var code = new CodeMerge(url, head, by, singleOperator, registry.Commit);
                     await PairedMerge.RecordCodeMergedAsync(svc, runId, code, cancellationToken);
                     await context.SendMessageAsync(await PairedMerge.FinishAsync(svc, runId, registry, code, cancellationToken), cancellationToken: cancellationToken);
                     break;

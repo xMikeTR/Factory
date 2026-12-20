@@ -257,7 +257,7 @@ try
             }
 
             // The code PR already merged on an earlier attempt: only the registry PR is left; nothing is rebuilt.
-            if (approvedRegistry is not null && await PairedMerge.CodeMergedAsync(services.Ledger, runId, cts.Token) is { } merged)
+            if (approvedRegistry is not null && await PairedMerge.RecoverCodeMergedAsync(services, runId, approvedRegistry.ReapprovedFrom ?? approvedRegistry.Commit, cts.Token) is { } merged)
             {
                 var finished = await PairedMerge.FinishAsync(services, runId, approvedRegistry, merged, cts.Token);
                 Console.WriteLine(RunReport.Line(finished));

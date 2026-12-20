@@ -46,13 +46,13 @@ public class PairedMergeTests
     private static MergePolicy Policy(MergeEnforcement e) => new(e, Core.DefaultMergePolicy.AutoMergeMaxRisk, Core.DefaultMergePolicy.AutoMergeMaxChangedLines);
 
     private static async Task<(TeamHarness H, FakeAzdo Code, FakeAzdo Reg, List<string> Log, ScriptedChatClient Model)> StartAsync(
-        MergeEnforcement? enforcement = null, Func<FactorySettings, FactorySettings>? shape = null)
+        MergeEnforcement? enforcement = null, Func<FactorySettings, FactorySettings>? shape = null, string suite = "true")
     {
         var log = new List<string>();
         var code = new FakeAzdo("code", CodePr, log);
         var reg = new FakeAzdo("registry", RegPr, log) { Head = () => Task.FromResult(S) };
         var model = new ScriptedChatClient();
-        var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), pullRequests: code, shapeSettings: shape,
+        var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), suite, pullRequests: code, shapeSettings: shape,
             mergePolicy: Policy(enforcement ?? MergeEnforcement.NewTiered(Microsoft.FSharp.Collections.ListModule.Empty<string>())));
         code.Head = () => h.Services.Git.HeadAsync(h.Services.Git.IntegrationPath(TeamHarness.RunId), default);
         reg.PolicyOk = true;
@@ -211,11 +211,75 @@ public class PairedMergeTests
         var s2 = Git(registry, "rev-parse", "HEAD");
         reg.Head = () => Task.FromResult(s2);
         var codeMerged = (await PairedMerge.CodeMergedAsync(h.Ledger, TeamHarness.RunId, default))!;
-        var done = await PairedMerge.FinishAsync(h.Services, TeamHarness.RunId, new ApprovedRegistry("c1", RegPr, s2, ""), codeMerged, default);
+        var done = await PairedMerge.FinishAsync(h.Services, TeamHarness.RunId, new ApprovedRegistry("c1", RegPr, s2, ""), codeMerged with { RegistryAtMerge = null }, default); // the full check is covered below; this registry dir would make it look for P models
 
         Assert.Equal("merged", done.Status);
         Assert.Equal(2, log.Count);
         Assert.Equal($"registry:{RegPr}@{s2}", log[1]);
+    }
+
+    [Fact]
+    public async Task A_run_that_died_after_the_host_merged_the_code_PR_recovers_the_code_merged_row_and_never_restarts()
+    {
+        var (h, code, _, log, _) = await StartAsync();
+        using var _h = h;
+        await h.Services.LogAsync(TeamHarness.RunId, "merge", LedgerKinds.Merge, outcome: "TwoApprovals",
+            payload: JsonSerializer.Serialize(new { url = CodePr, tier = "TwoApprovals" }));
+        Assert.Null(await PairedMerge.RecoverCodeMergedAsync(h.Services, TeamHarness.RunId, S, default)); // the host has not merged it: a normal run
+
+        code.Completed = true;
+        var head = await code.Head();
+        var recovered = await PairedMerge.RecoverCodeMergedAsync(h.Services, TeamHarness.RunId, S, default);
+
+        Assert.Equal(CodePr, recovered!.Pr);
+        Assert.Equal(head, recovered.Head); // the head the host reports
+        Assert.Single(h.Rows(LedgerKinds.Merge), e => e.Outcome == PairedMerge.CodeMergedOutcome);
+        var done = await PairedMerge.FinishAsync(h.Services, TeamHarness.RunId, RegistryApproval.Recorded(h.Services.Settings.RunDir(TeamHarness.RunId))!, recovered, default);
+        Assert.Equal("merged", done.Status);
+        Assert.Equal([$"registry:{RegPr}@{S}"], log); // only the registry PR merged
+        Assert.Equal(recovered.Head, (await PairedMerge.RecoverCodeMergedAsync(h.Services, TeamHarness.RunId, S, default))!.Head); // idempotent
+        Assert.Single(h.Rows(LedgerKinds.Merge), e => e.Outcome == PairedMerge.CodeMergedOutcome);
+    }
+
+    private static async Task<RunFinished> RepinnedAsync(TeamHarness h, FakeAzdo code, FakeAzdo reg)
+    {
+        File.Copy(h.WriteHandoverJson(), h.Services.Settings.HandoverCopyPath(TeamHarness.RunId), overwrite: true);
+        var head = await code.Head();
+        await PairedMerge.RecordCodeMergedAsync(h.Services, TeamHarness.RunId, new CodeMerge(CodePr, head, ["azure devops policy"], false, S), default);
+        var codeMerged = (await PairedMerge.CodeMergedAsync(h.Ledger, TeamHarness.RunId, default))!;
+        var s2 = new string('c', 40);
+        reg.Head = () => Task.FromResult(s2);
+        return await PairedMerge.FinishAsync(h.Services, TeamHarness.RunId, new ApprovedRegistry("c1", RegPr, s2, ""), codeMerged, default);
+    }
+
+    [Fact]
+    public async Task A_registry_re_pinned_after_the_code_merged_is_fully_checked_on_code_main_before_it_merges()
+    {
+        var (h, code, reg, log, _) = await StartAsync();
+        using var _h = h;
+
+        var done = await RepinnedAsync(h, code, reg);
+
+        Assert.Equal("merged", done.Status);
+        Assert.Equal($"registry:{RegPr}@{new string('c', 40)}", Assert.Single(log));
+        Assert.Contains(h.Rows(LedgerKinds.Verify), e => e.Stage == "integration_verify");
+        Assert.Single(h.Rows(LedgerKinds.Merge), e => e.Outcome == PairedMerge.CheckedOutcome);
+    }
+
+    [Fact]
+    public async Task A_failing_full_check_after_the_re_pin_parks_as_checkpoint_and_the_registry_PR_is_not_merged()
+    {
+        var (h, code, reg, log, _) = await StartAsync(suite: "false");
+        using var _h = h;
+
+        var parked = await RepinnedAsync(h, code, reg);
+
+        Assert.Equal(Checkpoint.Status, parked.Status);
+        Assert.StartsWith($"the code PR {CodePr} is already merged (at ", parked.Detail);
+        Assert.Contains($"and the registry PR {RegPr} is not. The full check of code main against the re-approved design cccccccccc failed", parked.Detail);
+        Assert.Contains("Next: fix this in a follow-up change", parked.Detail);
+        Assert.Empty(log);
+        Assert.DoesNotContain(h.Rows(LedgerKinds.Merge), e => e.Outcome == PairedMerge.CheckedOutcome);
     }
 
     [Fact]
