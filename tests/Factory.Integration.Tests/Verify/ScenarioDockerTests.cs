@@ -23,7 +23,7 @@ public sealed class ScenarioDockerTests : IDisposable
     private int _n;
 
     private static string TestText() => File.ReadAllText(Path.Combine(UiPreviewFixture.FixtureRoot, "..", "scenarios", "orders.scenarios.page.test.tsx"))
-        .Replace("../specs/orders.json", "../specs/bordereaux.json").Replace("{ OrdersList as Page } from \"../../src/pages/OrdersList\"", "{ BordereauxList as Page } from \"../../src/BordereauxList\"")
+        .Replace("../specs/orders.json", "../specs/bordereaux.json").Replace("\"../../src/pages/OrdersList\"", "\"../../src/BordereauxList\"").Replace("[\"OrdersList\"]", "[\"BordereauxList\"]")
         .Replace("orders scenarios", "bordereaux scenarios");
 
     private async Task<(Handover H, GitWorkspace Git, string Integration, MemoryLedger Ledger)> SeedAsync(string page)

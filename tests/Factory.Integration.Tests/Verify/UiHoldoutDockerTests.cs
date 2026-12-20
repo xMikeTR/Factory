@@ -27,10 +27,22 @@ public sealed class UiHoldoutDockerTests : IDisposable
         new(TaskId.NewTaskId(id), "title", "instructions", Core.ToList<ElementId>([]), Core.ToList([Plans.Pattern(path)]), Core.ToList<PathPattern>([]),
             Core.ToList<TaskId>([]), Core.ToList<DecisionId>([]), Core.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
-    private static async Task<Dictionary<string, byte[]>> RenderApprovedAsync()
+    /// The fixture spec's Button has an `icon` prop. A generated registry exports no `icons` (docs/ui-contract-verify.md), so the spec side
+    /// would draw the icon's name as text while the page draws the real icon: the holdout can never match. A screen run on the generated
+    /// registry therefore has no icon, in its spec and in its page.
+    private static string WithoutIcon(string spec) => spec.Replace("          \"icon\": \"download\",\n", "");
+
+    private static async Task<Dictionary<string, byte[]>> RenderApprovedAsync(bool noIcon = false)
     {
         var designc = UiPreviewFixture.DesigncDir()!;
         var f = await UiPreviewFixture.CreateAsync();
+        if (noIcon)
+        {
+            var specPath = Path.Combine(f.Registry, "ui", "specs", "bordereaux.json");
+            var text = File.ReadAllText(specPath);
+            Assert.NotEqual(text, WithoutIcon(text)); // the fixture still has the icon this strips
+            File.WriteAllText(specPath, WithoutIcon(text));
+        }
         var result = await new UiPreviewRunner(new DockerSandboxFactory(new DockerSandboxOptions()))
             .RunAsync(new UiPreviewRequest(f.Registry, "bordereaux", f.Repo, designc, "factory-s2-runner:latest"), default);
         Assert.True(result.ExitCode == 0, result.Message);
@@ -96,7 +108,7 @@ public sealed class UiHoldoutDockerTests : IDisposable
     {
         if (!Docker || UiPreviewFixture.DesigncDir() is null) return;
         var fx = await UiPreviewFixture.CreateAsync();
-        var h = UiHandoverDir.Create(await RenderApprovedAsync());
+        var h = UiHandoverDir.Create(await RenderApprovedAsync(noIcon: true), spec: WithoutIcon);
         var json = await HandoverInput.ResolveAsync(h.Dir, _state, default);
         var handover = Core.ParseHandover(await File.ReadAllTextAsync(json));
         var runDir = Path.Combine(_state, "runs", "r1");
@@ -108,7 +120,7 @@ public sealed class UiHoldoutDockerTests : IDisposable
         // The app has no registry.ts, a setup that adds a landmark (so the pictures would differ if it wrapped the page but not the preview, it must not), and a default export.
         File.Delete(Path.Combine(integration, "ui-contract", "registry.ts"));
         var pageFile = Path.Combine(integration, "src", "BordereauxList.tsx");
-        File.WriteAllText(pageFile, File.ReadAllText(pageFile).Replace("export function BordereauxList", "export default function BordereauxList"));
+        File.WriteAllText(pageFile, File.ReadAllText(pageFile).Replace("export function BordereauxList", "export default function BordereauxList").Replace(" icon={<DownloadIcon />}", ""));
         File.WriteAllText(Path.Combine(integration, "ui-contract", "setup.tsx"),
             "import React from \"react\";\nexport default function Setup({ children }: { children?: React.ReactNode }) { return <>{children}</>; }\n");
         await ProcessRunner.RunAsync("git", ["add", "-A"], integration, TimeSpan.FromSeconds(30));
