@@ -32,6 +32,19 @@ public sealed record SetupContext(
     private static async Task<bool> PyYamlLoadsForReal(PythonCommand py, CancellationToken ct) =>
         (await ProcessRunner.RunAsync(py.File, py.With(["-c", "import yaml"]), Environment.CurrentDirectory, TimeSpan.FromSeconds(20), ct: ct)).Succeeded;
 
+    /// `az repos policy list --branch <branch> --detect true` for the current folder's repo, or null when origin is not Azure DevOps or az is missing.
+    public Func<string, CancellationToken, Task<string?>> AzdoBranchPolicies { get; init; } = AzdoBranchPoliciesForReal;
+
+    private static async Task<string?> AzdoBranchPoliciesForReal(string branch, CancellationToken ct)
+    {
+        var cwd = Environment.CurrentDirectory;
+        var origin = await ProcessRunner.RunAsync("git", ["remote", "get-url", "origin"], cwd, TimeSpan.FromSeconds(10), ct: ct);
+        if (!origin.Succeeded || !(origin.Output.Contains("dev.azure.com") || origin.Output.Contains(".visualstudio.com"))) return null;
+        if (ExecutableLookup.FindOnProcessPath("az") is null) return null;
+        var r = await ProcessRunner.RunAsync("az", ["repos", "policy", "list", "--branch", branch, "--detect", "true", "-o", "json"], cwd, TimeSpan.FromSeconds(60), ct: ct);
+        return r.Succeeded ? r.Output : null;
+    }
+
     public static SetupContext FromProcess()
     {
         var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()

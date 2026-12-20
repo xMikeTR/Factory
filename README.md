@@ -414,8 +414,12 @@ to record a manual check as done. Too few approvals parks the run (`parked: awai
 extension and log in (`az login`, or `AZURE_DEVOPS_EXT_PAT`). The organisation, project and repo
 come from the repo's `origin` remote, so nothing about them is configured here. Runs push the
 integration branch and open (or reuse) a PR; auto mode sets auto-complete with squash; `close`
-finds the completed PR. Azure DevOps has no approval-comment path yet, so tiered approvals ask at
-the console. PR descriptions over Azure DevOps' 4000-character limit are cut with a note.
+finds the completed PR. Tiered approval on Azure DevOps is the branch policy, not `/approve`
+comments and not the approver list: the run merges only when the PR head is the commit the Factory
+pushed, a blocking required-reviewer policy exists and every blocking policy is `approved`. It then
+completes the PR (squash) pinned to that commit, so ADO refuses if the source moved. Park reasons:
+`pr_head_moved`, `policy_missing`, `awaiting_approval`, `merge_refused`. `doctor` warns when the
+target branch has no blocking reviewer policy that resets votes on push. PR descriptions over Azure DevOps' 4000-character limit are cut with a note.
 
 Opt-in live test (opens and closes a real PR):
 `FACTORY_LIVE_GITHUB=xMikeTR/fares-sample FACTORY_LIVE_APPROVER=<login> dotnet test tests/Factory.Integration.Tests --filter LiveGitHub`

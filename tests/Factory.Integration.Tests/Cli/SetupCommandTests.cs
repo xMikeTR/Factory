@@ -27,7 +27,8 @@ public abstract class SetupTestBase : IDisposable
     }
 
     protected SetupContext Ctx() => new(Env, Config, Home, () => Gcloud, OnPath.Contains,
-        (env, _) => { Tested.Add(env.GetValueOrDefault("FACTORY_PROVIDER", "")); return Task.FromResult("ok"); });
+        (env, _) => { Tested.Add(env.GetValueOrDefault("FACTORY_PROVIDER", "")); return Task.FromResult("ok"); })
+    { AzdoBranchPolicies = (_, _) => Task.FromResult<string?>(null) };
 
     protected async Task<(int Exit, string Out, string Err)> Run(string cmd, string stdin, params string[] args)
     {
@@ -181,6 +182,21 @@ public class ConfigCommandTests : SetupTestBase
 
 public class DoctorTests : SetupTestBase
 {
+    [Fact]
+    public async Task Doctor_warns_when_the_azdo_branch_lacks_a_reviewer_policy_that_resets_votes()
+    {
+        async Task<string> Doctor(string? policies)
+        {
+            var o = new StringWriter();
+            await SetupCommands.RunAsync("doctor", [], Ctx() with { AzdoBranchPolicies = (_, _) => Task.FromResult(policies) }, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+            return o.ToString();
+        }
+        Assert.DoesNotContain("Azure DevOps", await Doctor(null));
+        Assert.Contains("WARNING  main has no blocking required-reviewer policy", await Doctor("[]"));
+        Assert.Contains("does not reset votes", await Doctor(Support.AzdoFixtures.Policies(reset: false)));
+        Assert.Contains("ok       Azure DevOps main has a blocking reviewer policy that resets votes on push", await Doctor(Support.AzdoFixtures.Policies(reset: true)));
+    }
+
     [Fact]
     public async Task Doctor_names_the_pobserve_logs_folder_in_use()
     {

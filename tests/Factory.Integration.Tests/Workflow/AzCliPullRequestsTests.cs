@@ -24,6 +24,9 @@ public class AzCliPullRequestsTests : IDisposable
               *"--status active"*) echo '{{existing}}' ;;
               *"--status completed"*) echo '{{merged}}' ;;
               *"pr create"*) echo '{{Url}}' ;;
+              *"pr show"*) cat '{{_dir}}/show.json' ;;
+              *"pr policy list"*) cat '{{_dir}}/policies.json' ;;
+              *"devops invoke"*) cp "$(printf '%s\n' "$@" | grep -A1 -- --in-file | tail -1)" '{{_dir}}/patch-body.json' ;;
             esac
             """.Replace("\r", ""));
         Scripts.MakeExecutable(script);
@@ -76,6 +79,57 @@ public class AzCliPullRequestsTests : IDisposable
     {
         await Az().EnableAutoMergeAsync(Url, default);
         Assert.Equal(["repos", "pr", "update", "--id", "42", "--auto-complete", "true", "--squash", "true"], Calls().Single());
+    }
+
+    private const string Show = """{"lastMergeSourceCommit": {"commitId": "abc123"}, "repository": {"id": "repo-guid", "project": {"name": "Proj"}}}""";
+
+    [Fact]
+    public async Task Head_is_the_last_merge_source_commit()
+    {
+        File.WriteAllText(Path.Combine(_dir, "show.json"), Show);
+        Assert.Equal("abc123", await Az().HeadAsync(Url, default));
+        Assert.Equal(["repos", "pr", "show", "--id", "42", "-o", "json"], Calls().Single());
+    }
+
+    [Fact]
+    public async Task Approval_is_per_policy_the_exact_policy_list_command_and_a_reviewer_policy_must_exist()
+    {
+        var az = Az();
+        File.WriteAllText(Path.Combine(_dir, "policies.json"), AzdoFixtures.Evaluations(AzdoFixtures.Evaluation(AzdoFixtures.MinimumReviewers, "approved")));
+        Assert.True((await az.ApprovedPerPolicyAsync(Url, default)).Approved);
+        Assert.Equal(["repos", "pr", "policy", "list", "--id", "42", "-o", "json"], Calls().Single());
+
+        File.WriteAllText(Path.Combine(_dir, "policies.json"), AzdoFixtures.Evaluations(AzdoFixtures.Evaluation(AzdoFixtures.RequiredReviewers, "running", "Required reviewers")));
+        var waiting = await az.ApprovedPerPolicyAsync(Url, default);
+        Assert.False(waiting.Approved);
+        Assert.False(waiting.PolicyMissing);
+        Assert.Contains("Required reviewers is running", waiting.Why);
+
+        // a passing build policy alone is not an approval
+        File.WriteAllText(Path.Combine(_dir, "policies.json"), AzdoFixtures.Evaluations(AzdoFixtures.Evaluation("0609b952-1397-4640-95ec-e00a01b2c241", "approved", "Build")));
+        Assert.True((await az.ApprovedPerPolicyAsync(Url, default)).PolicyMissing);
+
+        // a non-blocking reviewer policy does not count, and a rejected blocking one blocks
+        File.WriteAllText(Path.Combine(_dir, "policies.json"), AzdoFixtures.Evaluations(AzdoFixtures.Evaluation(AzdoFixtures.MinimumReviewers, "approved", blocking: false)));
+        Assert.True((await az.ApprovedPerPolicyAsync(Url, default)).PolicyMissing);
+        File.WriteAllText(Path.Combine(_dir, "policies.json"), AzdoFixtures.Evaluations(
+            AzdoFixtures.Evaluation(AzdoFixtures.MinimumReviewers, "approved"), AzdoFixtures.Evaluation("0609b952-1397-4640-95ec-e00a01b2c241", "rejected", "Build")));
+        Assert.Contains("Build is rejected", (await az.ApprovedPerPolicyAsync(Url, default)).Why);
+    }
+
+    [Fact]
+    public async Task Merge_completes_with_squash_pinned_to_the_commit_through_az_devops_invoke()
+    {
+        File.WriteAllText(Path.Combine(_dir, "show.json"), Show);
+        await Az().MergeAsync(Url, "abc123", default);
+        var invoke = Calls()[1];
+        Assert.Equal(["devops", "invoke", "--area", "git", "--resource", "pullRequests",
+            "--route-parameters", "project=Proj", "repositoryId=repo-guid", "pullRequestId=42", "--http-method", "PATCH"], invoke.Take(12));
+        Assert.Equal(["--api-version", "7.1", "--detect", "true", "-o", "none"], invoke.Skip(14));
+        using var body = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(_dir, "patch-body.json")));
+        Assert.Equal("completed", body.RootElement.GetProperty("status").GetString());
+        Assert.Equal("abc123", body.RootElement.GetProperty("lastMergeSourceCommit").GetProperty("commitId").GetString());
+        Assert.Equal("squash", body.RootElement.GetProperty("completionOptions").GetProperty("mergeStrategy").GetString());
     }
 
     [Fact]

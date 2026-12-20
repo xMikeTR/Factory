@@ -107,8 +107,8 @@ public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprova
 
 /// Azure DevOps Repos via the az CLI (azure-devops extension), signed in as the operator. The organisation,
 /// project and repository come from the repo's origin remote (az's --detect), so nothing about them is configured.
-/// No approval comments: tiered mode on Azure DevOps asks at the console, as dry-run does.
-public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPullRequests, IMergedPullRequests
+/// Approval is the branch policy (required reviewers, reset votes on push) at the head the Factory built, never comments or a Factory allow-list.
+public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPullRequests, IMergedPullRequests, IApprovalComments, IPolicyApprovals
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
@@ -133,6 +133,44 @@ public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPull
     {
         var url = await Az(ct, "repos", "pr", "list", "--source-branch", head, "--status", "completed", "--query", $"[0].{UrlOf}", "-o", "tsv");
         return string.IsNullOrWhiteSpace(url) ? null : url;
+    }
+
+    /// No comments are read on Azure DevOps: an approval is a policy evaluation, not a `/approve` line.
+    public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
+
+    public async Task<string> HeadAsync(string url, CancellationToken ct) => (await ShowAsync(url, ct)).Head;
+
+    public async Task<PolicyApproval> ApprovedPerPolicyAsync(string url, CancellationToken ct) =>
+        AzdoPolicies.Evaluate(await Az(ct, "repos", "pr", "policy", "list", "--id", IdOf(url), "-o", "json"));
+
+    /// Completes (squash) only while the source is still `headSha`: ADO rejects a stale lastMergeSourceCommit. `az repos pr update`
+    /// cannot pin a commit, so this is the REST call through `az devops invoke`.
+    public async Task MergeAsync(string url, string headSha, CancellationToken ct)
+    {
+        var pr = await ShowAsync(url, ct);
+        var bodyFile = Path.GetTempFileName();
+        await File.WriteAllTextAsync(bodyFile, JsonSerializer.Serialize(new
+        {
+            status = "completed",
+            lastMergeSourceCommit = new { commitId = headSha },
+            completionOptions = new { mergeStrategy = "squash" },
+        }), ct);
+        try
+        {
+            await Az(ct, "devops", "invoke", "--area", "git", "--resource", "pullRequests",
+                "--route-parameters", $"project={pr.Project}", $"repositoryId={pr.RepositoryId}", $"pullRequestId={IdOf(url)}",
+                "--http-method", "PATCH", "--in-file", bodyFile, "--api-version", "7.1", "--detect", "true", "-o", "none");
+        }
+        finally { File.Delete(bodyFile); }
+    }
+
+    private async Task<(string Head, string Project, string RepositoryId)> ShowAsync(string url, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(await Az(ct, "repos", "pr", "show", "--id", IdOf(url), "-o", "json"));
+        var root = doc.RootElement;
+        return (root.GetProperty("lastMergeSourceCommit").GetProperty("commitId").GetString()!,
+            root.GetProperty("repository").GetProperty("project").GetProperty("name").GetString()!,
+            root.GetProperty("repository").GetProperty("id").GetString()!);
     }
 
     /// The body as is when it fits, else cut with a note pointing at the full one in the run folder.
