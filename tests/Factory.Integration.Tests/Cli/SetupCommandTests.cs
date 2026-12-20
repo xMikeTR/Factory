@@ -781,3 +781,43 @@ public class NpmrcWithLocalSandboxTests : SetupTestBase
         Assert.Null(Factory.Harness.Sandbox.NpmFeed.LocalProblem(true, docker));
     }
 }
+
+public class AzCliLauncherTests
+{
+    private const string Path = @"C:\Windows;C:\Program Files\Azure CLI\wbin";
+    private static readonly string Cmd = @"C:\Program Files\Azure CLI\wbin\az.cmd";
+    private static readonly string Py = @"C:\Program Files\Azure CLI\wbin\..\python.exe";
+
+    [Fact]
+    public void On_windows_az_runs_the_python_next_to_az_cmd_without_a_shell()
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Cmd, Py };
+        var (f, a) = AzCliLauncher.Resolve(["repos", "pr", "list"], Path, null, true, files.Contains);
+        Assert.Equal(Py, f);
+        Assert.Equal(["-IBm", "azure.cli", "repos", "pr", "list"], a.ToArray());
+    }
+
+    [Fact]
+    public void A_missing_python_fails_naming_both_paths()
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Cmd };
+        var e = Assert.Throws<InvalidOperationException>(() => AzCliLauncher.Resolve([], Path, null, true, files.Contains));
+        Assert.Contains(Cmd, e.Message);
+        Assert.Contains(Py, e.Message);
+    }
+
+    [Fact]
+    public void A_missing_az_cmd_fails_plainly()
+    {
+        var e = Assert.Throws<InvalidOperationException>(() => AzCliLauncher.Resolve([], Path, null, true, _ => false));
+        Assert.Contains("az.cmd", e.Message);
+    }
+
+    [Fact]
+    public void Elsewhere_az_is_unchanged()
+    {
+        var (f, a) = AzCliLauncher.Resolve(["account", "show"], "/usr/bin", null, false, _ => false);
+        Assert.Equal("az", f);
+        Assert.Equal(["account", "show"], a.ToArray());
+    }
+}

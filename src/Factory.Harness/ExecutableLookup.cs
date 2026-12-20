@@ -32,6 +32,7 @@ public static class ExecutableLookup
     /// Resolve `file` on the PATH (Windows only; a no-op elsewhere or for a path) and wrap .cmd/.bat launchers.
     public static (string File, IReadOnlyList<string> Args) ForProcess(string file, IEnumerable<string> args)
     {
+        if (OperatingSystem.IsWindows() && file == "az") return AzCliLauncher.ForProcess(args);
         if (!OperatingSystem.IsWindows() || file.IndexOfAny(['/', '\\']) >= 0) return (file, [.. args]);
         return Launch(FindOnProcessPath(file) ?? file, args, true);
     }
