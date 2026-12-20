@@ -31,7 +31,10 @@ public interface IMergedPullRequests
 public interface IApprovalComments
 {
     Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct);
-    Task MergeAsync(string url, CancellationToken ct);
+    /// The commit the PR branch is at on the host right now (full sha). Can lag a push by a moment.
+    Task<string> HeadAsync(string url, CancellationToken ct);
+    /// Merges only if the PR head is still `headSha`; the host refuses (throws) if someone pushed since.
+    Task MergeAsync(string url, string headSha, CancellationToken ct);
 }
 
 /// GitHub via the gh CLI, authenticated as the operator. Who may approve is the policy's
@@ -65,7 +68,9 @@ public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprova
 
     public Task EnableAutoMergeAsync(string url, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--auto", "--squash");
 
-    public Task MergeAsync(string url, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--squash");
+    public Task MergeAsync(string url, string headSha, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--squash", "--match-head-commit", headSha);
+
+    public Task<string> HeadAsync(string url, CancellationToken ct) => Gh(ct, "pr", "view", url, "--json", "headRefOid", "--jq", ".headRefOid");
 
     public async Task<string?> MergedPullRequestAsync(string head, CancellationToken ct)
     {

@@ -660,8 +660,17 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 await context.SendMessageAsync(new RunFinished(runId, "merge_blocked", string.Join("\n", blocks)), cancellationToken: cancellationToken);
                 break;
             case MergeAction.AwaitApproval approval when github is not null:
-                // An approval names the commit it was given for: the integration branch head, which is what the PR carries.
+                // An approval names the commit it was given for. The PR on the host is what gets merged, so its head must be the
+                // integration head the Factory pushed; a push straight to the PR branch parks the run for a person.
                 var head = await svc.Git.HeadAsync(svc.Git.IntegrationPath(runId), cancellationToken);
+                var prHead = await github.HeadAsync(url, cancellationToken);
+                if (!string.Equals(prHead, head, StringComparison.OrdinalIgnoreCase))
+                {
+                    await context.SendMessageAsync(new RunFinished(runId, "parked",
+                        $"pr_head_moved {url}: the PR branch is at {prHead} but the Factory pushed {head}. Someone pushed commits the Factory did not make (or GitHub is still catching up after our push); " +
+                        "no approval counts until a person looks. Review the PR, then re-run with --run-id once it is settled."), cancellationToken: cancellationToken);
+                    break;
+                }
                 var a = Core.Approvals(approval.tier, approval.approvers, head, comments);
                 if (!a.Approved)
                 {
@@ -670,9 +679,16 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                         $"awaiting_approval {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)}{stale}). Comment on the PR: {Core.ApproveLine(head)}"), cancellationToken: cancellationToken);
                     break;
                 }
-                await github.MergeAsync(url, cancellationToken);
+                try { await github.MergeAsync(url, head, cancellationToken); }
+                catch (InvalidOperationException e)
+                {
+                    // The host refused: usually the head moved between the check and the merge. Nothing merged.
+                    await context.SendMessageAsync(new RunFinished(runId, "parked",
+                        $"merge_refused {url}: the host would not merge commit {head} (the PR head probably moved after approval, or a required check is pending). Nothing was merged. Look at the PR and re-run with --run-id. {e.Message}"), cancellationToken: cancellationToken);
+                    break;
+                }
                 await svc.LogAsync(runId, "merge", LedgerKinds.Merge, outcome: "merged",
-                    payload: JsonSerializer.Serialize(new { url, by = a.By, single_operator = a.SingleOperator }), ct: cancellationToken);
+                    payload: JsonSerializer.Serialize(new { url, head, by = a.By, single_operator = a.SingleOperator }), ct: cancellationToken);
                 await context.SendMessageAsync(new RunFinished(runId, "merged", string.Join(", ", a.By)), cancellationToken: cancellationToken);
                 break;
             case MergeAction.AwaitApproval approval: // no PR host to read: ask a human
