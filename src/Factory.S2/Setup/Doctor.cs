@@ -126,6 +126,19 @@ public static class Doctor
                 missing.Select(n => $"export {n}=<value>   (in ~/.profile; keys are never stored in the config file)").ToArray());
         }
 
+        // Azure DevOps origin: the Factory only trusts an approval the branch policy gives, so a missing policy is worth a warning (not a failure).
+        var baseBranch = Get("FACTORY_BASE_BRANCH") is { Length: > 0 } bb ? bb : "main";
+        if (await ctx.AzdoBranchPolicies(baseBranch, ct) is { } policyJson)
+        {
+            try
+            {
+                if (AzdoPolicies.BranchProblem(policyJson, baseBranch) is { } why)
+                    Note($"WARNING  {why}. Fix: Azure DevOps > Repos > Branches > {baseBranch} > Branch policies > require reviewers (blocking) and tick \"Reset all approval votes\" on new changes");
+                else Ok($"Azure DevOps {baseBranch} has a blocking reviewer policy that resets votes on push");
+            }
+            catch (System.Text.Json.JsonException) { Note($"WARNING  could not read `az repos policy list` output for {baseBranch}"); }
+        }
+
         o.WriteLine(problems == 0 ? "all fine" : $"{problems} problem(s)");
         return problems == 0 ? 0 : 1;
     }

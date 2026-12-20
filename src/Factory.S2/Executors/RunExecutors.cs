@@ -671,13 +671,32 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                         "no approval counts until a person looks. Review the PR, then re-run with --run-id once it is settled."), cancellationToken: cancellationToken);
                     break;
                 }
-                var a = Core.Approvals(approval.tier, approval.approvers, head, comments);
-                if (!a.Approved)
+                string[] by;
+                var singleOperator = false;
+                if (github is IPolicyApprovals policies)
                 {
-                    var stale = a.Stale > 0 ? $"; {a.Stale} earlier /approve named another commit, so it no longer counts" : "";
-                    await context.SendMessageAsync(new RunFinished(runId, "parked",
-                        $"awaiting_approval {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)}{stale}). Comment on the PR: {Core.ApproveLine(head)}"), cancellationToken: cancellationToken);
-                    break;
+                    // Azure DevOps: its branch policies are the approval, at the head the Factory built (checked above). No allow-list.
+                    var p = await policies.ApprovedPerPolicyAsync(url, cancellationToken);
+                    if (!p.Approved)
+                    {
+                        await context.SendMessageAsync(new RunFinished(runId, "parked",
+                            p.PolicyMissing ? $"policy_missing {url}: {p.Why}" : $"awaiting_approval {url}: Azure DevOps policies are not satisfied at {head}: {p.Why}. Approve the PR on Azure DevOps, then re-run with --run-id."), cancellationToken: cancellationToken);
+                        break;
+                    }
+                    by = ["azure devops policy"];
+                }
+                else
+                {
+                    var a = Core.Approvals(approval.tier, approval.approvers, head, comments);
+                    if (!a.Approved)
+                    {
+                        var stale = a.Stale > 0 ? $"; {a.Stale} earlier /approve named another commit, so it no longer counts" : "";
+                        await context.SendMessageAsync(new RunFinished(runId, "parked",
+                            $"awaiting_approval {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)}{stale}). Comment on the PR: {Core.ApproveLine(head)}"), cancellationToken: cancellationToken);
+                        break;
+                    }
+                    by = [.. a.By];
+                    singleOperator = a.SingleOperator;
                 }
                 try { await github.MergeAsync(url, head, cancellationToken); }
                 catch (InvalidOperationException e)
@@ -688,8 +707,8 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     break;
                 }
                 await svc.LogAsync(runId, "merge", LedgerKinds.Merge, outcome: "merged",
-                    payload: JsonSerializer.Serialize(new { url, head, by = a.By, single_operator = a.SingleOperator }), ct: cancellationToken);
-                await context.SendMessageAsync(new RunFinished(runId, "merged", string.Join(", ", a.By)), cancellationToken: cancellationToken);
+                    payload: JsonSerializer.Serialize(new { url, head, by, single_operator = singleOperator }), ct: cancellationToken);
+                await context.SendMessageAsync(new RunFinished(runId, "merged", string.Join(", ", by)), cancellationToken: cancellationToken);
                 break;
             case MergeAction.AwaitApproval approval: // no PR host to read: ask a human
                 await context.SendMessageAsync(new MergeApprovalRequest(runId, url, approval.tier.ToString(), verdict.Reasons.ToArray()),
