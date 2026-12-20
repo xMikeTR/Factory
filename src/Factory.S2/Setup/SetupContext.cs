@@ -40,7 +40,7 @@ public sealed record SetupContext(
         var cwd = Environment.CurrentDirectory;
         var origin = await ProcessRunner.RunAsync("git", ["remote", "get-url", "origin"], cwd, TimeSpan.FromSeconds(10), ct: ct);
         if (!origin.Succeeded || !(origin.Output.Contains("dev.azure.com") || origin.Output.Contains(".visualstudio.com"))) return null;
-        if (ExecutableLookup.FindOnProcessPath("az") is null) return null;
+        if (!AzCliLauncher.IsAvailable()) return null;
         var r = await ProcessRunner.RunAsync("az", ["repos", "policy", "list", "--branch", branch, "--detect", "true", "-o", "json"], cwd, TimeSpan.FromSeconds(60), ct: ct);
         return r.Succeeded ? r.Output : null;
     }
