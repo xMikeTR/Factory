@@ -406,7 +406,7 @@ In tiered mode with `--github`, approvals are PR comments from the allow-listed 
 reasons, recorded `single_operator: true` on the Merge ledger row). The sha is the PR head the person
 looked at (7 or more hex characters); the parked message prints the exact line to paste. An `/approve`
 that names another commit, or none, does not count: after a push the run asks again and says how many
-earlier approvals went stale and `/verified T-001: <check>`
+earlier approvals went stale. The Factory also reads the PR head from GitHub: if it is not the commit the Factory pushed (someone pushed to the PR branch), the run parks naming both shas and no approval counts until a person looks. The merge itself is pinned with `--match-head-commit <approved sha>`, so a push after approval makes GitHub refuse and the run parks (`merge_refused`) instead of merging unseen code. Auto-merge (non-approval tiers) is not pinned. `/verified T-001: <check>`
 to record a manual check as done. Too few approvals parks the run (`parked: awaiting_approval
 <url>`, exit 3); re-run with `--run-id` after commenting. Without `--github` the console asks.
 

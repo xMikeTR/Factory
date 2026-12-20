@@ -274,7 +274,8 @@ public class S2WorkflowTests
             Task.FromResult("https://github.com/o/r/pull/1");
         public Task EnableAutoMergeAsync(string url, CancellationToken ct) { AutoMerges++; return Task.CompletedTask; }
         public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
-        public Task MergeAsync(string url, CancellationToken ct) => throw new InvalidOperationException("auto mode never merges directly");
+        public Task<string> HeadAsync(string url, CancellationToken ct) => throw new InvalidOperationException("auto mode never reads the PR head");
+        public Task MergeAsync(string url, string headSha, CancellationToken ct) => throw new InvalidOperationException("auto mode never merges directly");
     }
 
     [Fact]
@@ -390,7 +391,16 @@ public class S2WorkflowTests
             Task.FromResult("https://github.com/o/r/pull/1");
         public Task EnableAutoMergeAsync(string url, CancellationToken ct) => throw new InvalidOperationException("tiered mode never auto-merges");
         public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>(Comments.ToList());
-        public Task MergeAsync(string url, CancellationToken ct) { Merges++; return Task.CompletedTask; }
+        /// What the host reports as the PR head; the test points it at the integration head (or somewhere else).
+        public Func<Task<string>> Head { get; set; } = () => Task.FromResult("");
+        public string? MergedHead { get; private set; }
+        public string? RefuseMerge { get; set; }
+        public Task<string> HeadAsync(string url, CancellationToken ct) => Head();
+        public Task MergeAsync(string url, string headSha, CancellationToken ct)
+        {
+            if (RefuseMerge is not null) throw new InvalidOperationException(RefuseMerge);
+            Merges++; MergedHead = headSha; return Task.CompletedTask;
+        }
     }
 
     [Fact]
@@ -401,6 +411,8 @@ public class S2WorkflowTests
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), pullRequests: github,
             mergePolicy: Policy(MergeEnforcement.NewTiered(Microsoft.FSharp.Collections.ListModule.OfSeq(["mike"]))));
         var human = new ApprovingHuman();
+        var localHead = () => h.Services.Git.HeadAsync(h.Services.Git.IntegrationPath(TeamHarness.RunId), default);
+        github.Head = async () => await localHead();
 
         var waiting = await RunT001(h, model, human);
 
@@ -425,11 +437,34 @@ public class S2WorkflowTests
         github.Comments.Add(new PrComment("mallory", $"/approve {sha}"));         // not allow-listed
         github.Comments.Add(new PrComment("mike", $"/approve {sha} schema reviewed"));
         github.Comments.Add(new PrComment("mike", $"/approve {sha[..8]} migration dry-run ok"));
+
+        // Someone pushed to the PR branch on the host: approvals for our head do not count, and both shas are named.
+        github.Head = () => Task.FromResult(new string('a', 40));
+        model.Enqueue();
+        var moved = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), human, default);
+        Assert.Equal("parked", moved?.Status);
+        Assert.Contains("pr_head_moved", moved!.Detail);
+        Assert.Contains(new string('a', 40), moved.Detail);
+        Assert.Contains(await localHead(), moved.Detail);
+        Assert.Equal(0, github.Merges);
+
+        // The host refuses the pinned merge (a push landed after the check): surfaced as a parked message, nothing merged.
+        github.Head = async () => await localHead();
+        github.RefuseMerge = "Head branch was modified";
+        model.Enqueue();
+        var refused = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), human, default);
+        Assert.Equal("parked", refused?.Status);
+        Assert.Contains("merge_refused", refused!.Detail);
+        Assert.Contains("Head branch was modified", refused.Detail);
+        Assert.Equal(0, github.Merges);
+
+        github.RefuseMerge = null;
         model.Enqueue();
         var merged = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), human, default);
 
         Assert.Equal("merged", merged?.Status);
         Assert.Equal(1, github.Merges);
+        Assert.Equal(await localHead(), github.MergedHead); // the merge is pinned to the approved commit
         var row = h.Rows(LedgerKinds.Merge).Last();
         Assert.Equal("merged", row.Outcome);
         using var payload = JsonDocument.Parse(row.Payload!);
