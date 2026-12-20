@@ -105,13 +105,80 @@ public class RegistryApprovalTests : IDisposable
     }
 
     [Fact]
-    public async Task A_resume_builds_from_the_recorded_commit_even_if_the_pr_has_moved()
+    public async Task A_resume_under_the_same_head_checks_the_approval_again_and_continues_from_S()
     {
         await Start(new Host(_sha1, approved: true));
         Directory.Delete(RegistryApproval.WorktreePath(RunDir), recursive: true);
-        var (again, refusal, _) = await Start(new Host(_sha2, approved: false));
+        var (again, refusal, _) = await Start(new Host(_sha1, approved: true));
         Assert.Null(refusal);
         Assert.Equal(_sha1, Git(again!.Worktree, "rev-parse", "HEAD"));
+        Assert.Null(again.ReapprovedFrom);
+    }
+
+    [Fact]
+    public async Task A_resume_no_longer_reuses_S_when_the_approval_is_gone()
+    {
+        await Start(new Host(_sha1, approved: true));
+        var (approved, refusal, _) = await Start(new Host(_sha1, approved: false));
+        Assert.Null(approved);
+        Assert.Equal("registry_not_approved", refusal!.Code);
+    }
+
+    [Fact]
+    public async Task A_resume_with_a_new_approved_head_repins_the_run_to_S2()
+    {
+        await Start(new Host(_sha1, approved: true));
+        Git(Registry, "push", "-q", "origin", $"{_sha2}:refs/heads/change/c1", "--force"); // the fixed design, re-sent
+        var (again, refusal, _) = await Start(new Host(_sha2, approved: true));
+        Assert.Null(refusal);
+        Assert.Equal(_sha2, again!.Commit);
+        Assert.Equal(_sha1, again.ReapprovedFrom);
+        Assert.Equal(_sha2, Git(again.Worktree, "rev-parse", "HEAD"));
+        Assert.Equal("second design, not approved", File.ReadAllText(Path.Combine(RegistryApproval.InWorktree(HandoverDir, again.Worktree)!, "design.txt")));
+        Assert.Equal(_sha2, RegistryApproval.Recorded(RunDir)!.Commit);
+        // The next resume under S2 is an ordinary resume.
+        var (third, _, _) = await Start(new Host(_sha2, approved: true));
+        Assert.Null(third!.ReapprovedFrom);
+        Assert.Equal(_sha2, third.Commit);
+    }
+
+    [Fact]
+    public async Task A_resume_with_a_new_head_that_is_not_approved_is_refused_and_keeps_the_record()
+    {
+        await Start(new Host(_sha1, approved: true));
+        var (approved, refusal, _) = await Start(new Host(_sha2, approved: false));
+        Assert.Null(approved);
+        Assert.Equal("registry_not_approved", refusal!.Code);
+        Assert.Equal(_sha1, RegistryApproval.Recorded(RunDir)!.Commit);
+    }
+
+    [Fact]
+    public async Task Drift_lists_the_commits_that_landed_on_registry_main_after_S_and_is_empty_once_main_is_brought_in()
+    {
+        Git(Registry, "push", "-q", "origin", "main");
+        Assert.Empty(await RegistryApproval.DriftAsync(Registry, _sha1, default)); // main is S's merge-base: nothing new
+        // Someone else's design merges to main.
+        var other = Path.Combine(_root, "other");
+        Git(_root, "clone", "-q", "-b", "main", Origin, other);
+        Git(other, "config", "user.email", "o@o"); Git(other, "config", "user.name", "o");
+        File.WriteAllText(Path.Combine(other, "billing.txt"), "billing design");
+        Git(other, "add", "-A"); Git(other, "commit", "-qm", "Add billing design");
+        Git(other, "push", "-q", "origin", "HEAD:main");
+        var drift = await RegistryApproval.DriftAsync(Registry, _sha1, default);
+        var one = Assert.Single(drift);
+        Assert.EndsWith("Add billing design", one);
+        // designc merges main into the change branch and re-sends: S2 contains main.
+        Git(Registry, "checkout", "-q", "change/c1");
+        Git(Registry, "fetch", "-q", "origin", "main");
+        Git(Registry, "merge", "-q", "--no-edit", "origin/main");
+        Assert.Empty(await RegistryApproval.DriftAsync(Registry, Git(Registry, "rev-parse", "HEAD"), default));
+    }
+
+    [Fact]
+    public async Task Drift_is_empty_when_the_registry_has_no_remote_main()
+    {
+        Git(Registry, "remote", "remove", "origin");
+        Assert.Empty(await RegistryApproval.DriftAsync(Registry, _sha1, default));
     }
 
     [Fact]

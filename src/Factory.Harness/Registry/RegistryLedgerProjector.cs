@@ -319,6 +319,7 @@ public static partial class RegistryLedgerProjector
     {
         "merged" or "auto_merge_enabled" or "ready_for_review" => ("succeeded", null),
         "parked" or "cancelled" => (s2Status, string.IsNullOrWhiteSpace(detail) ? s2Status : detail),
+        "checkpoint" or "checkpoint_drift" => ("parked", string.IsNullOrWhiteSpace(detail) ? s2Status : detail), // designc knows a parked run; the reason says why
         _ => ("failed", string.IsNullOrWhiteSpace(detail) ? s2Status : $"{s2Status}: {detail}"),
     };
 

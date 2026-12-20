@@ -28,13 +28,13 @@ public sealed record IntegrationReady(string RunId);
 /// Integration verify -> merge.
 public sealed record IntegrationVerified(string RunId);
 
-/// Terminal message for Finalize, from any stage. Status "parked": Detail is the open ND ids, the approvals awaited, or the manual checks waited on and how to record them.
+/// Terminal message for Finalize, from any stage. Status "checkpoint" and "checkpoint_drift" park a change run for a design fix (see Checkpoint). Status "parked": Detail is the open ND ids, the approvals awaited, or the manual checks waited on and how to record them.
 public sealed record RunFinished(string RunId, string Status, string Detail);
 
 /// What the CLI prints when a run ends.
 public static class RunReport
 {
-    public static string Line(RunFinished r) => r.Status == "parked" ? $"parked: {r.Detail}" : $"{r.Status}\n{r.Detail}";
+    public static string Line(RunFinished r) => r.Status is "parked" or Checkpoint.Status or Checkpoint.DriftStatus ? $"{r.Status}: {r.Detail}" : $"{r.Status}\n{r.Detail}";
 }
 
 // ---------- needs-decision (registry) and merge approval (RequestPort) ----------
