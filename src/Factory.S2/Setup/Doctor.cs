@@ -80,6 +80,8 @@ public static class Doctor
                     ContainerEngine.Image(Get), ct) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
             else if (names.Contains("docker"))
                 Ok(ctx.IsWindows ? $"container engine {engine} is running, has the runner image and enough memory" : $"container engine {engine} is on the PATH");
+            if (names.Contains("local"))
+                Note("FACTORY_SANDBOX=local: agent-written code runs on this machine with no isolation (your files and network are reachable). Use it only on a machine and repo you trust; factory-s2 config set FACTORY_SANDBOX docker restores the container sandbox");
             if (names.Contains("docker") && Get("FACTORY_CONTAINER_USER") is { Length: > 0 } user)
             {
                 if (ContainerUsers.Problem(user) is { } userWhy) Problem(userWhy, "factory-s2 config set FACTORY_CONTAINER_USER 0:0   (or unset it: factory-s2 config unset FACTORY_CONTAINER_USER)");

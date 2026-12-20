@@ -1,8 +1,9 @@
 namespace Factory.Harness.Sandbox;
 
-/// FACTORY_SANDBOX=docker,local: tries each sandbox in order and uses the first that starts. A failure is
-/// reported through `onSkipped` (the run ledgers it) and the next is tried; a cancelled start is not a failure.
-/// Which names are listed is the person's choice: `local` runs unisolated, so it is never added on its own.
+/// Tries each named sandbox in order and uses the first that starts. A failure is reported through `onSkipped`
+/// (the run ledgers it) and the next is tried; a cancelled start is not a failure.
+/// `local` runs agent code on the host, so it is only ever chosen by naming it alone (FACTORY_SANDBOX=local):
+/// Parse refuses a list that has docker fall back to it, so a broken container engine stops the run instead.
 public sealed class FallbackSandboxFactory(IReadOnlyList<(string Name, ISandboxFactory Factory)> candidates, Func<string, string, Task> onSkipped) : ISandboxFactory
 {
     public static readonly IReadOnlyList<string> Known = ["docker", "local"];
@@ -15,6 +16,9 @@ public sealed class FallbackSandboxFactory(IReadOnlyList<(string Name, ISandboxF
         foreach (var n in names)
             if (!Known.Contains(n)) throw new ArgumentException($"FACTORY_SANDBOX: '{n}' is not {string.Join('|', Known)}");
         if (names.Distinct().Count() != names.Length) throw new ArgumentException("FACTORY_SANDBOX: a sandbox is named twice");
+        if (names.Length > 1)
+            throw new ArgumentException($"FACTORY_SANDBOX: '{value}' would fall back to running agent code on the host with no isolation when docker fails. "
+                + "Use docker (isolated), or name local alone to opt in to host execution: factory-s2 config set FACTORY_SANDBOX local");
         return names;
     }
 
@@ -30,7 +34,8 @@ public sealed class FallbackSandboxFactory(IReadOnlyList<(string Name, ISandboxF
                 await onSkipped(name, e.Message);
             }
         }
-        throw new InvalidOperationException("No sandbox could start. " + string.Join("; ", reasons));
+        throw new InvalidOperationException("No sandbox could start. " + string.Join("; ", reasons)
+            + (candidates.Any(c => c.Name == "local") ? "" : ". To run on the host instead (no isolation), opt in: factory-s2 config set FACTORY_SANDBOX local"));
     }
 }
 

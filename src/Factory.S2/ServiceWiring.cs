@@ -44,8 +44,8 @@ public static class ServiceWiring
         Func<string, string, IPullRequests>? repoPullRequests = null)
     {
         var ledger = ProgressLedger(settings);
-        // FACTORY_SANDBOX is an ordered list (docker,local); the first that starts is used. Default docker only;
-        // local is the explicit, unisolated fallback and runs only when named.
+        // FACTORY_SANDBOX is docker (default) or local. local runs agent code on the host and is only used when named
+        // alone; there is no automatic fallback to it.
         // The private npm feed's login (FACTORY_NPMRC) is checked before anything starts; it may be nowhere an agent's code can read.
         var npmFeed = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")).Contains("docker")
             ? NpmFeedFromEnvironment([("the repo", settings.RepoPath), .. (settings.Repos ?? new Dictionary<string, string>()).Select(r => ($"the repo {r.Key}", (string?)r.Value)),

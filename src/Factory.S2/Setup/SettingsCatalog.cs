@@ -79,7 +79,7 @@ public static class SettingsCatalog
         return problems.Count == 0 ? null : problems[0];
     }
 
-    /// null for a valid FACTORY_SANDBOX value (docker, local, or both in order), else why not.
+    /// null for a valid FACTORY_SANDBOX value (docker, or local alone as the explicit opt-in to host execution), else why not.
     public static string? SandboxProblem(string value)
     {
         try { Factory.Harness.Sandbox.FallbackSandboxFactory.Parse(value); return null; }

@@ -132,7 +132,7 @@ public static class SetupWizard
 
         if (Wants("sandbox", "sandbox", "sandbox"))
         {
-            var sandbox = Answer("sandbox", "Sandbox (docker | docker,local | local); local has no isolation",
+            var sandbox = Answer("sandbox", "Sandbox (docker | local); local runs agent code on the host with no isolation",
                 Cur("FACTORY_SANDBOX") is { Length: > 0 } cs ? cs : "docker", v => SettingsCatalog.SandboxProblem(v));
             want["FACTORY_SANDBOX"] = sandbox == "docker" ? null : sandbox;
             var engine = Cur("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } ce ? ce : "podman";

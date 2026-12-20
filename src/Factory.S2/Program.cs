@@ -59,7 +59,9 @@ try
     // The docker sandbox needs a container engine on the PATH (on Windows also a running podman machine with the image and enough memory): one line and the fix, exit 2, before anything starts.
     if (cmd is "preview" or "replay" or "run")
     {
-        var sandboxNames = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX"));
+        IReadOnlyList<string> sandboxNames;
+        try { sandboxNames = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")); }
+        catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
         if (await SandboxPreflight.ProblemAsync(sandboxNames, localFallbackOk: cmd == "run" && sandboxNames.Contains("local"), OperatingSystem.IsWindows(),
                 n => ExecutableLookup.FindOnProcessPath(n) is not null, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
                 ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None) is { } sandboxProblem)
