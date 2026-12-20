@@ -268,7 +268,7 @@ try
             var result = await WorkflowHost.RunAsync(
                 S2Workflow.Build(services),
                 new StartRun(runId, handoverPath,
-                    repairOf ?? opts.GetValueOrDefault("since")),
+                    repairOf ?? opts.GetValueOrDefault("since"), Factory.Harness.Registry.ResumeCommand.Args(args, runId)),
                 new ConsoleHumanChannel(),
                 cts.Token);
 

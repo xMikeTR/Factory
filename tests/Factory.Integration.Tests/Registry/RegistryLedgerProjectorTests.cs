@@ -355,6 +355,17 @@ public class RegistryLedgerProjectorTests
         Assert.Empty(Rows([Started(0), Ended(30, "merged", "ok")], "code_merged"));
     }
 
+    [Fact]
+    public void The_run_start_row_carries_the_recorded_command_as_resume_args_and_an_old_one_has_none()
+    {
+        string[] args = ["run", "--repo", "/work/my repo", "--handover", "h", "--run-id", RunId];
+        var started = At(0, new(RunId, "S2", "start", LedgerKinds.RunStarted, Payload: Procedures.RunStartedPayload([], args)));
+        var row = Assert.Single(Rows([started, Ended(5, "merged", "ok")], "run_started"));
+        Assert.Equal(args, row["resume"].GetProperty("args").EnumerateArray().Select(a => a.GetString()).ToArray());
+        Assert.False(Assert.Single(Rows([Started(0), Ended(5, "merged", "ok")], "run_started")).ContainsKey("resume"));
+        Assert.False(Assert.Single(Rows([At(0, new(RunId, "S2", "start", LedgerKinds.RunStarted, Payload: Procedures.RunStartedPayload([]))), Ended(5, "merged", "ok")], "run_started")).ContainsKey("resume"));
+    }
+
     private static LedgerEvent Started(int second) => At(second, new(RunId, "S2", "start", LedgerKinds.RunStarted));
 
     private static LedgerEvent Ended(int second, string status, string detail) => At(second, new(RunId, "S2", "finalize", LedgerKinds.Run,

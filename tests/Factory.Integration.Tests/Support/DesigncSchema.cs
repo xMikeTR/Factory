@@ -63,9 +63,17 @@ public static class DesigncSchema
             else if (rule == "origin_member" && MemberError(ev, "origin", "origins") is { } og) errors.Add($"{kind}.{og}");
             else if (rule == "bucket_member" && MemberError(ev, "bucket", "escape_buckets") is { } bk) errors.Add($"{kind}.{bk}");
             else if (rule == "verdict_shape" && VerdictError(ev) is { } vd) errors.Add($"{kind}.{vd}");
+            else if (rule == "resume_shape" && ResumeError(ev) is { } rs) errors.Add($"{kind}.{rs}");
             else if (rule == "checkpoint_shape" && CheckpointError(ev) is { } ck) errors.Add($"{kind}.{ck}");
             else if (rule == "journeys_shape" && JourneysError(ev) is { } js) errors.Add($"{kind}.{js}");
         return errors;
+    }
+
+    private static string? ResumeError(JsonElement ev)
+    {
+        if (!ev.TryGetProperty("resume", out var r) || r.ValueKind != JsonValueKind.Object) return null;
+        if (!r.TryGetProperty("args", out var a) || a.ValueKind != JsonValueKind.Array || a.GetArrayLength() == 0 || a.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String)) return "resume.args: must be a non-empty list of strings";
+        return null;
     }
 
     private static string? CheckpointError(JsonElement ev)
