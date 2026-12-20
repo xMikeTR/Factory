@@ -322,6 +322,39 @@ public class RegistryLedgerProjectorTests
         Assert.Equal("abandoned", Closed([.. Run(), Finished(14, "ready_for_review"), closed]));            // D-0002 failed
     }
 
+    [Fact]
+    public void A_run_parked_on_a_checkpoint_carries_the_kind_and_failed_unit_from_the_checkpoint_row_not_the_text()
+    {
+        LedgerEvent Cp(int second, string kind, object payload) => At(second, new(RunId, "S2", "checkpoint", LedgerKinds.Checkpoint, Outcome: kind, Payload: JsonSerializer.Serialize(payload)));
+        var unit = Cp(5, "unit", new { change = "orders", unit = "W-2", findings = "unit W-2 failed its gates (red)", next = "n" });
+        var drift = Cp(15, "drift", new { change = "orders", commits = new[] { "abc x" }, findings = "registry main has moved", next = "n" });
+
+        var ends = Rows([Started(0), unit, Ended(6, "checkpoint", "unit W-2 failed its gates (red)"), Started(10), drift, Ended(16, "checkpoint_drift", "registry main has moved"),
+            Started(20), Ended(30, "parked", "waiting on ND-0004")], "run_ended");
+
+        Assert.Equal("unit", ends[0]["checkpoint"].GetProperty("kind").GetString());
+        Assert.Equal("W-2", ends[0]["checkpoint"].GetProperty("unit").GetString());
+        Assert.Equal("unit W-2 failed its gates (red)", ends[0]["checkpoint"].GetProperty("findings").GetString());
+        Assert.Equal("drift", ends[1]["checkpoint"].GetProperty("kind").GetString());
+        Assert.False(ends[1]["checkpoint"].TryGetProperty("unit", out _));
+        Assert.False(ends[2].ContainsKey("checkpoint")); // an ordinary park (a decision) has none
+    }
+
+    [Fact]
+    public void The_code_merged_row_is_projected_with_the_code_PR_the_registry_PR_and_the_approved_commit()
+    {
+        var approved = At(1, new(RunId, "S2", "registry_approved", LedgerKinds.RegistryApproved, Outcome: "approved", Payload: """{"change":"orders","pr":"https://x/pr/3","commit":"abc"}"""));
+        var merged = At(20, new(RunId, "S2", "merge", LedgerKinds.Merge, Outcome: "code_merged", Payload: """{"code":{"pr":"https://x/pr/9","head":"h1"},"by":["me"],"single_operator":false,"registry_commit":"abc"}"""));
+        var rows = Rows([Started(0), approved, merged, Ended(30, "merged", "ok")], "code_merged");
+        var row = Assert.Single(rows);
+        Assert.Equal(RunId, row["run"].GetString());
+        Assert.Equal(Handover.Id, row["handover"].GetString());
+        Assert.Equal("https://x/pr/9", row["code_pr"].GetString());
+        Assert.Equal("https://x/pr/3", row["registry_pr"].GetString());
+        Assert.Equal("abc", row["registry_commit"].GetString());
+        Assert.Empty(Rows([Started(0), Ended(30, "merged", "ok")], "code_merged"));
+    }
+
     private static LedgerEvent Started(int second) => At(second, new(RunId, "S2", "start", LedgerKinds.RunStarted));
 
     private static LedgerEvent Ended(int second, string status, string detail) => At(second, new(RunId, "S2", "finalize", LedgerKinds.Run,

@@ -275,9 +275,33 @@ public static partial class RegistryLedgerProjector
     /// task; a task's Run row is a rerun) or without it (RunAborted).
     private static IEnumerable<(DateTimeOffset, RegistryEvent)> Attempts(IReadOnlyList<LedgerEvent> run, HandoverRef handover)
     {
+        LedgerEvent? lastCheckpoint = null; // the checkpoint row is written just before the run ends on it
+        string? registryPr = null;          // the registry PR the run builds from, for code_merged
         foreach (var e in run)
         {
-            if (e.Kind == LedgerKinds.RunStarted)
+            if (e.Kind == LedgerKinds.Checkpoint) lastCheckpoint = e;
+            else if (e.Kind is LedgerKinds.RegistryApproved or LedgerKinds.RegistryReapproved && e.Payload is not null && TryParse(e.Payload) is { } approved)
+            {
+                using (approved) if (Prop(approved.RootElement, "pr") is { ValueKind: JsonValueKind.String } pr) registryPr = pr.GetString();
+            }
+            if (e.Kind == LedgerKinds.Merge && e.Outcome == "code_merged" && e.Payload is not null && TryParse(e.Payload) is { } merged)
+            {
+                using (merged)
+                    if (Prop(merged.RootElement, "code") is { ValueKind: JsonValueKind.Object } code && Prop(code, "pr") is { ValueKind: JsonValueKind.String } codePr && codePr.GetString() is { Length: > 0 } cpr)
+                    {
+                        var regCommit = Prop(merged.RootElement, "registry_commit") is { ValueKind: JsonValueKind.String } rc && rc.GetString() is { Length: > 0 } c ? c : null;
+                        var rpr = registryPr;
+                        yield return (e.Ts, Row(Pipeline, "code_merged", e, w =>
+                        {
+                            w.WriteString("run", e.RunId);
+                            w.WriteString("handover", handover.Id);
+                            w.WriteString("code_pr", cpr);
+                            if (rpr is not null) w.WriteString("registry_pr", rpr);
+                            if (regCommit is not null) w.WriteString("registry_commit", regCommit);
+                        }));
+                    }
+            }
+            else if (e.Kind == LedgerKinds.RunStarted)
                 yield return (e.Ts, Row(Pipeline, "run_started", e, w =>
                 {
                     w.WriteString("run", e.RunId);
@@ -303,15 +327,35 @@ public static partial class RegistryLedgerProjector
             else if ((e.Kind == LedgerKinds.Run && e.TaskId is null || e.Kind == LedgerKinds.RunAborted) && e.Outcome is { } s2Status)
             {
                 var (status, reason) = RunEnd(s2Status, e.Payload is null ? null : DetailOf(e.Payload));
+                // A parked change run says why as fields, taken from the checkpoint row itself (never from the reason text).
+                var cp = s2Status is "checkpoint" or "checkpoint_drift" && lastCheckpoint?.Payload is not null ? CheckpointOf(lastCheckpoint) : null;
                 yield return (e.Ts, Row(Pipeline, "run_ended", e, w =>
                 {
                     w.WriteString("run", e.RunId);
                     w.WriteString("handover", handover.Id);
                     w.WriteString("status", status);
                     if (reason is not null) w.WriteString("reason", reason);
+                    if (cp is { } c)
+                    {
+                        w.WriteStartObject("checkpoint");
+                        w.WriteString("kind", c.Kind);
+                        if (c.Unit is not null) w.WriteString("unit", c.Unit);
+                        if (c.Findings is not null) w.WriteString("findings", c.Findings);
+                        w.WriteEndObject();
+                    }
                 }));
             }
         }
+    }
+
+    /// designc's run_ended `checkpoint` from the run ledger's checkpoint row: outcome = kind (unit|full_check|drift|replan), payload {unit?, findings}.
+    private static (string Kind, string? Unit, string? Findings)? CheckpointOf(LedgerEvent row)
+    {
+        if (row.Outcome is not ("unit" or "full_check" or "drift" or "replan")) return null;
+        using var doc = TryParse(row.Payload!);
+        if (doc is null) return null;
+        string? Text(string name) => Prop(doc.RootElement, name) is { ValueKind: JsonValueKind.String } v && v.GetString() is { Length: > 0 } t ? t : null;
+        return (row.Outcome, Text("unit"), Text("findings"));
     }
 
     /// An S2 run status -> designc's run_ended status and reason (required unless succeeded).

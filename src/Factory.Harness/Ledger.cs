@@ -69,7 +69,7 @@ public static class LedgerKinds
     public const string UnitGate = "unit_gate";     // stage unit, outcome passed|failed, payload {unit, order, kind, jira?, tasks, checks}: a change handover's unit at the end of its tasks (every task verified, or one of its teams failed). Run ledger only: not in RegistryStreams
     public const string RegistryApproved = "registry_approved"; // stage registry_approved, outcome approved, payload {change, pr, commit}: a change run started from this registry commit, the head of the approved registry PR. Run ledger only: not in RegistryStreams
     public const string RegistryReapproved = "registry_reapproved"; // stage registry_approved, outcome reapproved, payload {change, pr, from, to}: a resume found the registry PR head moved to a new approved commit and re-pinned the run to it. Run ledger only
-    public const string Checkpoint = "checkpoint"; // stage checkpoint, outcome unit|full_check|drift, payload {change, unit?, commits?, findings, next}: a change run parked for a design fix. Run ledger only
+    public const string Checkpoint = "checkpoint"; // stage checkpoint, outcome unit|full_check|drift, payload {change, unit?, commits?, findings, next}: a change run parked for a design fix. Projected as the `checkpoint` field of the registry run_ended
     public const string Run = "run";
     public const string RunStarted = "run_started"; // an attempt at the run began (a resume is a new attempt)
     public const string RunStage = "run_stage";     // outcome = the stage name + payload {detail?, index?, total?}: the run entered a stage (planning, building, review, integration, merge). Projected as designc's run_stage so Build shows where a run is

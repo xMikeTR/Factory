@@ -63,8 +63,18 @@ public static class DesigncSchema
             else if (rule == "origin_member" && MemberError(ev, "origin", "origins") is { } og) errors.Add($"{kind}.{og}");
             else if (rule == "bucket_member" && MemberError(ev, "bucket", "escape_buckets") is { } bk) errors.Add($"{kind}.{bk}");
             else if (rule == "verdict_shape" && VerdictError(ev) is { } vd) errors.Add($"{kind}.{vd}");
+            else if (rule == "checkpoint_shape" && CheckpointError(ev) is { } ck) errors.Add($"{kind}.{ck}");
             else if (rule == "journeys_shape" && JourneysError(ev) is { } js) errors.Add($"{kind}.{js}");
         return errors;
+    }
+
+    private static string? CheckpointError(JsonElement ev)
+    {
+        if (!ev.TryGetProperty("checkpoint", out var c) || c.ValueKind != JsonValueKind.Object) return null;
+        if (!c.TryGetProperty("kind", out var k) || k.ValueKind != JsonValueKind.String || !(new[] { "unit", "full_check", "drift", "replan" }).Contains(k.GetString())) return "checkpoint.kind: must be one of unit|full_check|drift|replan";
+        if (c.TryGetProperty("unit", out var u) && (u.ValueKind != JsonValueKind.String || u.GetString() == "")) return "checkpoint.unit: must be a non-empty string";
+        if (c.TryGetProperty("findings", out var f) && f.ValueKind != JsonValueKind.String) return "checkpoint.findings: must be a string";
+        return null;
     }
 
     /// designc registry.py _valid(): what the gate loader keeps. Stricter than the schema for the
