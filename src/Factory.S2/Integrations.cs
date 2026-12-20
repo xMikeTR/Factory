@@ -8,7 +8,9 @@ public interface IPullRequests
 {
     /// Idempotent: returns the existing PR for `head` if there is one.
     Task<string> EnsurePullRequestAsync(string head, string baseBranch, string title, string body, CancellationToken ct);
-    Task EnableAutoMergeAsync(string url, CancellationToken ct);
+    /// Hands the merge to the host once its own checks pass. `headSha` is the commit the Factory evaluated: GitHub refuses to merge if
+    /// the PR head has moved off it. (Azure DevOps cannot pin auto-complete to a commit; see AzCliPullRequests.)
+    Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct);
 }
 
 /// A real PR host (not dry-run) that can say a person merged the run's PR: `factory-s2 close` asks it.
@@ -32,7 +34,7 @@ public interface IApprovalComments
 
 /// GitHub via the gh CLI, authenticated as the operator. Who may approve is the policy's
 /// allow-list (Merge.approvals), never "whoever commented".
-public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprovalComments, IMergedPullRequests, IPullRequestState
+public sealed class GhCliPullRequests(string repoPath, string gh = "gh") : IPullRequests, IApprovalComments, IMergedPullRequests, IPullRequestState
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
@@ -47,7 +49,7 @@ public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprova
         finally { File.Delete(bodyFile); }
     }
 
-    public Task EnableAutoMergeAsync(string url, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--auto", "--squash");
+    public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--auto", "--squash", "--match-head-commit", headSha);
 
     public Task MergeAsync(string url, string headSha, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--squash", "--match-head-commit", headSha);
 
@@ -83,7 +85,7 @@ public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprova
 
     private async Task<string> Gh(CancellationToken ct, params string[] args)
     {
-        var r = await ProcessRunner.RunAsync("gh", args, repoPath, Timeout, ct: ct);
+        var r = await ProcessRunner.RunAsync(gh, args, repoPath, Timeout, ct: ct);
         if (!r.Succeeded) throw new InvalidOperationException($"gh {string.Join(' ', args)} failed:\n{r.Tail()}");
         return r.Output.Trim();
     }
@@ -110,7 +112,9 @@ public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPull
             "--title", title, "--description", Description(body), "--query", UrlOf, "-o", "tsv");
     }
 
-    public Task EnableAutoMergeAsync(string url, CancellationToken ct) =>
+    /// `headSha` is not used: `az repos pr update --auto-complete` takes no commit to match, so a push after this call is completed
+    /// without the Factory's gates unless a branch policy (reset votes on push, build validation) stops it. The caller still parks on a moved head before calling.
+    public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) =>
         Az(ct, "repos", "pr", "update", "--id", IdOf(url), "--auto-complete", "true", "--squash", "true");
 
     public async Task<string?> MergedPullRequestAsync(string head, CancellationToken ct)
@@ -188,7 +192,7 @@ public sealed class DryRunPullRequests(string runDirRoot) : IPullRequests
         return new Uri(path).AbsoluteUri;
     }
 
-    public Task EnableAutoMergeAsync(string url, CancellationToken ct) => Task.CompletedTask;
+    public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) => Task.CompletedTask;
 }
 
 /// Where merge-approval requests go. Console for the Phase 2 slice; a GitHub webhook in production.

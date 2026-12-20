@@ -58,7 +58,7 @@ public sealed class SplitRunTests : IDisposable
             Opened.Add(body);
             return Task.FromResult($"https://host/{name}/pull/1");
         }
-        public Task EnableAutoMergeAsync(string url, CancellationToken ct) => throw new InvalidOperationException("the factory never merges a split run");
+        public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) => throw new InvalidOperationException("the factory never merges a split run");
         public Task<string?> MergedPullRequestAsync(string head, CancellationToken ct) =>
             Task.FromResult(Merged ? $"https://host/{name}/pull/1" : null);
     }

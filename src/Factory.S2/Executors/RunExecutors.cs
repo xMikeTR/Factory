@@ -769,7 +769,17 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     "Nothing was merged. Use a tiered merge policy (Merge.enforcement tiered in .factory/policy.yaml) and re-run with --run-id."), cancellationToken: cancellationToken);
                 break;
             default: // MergeNow
-                await svc.PullRequests.EnableAutoMergeAsync(url, cancellationToken);
+                // Host auto-merge completes later, so it is pinned to the commit the Factory evaluated (the head it pushed). If the PR branch
+                // is somewhere else, a push got in after the decision and the gates never saw it: no auto-merge, a person looks.
+                var autoHead = await svc.Git.HeadAsync(svc.Git.IntegrationPath(runId), cancellationToken);
+                if (github is not null && await github.HeadAsync(url, cancellationToken) is var seen && !string.Equals(seen, autoHead, StringComparison.OrdinalIgnoreCase))
+                {
+                    await context.SendMessageAsync(new RunFinished(runId, "parked",
+                        $"pr_head_moved {url}: the PR branch is at {seen} but the Factory pushed {autoHead}. Someone pushed commits the Factory did not make (or GitHub is still catching up after our push); " +
+                        "auto-merge was not enabled. Review the PR, then re-run with --run-id once it is settled."), cancellationToken: cancellationToken);
+                    break;
+                }
+                await svc.PullRequests.EnableAutoMergeAsync(url, autoHead, cancellationToken);
                 await context.SendMessageAsync(new RunFinished(runId, "auto_merge_enabled", url), cancellationToken: cancellationToken);
                 break;
         }

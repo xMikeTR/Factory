@@ -27,7 +27,7 @@ public class PairedMergeTests
         public string? RefuseMerge { get; set; }
         public Action? OnMerge { get; set; }
         public Task<string> EnsurePullRequestAsync(string head, string baseBranch, string title, string body, CancellationToken ct) => Task.FromResult(pr);
-        public Task EnableAutoMergeAsync(string url, CancellationToken ct) { log.Add($"{name}:auto"); return Task.CompletedTask; }
+        public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) { log.Add($"{name}:auto"); return Task.CompletedTask; }
         public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
         public Task<string> HeadAsync(string url, CancellationToken ct) => Head();
         public Task<PolicyApproval> ApprovedPerPolicyAsync(string url, CancellationToken ct) =>

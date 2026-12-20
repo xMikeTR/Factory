@@ -270,11 +270,13 @@ public class S2WorkflowTests
     private sealed class AutoMergingGitHub : IPullRequests, IApprovalComments
     {
         public int AutoMerges { get; private set; }
+        public string? PinnedTo { get; private set; }
+        public Func<Task<string>> Head { get; set; } = () => throw new InvalidOperationException("set Head");
         public Task<string> EnsurePullRequestAsync(string head, string baseBranch, string title, string body, CancellationToken ct) =>
             Task.FromResult("https://github.com/o/r/pull/1");
-        public Task EnableAutoMergeAsync(string url, CancellationToken ct) { AutoMerges++; return Task.CompletedTask; }
+        public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) { AutoMerges++; PinnedTo = headSha; return Task.CompletedTask; }
         public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
-        public Task<string> HeadAsync(string url, CancellationToken ct) => throw new InvalidOperationException("auto mode never reads the PR head");
+        public Task<string> HeadAsync(string url, CancellationToken ct) => Head();
         public Task MergeAsync(string url, string headSha, CancellationToken ct) => throw new InvalidOperationException("auto mode never merges directly");
     }
 
@@ -285,14 +287,31 @@ public class S2WorkflowTests
         var host = new AutoMergingGitHub();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3),
             mergePolicy: Policy(MergeEnforcement.Auto), pullRequests: host);
+        host.Head = () => h.Services.Git.HeadAsync(h.Services.Git.IntegrationPath(TeamHarness.RunId), default);
         var human = new ApprovingHuman();
 
         var result = await RunT001(h, model, human);
 
         Assert.Equal("auto_merge_enabled", result?.Status);
         Assert.Equal(1, host.AutoMerges);
+        Assert.Equal(await host.Head(), host.PinnedTo); // pinned to the commit the Factory pushed
         Assert.Empty(human.Approvals);
         Assert.Single(h.Rows(LedgerKinds.Merge), e => e.Outcome == "TwoApprovals"); // still reported: Bookings DB is high risk
+    }
+
+    [Fact]
+    public async Task Auto_mode_parks_without_enabling_auto_merge_when_the_PR_head_moved()
+    {
+        var model = new ScriptedChatClient();
+        var host = new AutoMergingGitHub { Head = () => Task.FromResult("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef") };
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3),
+            mergePolicy: Policy(MergeEnforcement.Auto), pullRequests: host);
+
+        var result = await RunT001(h, model, new ApprovingHuman());
+
+        Assert.Equal("parked", result?.Status);
+        Assert.Contains("pr_head_moved", result?.Detail);
+        Assert.Equal(0, host.AutoMerges);
     }
 
     [Fact]
@@ -389,7 +408,7 @@ public class S2WorkflowTests
         public int Merges { get; private set; }
         public Task<string> EnsurePullRequestAsync(string head, string baseBranch, string title, string body, CancellationToken ct) =>
             Task.FromResult("https://github.com/o/r/pull/1");
-        public Task EnableAutoMergeAsync(string url, CancellationToken ct) => throw new InvalidOperationException("tiered mode never auto-merges");
+        public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) => throw new InvalidOperationException("tiered mode never auto-merges");
         public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>(Comments.ToList());
         /// What the host reports as the PR head; the test points it at the integration head (or somewhere else).
         public Func<Task<string>> Head { get; set; } = () => Task.FromResult("");
