@@ -609,8 +609,14 @@ and the message names the missing relationship `From → To`.
   no wave holds two units. The integration branch is `change/<name>` (otherwise `factory/<run>/integration`), each
   commit carries a `factory-unit: <id>` trailer, a `unit_gate` ledger row (run ledger only, not projected to designc) is
   written when a unit's tasks end, and the PR is titled `[factory] change/<name>: N units` with a table of unit, Jira,
-  gates and outcome. When a unit's gates fail the run ends awaiting a human (`parked`, exit 3) with the PR open and the unit marked
-  `failed: <why>`; see `factory-s2 unit drop` under the CLI to ship without it.
+  gates and outcome. When a unit's gates fail the run ends as a `checkpoint` (exit 3, no PR opened): the unit, its findings and the next
+  step ("fix the design on change/<id>, re-send, approve the new head on the PR, then re-run with --run-id <id>").
+  There is no ship-without: earlier units stay on the branch and a resume under the re-approved design builds the rest.
+  A resume asks the PR host again. If the PR head moved and is approved (S2), the run is re-pinned to S2, the handover
+  is re-read from it, a `registry_reapproved {from, to}` row is written and the full check of every built unit runs before
+  the next unit (a failure is another checkpoint). If the registry's main has moved past the approved commit (before the
+  code PR opens, and on resume) the run ends as `checkpoint_drift`, naming the new commits on main.
+  The stored plan is kept on a re-approved resume (built tasks are never re-planned): it is re-stamped with the new handover digest and the digests go in the `registry_reapproved` row; a task whose element the design dropped, or any validator error, ends the run as a `checkpoint` ("the design change needs a re-plan: ...").
 - **`handover.json`** (`schemas/handover.schema.json`):
   - each element needs `codeAreas` and `risk`, which means `d.code` and `d.risk` on the elements
     in the model;
@@ -672,12 +678,8 @@ and the message names the missing relationship `From → To`.
 Keep the pre-commit checks under 3 s (`check_quality`) and run long suites in CI, so the run ends instead of waiting on them. When CI fails, record it against the run:
 
 ```
-# Change runs: a unit whose gates fail leaves the run parked. Hold is the default (do nothing).
-# To fix it, resume the same run (factory-s2 run --run-id <id>): the repair path works on the same branch.
-# To ship without it, drop it. Reverts the unit's `factory-unit: <unit>` commits newest first (git revert, no history
-# rewrite), re-runs the later units' gates, marks it "dropped" in the PR body, pushes and logs `unit_dropped`.
-# Refuses when the unit is not in the run, its PR is already merged, or a revert conflicts.
-factory-s2 unit drop <run-id> <unit-id>
+# Change runs: a unit whose gates fail ends the run as a checkpoint. Fix the design on change/<id>, re-send, approve the new
+# head on the registry PR, then resume the same run (factory-s2 run --handover <handover> --run-id <id>).
 factory-s2 ci-report --repo . --run-id <id> --check "<CI check>" --log ci.log [--file a.cs,b.cs | --task T-001] [--commit <sha>]
 factory-s2 run --handover <handover> --repo . --repair <id>
 ```

@@ -178,9 +178,10 @@ public sealed class HandoverCheckTests : IDisposable
     public async Task A_draft_given_as_elements_and_yaml_files_is_checked_from_a_temp_dir_and_the_temp_dir_is_removed()
     {
         var src = Clean("20261211-gggg0000");
-        var staging = Path.GetTempPath();
+        var staging = Path.Combine(_root, "staging"); // our own root: other tests and sessions share the system temp folder
+        Directory.CreateDirectory(staging);
         var before = Directory.GetDirectories(staging, "factory-check-*").Length;
-        var r = await HandoverCheck.RunAsync(new(null, Path.Combine(src, "elements.json"), Path.Combine(src, "handover.yaml"), null, null, []), NoEnv, default);
+        var r = await HandoverCheck.RunAsync(new(null, Path.Combine(src, "elements.json"), Path.Combine(src, "handover.yaml"), null, null, [], staging), NoEnv, default);
         Assert.True(r.Ok);
         Assert.Equal(before, Directory.GetDirectories(staging, "factory-check-*").Length);
     }

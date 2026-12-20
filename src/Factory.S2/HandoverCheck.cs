@@ -166,7 +166,7 @@ public static class HandoverChecks
 /// `factory-s2 check`: the whole list of reasons a run would refuse a handover, with zero model calls.
 public static class HandoverCheck
 {
-    public sealed record Input(string? Handover, string? Elements, string? HandoverYaml, string? Registry, string? Repo, string[] Args);
+    public sealed record Input(string? Handover, string? Elements, string? HandoverYaml, string? Registry, string? Repo, string[] Args, string? StagingRoot = null);
 
     public static async Task<CheckReport> RunAsync(Input input, IReadOnlyDictionary<string, string> env, CancellationToken ct)
     {
@@ -180,7 +180,7 @@ public static class HandoverCheck
             {
                 if (path is not null) throw new ArgumentException("give a handover directory, or --elements with --handover-yaml, not both");
                 if (input.Elements is null || input.HandoverYaml is null) throw new ArgumentException("--elements and --handover-yaml go together");
-                path = staged = Stage(input.Elements, input.HandoverYaml);
+                path = staged = Stage(input.Elements, input.HandoverYaml, input.StagingRoot);
             }
             if (path is null) throw new ArgumentException("usage: factory-s2 check <handover dir | handover.json> [--registry r] [--repo .] [--reference key=path] [--json]  (or --elements e.json --handover-yaml h.yaml)");
             var isDir = Directory.Exists(path);
@@ -232,11 +232,11 @@ public static class HandoverCheck
 
     /// `--elements e.json --handover-yaml h.yaml`: a temp handover directory, so the one reader reads it. The elements file is placed where the
     /// yaml's `elements:` names it (default elements.json); every other file the yaml lists is copied from beside the yaml when it exists.
-    private static string Stage(string elements, string yaml)
+    private static string Stage(string elements, string yaml, string? root)
     {
         if (!File.Exists(elements)) throw new ArgumentException($"--elements {elements} does not exist");
         if (!File.Exists(yaml)) throw new ArgumentException($"--handover-yaml {yaml} does not exist");
-        var dir = Path.Combine(Path.GetTempPath(), "factory-check-" + Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(root ?? Path.GetTempPath(), "factory-check-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         File.Copy(yaml, Path.Combine(dir, "handover.yaml"));
         var manifest = new DeserializerBuilder().Build().Deserialize<Dictionary<string, object?>>(File.ReadAllText(yaml)) ?? [];

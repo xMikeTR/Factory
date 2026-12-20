@@ -15,7 +15,12 @@ public sealed record RegistryRefusal(string Code, string Message)
 }
 
 /// What the run recorded about its registry: the change, its PR and the approved commit S (registry.json in the run folder).
-public sealed record ApprovedRegistry(string Change, string Pr, string Commit, string Worktree);
+/// `ReapprovedFrom` is set only on the result of a resume that found the PR head moved and approved: the commit the run started from.
+public sealed record ApprovedRegistry(string Change, string Pr, string Commit, string Worktree)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ReapprovedFrom { get; init; }
+}
 
 /// designc sends a change by pushing `change/<id>` and opening a registry PR; its `change_sent` row carries the PR url and the pushed commit S.
 /// Before a change run starts the Factory checks that S is the PR head on the host and that the PR is approved at S, then reads the
@@ -140,9 +145,19 @@ public static class RegistryApproval
         var dest = WorktreePath(runDir);
         if (Recorded(runDir) is { } recorded && recorded.Change == change)
         {
-            // A resume builds from the commit the run started with; checking out again is cheap and repairs a deleted worktree.
-            var (wt, refusal) = await CheckoutAsync(registryPath, change, recorded.Commit, dest, ct);
-            return wt is null ? (null, refusal, false) : (recorded with { Worktree = wt }, null, false);
+            // A resume asks the host again: the PR head S2 must be approved. Same head as recorded: carry on from S. A new head (the design
+            // was fixed after a checkpoint): the run is re-pinned to S2 and the caller runs the full check before the next unit.
+            if (host is null)
+                return (null, new("registry_not_approved", $"{recorded.Pr}: a resume needs the registry PR host to show the approval; pass --azdo or --github"), false);
+            var head = await host.HeadAsync(recorded.Pr, ct);
+            var (wt, refusal) = await CheckoutAsync(registryPath, change, string.IsNullOrWhiteSpace(head) ? recorded.Commit : head, dest, ct);
+            if (wt is null) return (null, refusal, false);
+            var s2 = (await GitAsync(wt, ct, "rev-parse", "HEAD")).Output.Trim();
+            if (await VerifyAsync(host, recorded.Pr, s2, approvers, ct) is { } notApproved) return (null, notApproved, false);
+            if (string.Equals(s2, recorded.Commit, StringComparison.OrdinalIgnoreCase)) return (recorded with { Worktree = wt }, null, false);
+            var moved = recorded with { Commit = s2, Worktree = wt };
+            await File.WriteAllTextAsync(RecordPath(runDir), JsonSerializer.Serialize(moved), ct);
+            return (moved with { ReapprovedFrom = recorded.Commit }, null, false);
         }
         var (pr, commit, legacy) = await SentAsync(registryPath, change, prFlag, commitFlag, ct);
         if (legacy) return (null, null, true); // sent before registry PRs: the design was merged locally, nothing to check
@@ -158,6 +173,28 @@ public static class RegistryApproval
         Directory.CreateDirectory(runDir);
         await File.WriteAllTextAsync(RecordPath(runDir), JsonSerializer.Serialize(approved), ct);
         return (approved, null, false);
+    }
+
+    /// The commits on the registry's main that S does not have, as "short-sha subject": someone else's design merged after this change
+    /// branched. Empty when main has not moved, or when there is no main to compare with. Fetches origin's main first (best effort).
+    public static async Task<List<string>> DriftAsync(string registryPath, string commit, CancellationToken ct)
+    {
+        if (!Directory.Exists(registryPath)) return [];
+        var main = await MainRefAsync(registryPath, ct);
+        if (main is null) return [];
+        await GitAsync(registryPath, ct, "fetch", "origin", main.Value.Branch);
+        var log = await GitAsync(registryPath, ct, "log", "--format=%h %s", $"{commit}..{main.Value.Ref}");
+        return log.Succeeded ? [.. log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)] : [];
+    }
+
+    /// origin's default branch of the registry (origin/HEAD), else `main`; null when origin has no such branch.
+    private static async Task<(string Branch, string Ref)?> MainRefAsync(string registryPath, CancellationToken ct)
+    {
+        var head = await GitAsync(registryPath, ct, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
+        var branch = head.Succeeded && head.Output.Trim().StartsWith("origin/") ? head.Output.Trim()["origin/".Length..] : "main";
+        var origin = await GitAsync(registryPath, ct, "ls-remote", "--heads", "origin", branch);
+        if (origin.Succeeded && origin.Output.Trim().Length > 0) return (branch, $"origin/{branch}");
+        return (await GitAsync(registryPath, ct, "rev-parse", "--verify", "-q", $"refs/remotes/origin/{branch}")).Succeeded ? (branch, $"origin/{branch}") : null;
     }
 
     /// Where `handoverDir` lives inside the worktree (same folder name under `handovers/`), or null when commit S has no such handover.

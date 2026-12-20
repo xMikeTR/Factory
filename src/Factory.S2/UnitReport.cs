@@ -58,7 +58,7 @@ public static class UnitReport
     }
 
     /// The per-unit table of the PR body: unit, Jira, gates, outcome; one row per unit in build order. Empty for a handover with no units.
-    public static string Section(Handover handover, IReadOnlyDictionary<string, UnitGate> gates, IReadOnlySet<string>? dropped = null)
+    public static string Section(Handover handover, IReadOnlyDictionary<string, UnitGate> gates)
     {
         if (handover.Units.IsEmpty) return "";
         var sb = new StringBuilder();
@@ -67,9 +67,7 @@ public static class UnitReport
         foreach (var u in Units.ordered(handover))
         {
             var jira = u.Jira is { } j ? j.Value : "-";
-            if (dropped?.Contains(u.Id) == true)
-                sb.AppendLine($"| {u.Id} | {jira} | - | dropped |");
-            else if (gates.TryGetValue(u.Id, out var g))
+            if (gates.TryGetValue(u.Id, out var g))
                 sb.AppendLine($"| {u.Id} | {jira} | {g.Checks} verify checks over {g.Tasks} task{(g.Tasks == 1 ? "" : "s")} | {(g.Failure is { Length: > 0 } why ? $"{g.Outcome}: {why}" : g.Outcome)} |");
             else
                 sb.AppendLine($"| {u.Id} | {jira} | - | not built |");
@@ -77,40 +75,12 @@ public static class UnitReport
         return sb.ToString();
     }
 
-    /// The units dropped so far: the `unit` of every `unit_dropped` row.
-    public static IReadOnlySet<string> Dropped(IEnumerable<LedgerEvent> rows)
-    {
-        var dropped = new HashSet<string>();
-        foreach (var e in rows.Where(e => e is { Kind: LedgerKinds.UnitDropped, Payload: not null }))
-        {
-            try
-            {
-                using var doc = JsonDocument.Parse(e.Payload!);
-                if (doc.RootElement.TryGetProperty("unit", out var u) && u.GetString() is { } id) dropped.Add(id);
-            }
-            catch (JsonException) { /* a row we did not write: ignore it */ }
-        }
-        return dropped;
-    }
-
-    /// The PR body's unit table from the run ledger (gates, failures, drops); empty for a handover with no units.
+    /// The PR body's unit table from the run ledger (gates, failures); empty for a handover with no units.
     public static async Task<string> SectionAsync(ILedger ledger, string runId, Handover handover, CancellationToken ct)
     {
         if (handover.Units.IsEmpty) return "";
         var rows = new List<LedgerEvent>();
-        await foreach (var e in ledger.ReadAsync(runId, ct)) if (e.Kind is LedgerKinds.UnitGate or LedgerKinds.UnitDropped) rows.Add(e);
-        return Section(handover, Gates(rows), Dropped(rows));
-    }
-
-    private const string Heading = "### Units (";
-
-    /// `body` with its unit table replaced by `section` (the table is appended when the body has none). Everything else is kept.
-    public static string ReplaceSection(string body, string section)
-    {
-        var start = body.IndexOf(Heading, StringComparison.Ordinal);
-        if (start < 0) return body.TrimEnd() + "\n\n" + section;
-        var next = body.IndexOf("\n### ", start + Heading.Length, StringComparison.Ordinal);
-        var tail = next < 0 ? "" : "\n" + body[(next + 1)..];
-        return body[..start] + section.TrimEnd() + "\n" + tail;
+        await foreach (var e in ledger.ReadAsync(runId, ct)) if (e.Kind == LedgerKinds.UnitGate) rows.Add(e);
+        return Section(handover, Gates(rows));
     }
 }

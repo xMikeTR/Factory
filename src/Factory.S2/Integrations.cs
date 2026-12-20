@@ -11,13 +11,6 @@ public interface IPullRequests
     Task EnableAutoMergeAsync(string url, CancellationToken ct);
 }
 
-/// A PR host whose open PR for `head` can have its body rewritten in place: `factory-s2 unit drop` swaps the unit table.
-public interface IEditablePullRequests
-{
-    /// False when there is no open PR for `head`; otherwise the body is replaced by `edit(body)`.
-    Task<bool> EditBodyAsync(string head, Func<string, string> edit, CancellationToken ct);
-}
-
 /// A real PR host (not dry-run) that can say a person merged the run's PR: `factory-s2 close` asks it.
 public interface IMergedPullRequests
 {
@@ -39,7 +32,7 @@ public interface IApprovalComments
 
 /// GitHub via the gh CLI, authenticated as the operator. Who may approve is the policy's
 /// allow-list (Merge.approvals), never "whoever commented".
-public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprovalComments, IMergedPullRequests, IEditablePullRequests
+public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprovalComments, IMergedPullRequests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
@@ -52,18 +45,6 @@ public sealed class GhCliPullRequests(string repoPath) : IPullRequests, IApprova
         await File.WriteAllTextAsync(bodyFile, body, ct);
         try { return await Gh(ct, "pr", "create", "--head", head, "--base", baseBranch, "--title", title, "--body-file", bodyFile); }
         finally { File.Delete(bodyFile); }
-    }
-
-    public async Task<bool> EditBodyAsync(string head, Func<string, string> edit, CancellationToken ct)
-    {
-        var url = await Gh(ct, "pr", "list", "--head", head, "--state", "open", "--json", "url", "--jq", ".[0].url");
-        if (string.IsNullOrWhiteSpace(url)) return false;
-        var body = await Gh(ct, "pr", "view", url, "--json", "body", "--jq", ".body");
-        var bodyFile = Path.GetTempFileName();
-        await File.WriteAllTextAsync(bodyFile, edit(body), ct);
-        try { await Gh(ct, "pr", "edit", url, "--body-file", bodyFile); }
-        finally { File.Delete(bodyFile); }
-        return true;
     }
 
     public Task EnableAutoMergeAsync(string url, CancellationToken ct) => Gh(ct, "pr", "merge", url, "--auto", "--squash");
@@ -191,16 +172,8 @@ public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPull
 }
 
 /// Local runs: writes the PR body to the run directory instead of calling GitHub.
-public sealed class DryRunPullRequests(string runDirRoot) : IPullRequests, IEditablePullRequests
+public sealed class DryRunPullRequests(string runDirRoot) : IPullRequests
 {
-    public async Task<bool> EditBodyAsync(string head, Func<string, string> edit, CancellationToken ct)
-    {
-        var path = Path.Combine(runDirRoot, head.Replace('/', '_') + ".pr.md");
-        if (!File.Exists(path)) return false;
-        await File.WriteAllTextAsync(path, edit(await File.ReadAllTextAsync(path, ct)), ct);
-        return true;
-    }
-
     public async Task<string> EnsurePullRequestAsync(string head, string baseBranch, string title, string body, CancellationToken ct)
     {
         var path = Path.Combine(runDirRoot, head.Replace('/', '_') + ".pr.md");

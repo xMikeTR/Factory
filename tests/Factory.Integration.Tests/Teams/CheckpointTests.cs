@@ -11,8 +11,9 @@ using static Factory.Integration.Tests.Support.ScriptedChatClient;
 
 namespace Factory.Integration.Tests.Teams;
 
-/// F2: ship a change without one unit (`factory-s2 unit drop`), and the run that waits for a person when a unit fails. No live GitHub.
-public class UnitDropTests
+/// G3: a failed unit parks the change run as a checkpoint (no PR, no ship-without), and a resume under a new approved design runs the
+/// full check of the built units first. No live host.
+public class CheckpointTests
 {
     private const string Run = TeamHarness.RunId;
     private const string Db = "Fares Platform/Bookings DB";
@@ -79,168 +80,117 @@ public class UnitDropTests
         return new Built(h, [.. shas.Take(3)]);
     }
 
-    private static Task<UnitDrop.Result> Drop(Built b, string unit, IMergedPullRequests? host = null) =>
-        UnitDrop.RunAsync(b.H.Services, Run, unit, host, push: false, default);
-
-    private sealed class MergedHost : IMergedPullRequests
-    {
-        public Task<string?> MergedPullRequestAsync(string head, CancellationToken ct) => Task.FromResult<string?>("https://example.test/pr/1");
-    }
-
-    [Fact]
-    public async Task Drop_reverts_only_that_units_commits_newest_first_and_keeps_history()
-    {
-        var b = await BuildAsync("test -f src/Fares.Api/second.txt");
-        using var _ = b.H;
-        var before = (await b.H.GitIn(b.Wt, "rev-list", "--count", "HEAD")).Output.Trim();
-
-        var r = await Drop(b, "u1");
-
-        Assert.Null(r.Refusal);
-        Assert.Equal([b.U1Second, b.U1First], r.Reverted);
-        Assert.False(File.Exists(Path.Combine(b.Wt, "src/Fares.Data/first.txt")));
-        Assert.False(File.Exists(Path.Combine(b.Wt, "src/Fares.Data/first-more.txt")));
-        Assert.True(File.Exists(Path.Combine(b.Wt, "src/Fares.Api/second.txt")), "another unit's work stays");
-        Assert.True(File.Exists(Path.Combine(b.Wt, "src/Fares.Data/plain.txt")), "a commit with no trailer stays");
-        Assert.Equal(int.Parse(before) + 2, int.Parse((await b.H.GitIn(b.Wt, "rev-list", "--count", "HEAD")).Output.Trim()));
-        var subjects = (await b.H.GitIn(b.Wt, "log", "-2", "--format=%s")).Output.Trim().Split('\n');
-        Assert.Equal(["Revert \"work on src/Fares.Data/first.txt\"", "Revert \"work on src/Fares.Data/first-more.txt\""], subjects); // first.txt reverted last (so it is on top)
-        var row = Assert.Single(b.H.Rows(LedgerKinds.UnitDropped));
-        using var doc = JsonDocument.Parse(row.Payload!);
-        Assert.Equal("u1", doc.RootElement.GetProperty("unit").GetString());
-        Assert.Equal(Run, doc.RootElement.GetProperty("run").GetString());
-        Assert.Equal([b.U1Second, b.U1First], doc.RootElement.GetProperty("reverted").EnumerateArray().Select(e => e.GetString()));
-    }
-
-    [Fact]
-    public async Task Drop_runs_again_the_gates_of_the_later_units_and_ledgers_the_result()
-    {
-        // u2's gate needs u1's file: it held when u2 was built, and fails once u1 is gone.
-        var b = await BuildAsync("test -f src/Fares.Data/first.txt");
-        using var _ = b.H;
-        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u1", 1, Db), [Plan1(b.H, "T-001")]));
-        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u2", 2, Api), [Plan1(b.H, "T-002")]));
-
-        var r = await Drop(b, "u1");
-
-        var gate = Assert.Single(r.Regated);
-        Assert.Equal(("u2", "failed"), (gate.Unit, gate.Outcome));
-        Assert.Contains("second needs first failed", gate.Failure);
-        var latest = UnitReport.Gates(b.H.Rows(LedgerKinds.UnitGate));
-        Assert.Equal("failed", latest["u2"].Outcome);
-        Assert.Equal("passed", latest["u1"].Outcome); // an earlier unit's gate is not touched
-        Assert.Contains(b.H.Rows(LedgerKinds.Verify), e => e.Stage == "unit_regate" && e.TaskId == "T-002" && e.Outcome == "failed");
-        Assert.DoesNotContain(b.H.Rows(LedgerKinds.Verify), e => e.Stage == "unit_regate" && e.TaskId == "T-001");
-    }
-
-    [Fact]
-    public async Task A_later_unit_that_does_not_depend_on_the_dropped_one_still_passes()
-    {
-        var b = await BuildAsync("test -f src/Fares.Api/second.txt");
-        using var _ = b.H;
-        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u2", 2, Api), [Plan1(b.H, "T-002")]));
-        var r = await Drop(b, "u1");
-        Assert.Equal("passed", Assert.Single(r.Regated).Outcome);
-    }
-
     private static PlannedTask Plan1(TeamHarness h, string id) =>
         h.Services.LoadValidatedPlan(Run).Plan.Tasks.Single(t => t.Id.Value == id);
 
+    private static ApprovedRegistry Approved(Built b, string? from) =>
+        new("orders-module", "https://x/pullrequest/1", new string('b', 40), b.Wt) { ReapprovedFrom = from };
+
     [Fact]
-    public async Task The_pr_body_shows_the_unit_as_dropped_in_a_dry_run_and_keeps_the_rest_of_the_body()
+    public async Task A_resume_with_a_new_approved_head_runs_the_full_check_and_a_failing_unit_gate_is_another_checkpoint()
     {
-        var b = await BuildAsync("test -f src/Fares.Api/second.txt");
+        // u2's gate needs u1's file; S2's full check finds it missing.
+        var b = await BuildAsync("test -f src/Fares.Data/nope.txt");
         using var _ = b.H;
-        var change = b.H.Services.LoadHandover(Run);
         await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u1", 1, Db), [Plan1(b.H, "T-001")]));
         await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u2", 2, Api), [Plan1(b.H, "T-002")]));
-        var body = "Summary line\n\n" + await UnitReport.SectionAsync(b.H.Services.Ledger, Run, change, default) + "\n### Tasks\n- T-001\n";
-        await b.H.Services.PullRequests.EnsurePullRequestAsync(b.Branch, "main", UnitReport.Title(change, 2), body, default);
 
-        var r = await Drop(b, "u1");
+        var end = await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: new string('a', 40)), default);
 
-        Assert.True(r.PrUpdated);
-        Assert.False(r.Pushed);
-        var text = await File.ReadAllTextAsync(Path.Combine(b.H.StateDir, "runs", Run, $"factory_{Run}_integration.pr.md"));
-        Assert.Contains("| u1 | - | - | dropped |", text);
-        Assert.Contains("| u2 | - | 1 verify checks over 1 task | passed |", text);
-        Assert.Contains("Summary line", text);
-        Assert.Contains("### Tasks\n- T-001", text);
-        Assert.Equal(1, text.Split("### Units (").Length - 1);
+        Assert.Equal("checkpoint", end!.Status);
+        Assert.Contains("the full check of the units built so far against the re-approved design bbbbbbbbbb failed", end.Detail);
+        Assert.Contains("second needs first", end.Detail);
+        Assert.EndsWith($"Next: fix the design on change/orders-module, re-send, approve the new head on the PR, then re-run with --run-id {Run}", end.Detail);
+        var re = Assert.Single(b.H.Rows(LedgerKinds.RegistryReapproved));
+        using var doc = JsonDocument.Parse(re.Payload!);
+        Assert.Equal(new string('a', 40), doc.RootElement.GetProperty("from").GetString());
+        Assert.Equal(new string('b', 40), doc.RootElement.GetProperty("to").GetString());
+        Assert.Equal("full_check", Assert.Single(b.H.Rows(LedgerKinds.Checkpoint)).Outcome);
     }
 
     [Fact]
-    public async Task A_repeated_drop_reverts_nothing_new_and_only_refreshes_the_pr()
+    public async Task A_resume_with_a_new_approved_head_goes_on_when_the_full_check_passes()
     {
         var b = await BuildAsync("test -f src/Fares.Api/second.txt");
         using var _ = b.H;
-        await Drop(b, "u1");
-        var head = (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output;
-        var again = await Drop(b, "u1");
-        Assert.True(again.AlreadyDropped);
-        Assert.Equal(head, (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output);
-        Assert.Single(b.H.Rows(LedgerKinds.UnitDropped));
+        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u1", 1, Db), [Plan1(b.H, "T-001")]));
+        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u2", 2, Api), [Plan1(b.H, "T-002")]));
+
+        Assert.Null(await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: new string('a', 40)), default));
+        Assert.Single(b.H.Rows(LedgerKinds.RegistryReapproved));
+        Assert.Empty(b.H.Rows(LedgerKinds.Checkpoint));
+    }
+
+    private static async Task PassGatesAsync(Built b)
+    {
+        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u1", 1, Db), [Plan1(b.H, "T-001")]));
+        await b.H.Services.LogAsync(Run, UnitReport.Stage, LedgerKinds.UnitGate, "passed", UnitReport.Payload(Unit("u2", 2, Api), [Plan1(b.H, "T-002")]));
     }
 
     [Fact]
-    public async Task Drop_refuses_a_unit_that_is_not_in_the_run()
+    public async Task A_reapproved_resume_keeps_the_stored_plan_restamped_with_the_new_digest_and_re_plans_nothing()
     {
-        var b = await BuildAsync("true");
+        var b = await BuildAsync("test -f src/Fares.Api/second.txt");
         using var _ = b.H;
-        var head = (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output;
-        var r = await Drop(b, "nope");
-        Assert.Contains("unit nope is not in run " + Run, r.Refusal);
-        Assert.Contains("u1, u2", r.Refusal);
-        Assert.Equal(head, (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output);
-        Assert.Empty(b.H.Rows(LedgerKinds.UnitDropped));
+        await PassGatesAsync(b);
+        var copy = b.H.Services.Settings.HandoverCopyPath(Run);
+        var oldDigest = b.H.Handover.Digest;
+        await File.WriteAllTextAsync(copy, (await File.ReadAllTextAsync(copy)).Replace(oldDigest, "digest-of-S2"));
+        var planBefore = await File.ReadAllTextAsync(b.H.Services.Settings.PlanPath(Run));
+
+        var end = await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: new string('a', 40)), default);
+
+        Assert.Null(end); // goes on: no planner call, built tasks keep their ids
+        var plan = await File.ReadAllTextAsync(b.H.Services.Settings.PlanPath(Run));
+        Assert.Contains("digest-of-S2", plan);
+        Assert.Equal(planBefore.Replace(oldDigest, "digest-of-S2"), plan);
+        Assert.Empty(b.H.Rows(LedgerKinds.Plan)); // nothing drafted
+        using var doc = JsonDocument.Parse(Assert.Single(b.H.Rows(LedgerKinds.RegistryReapproved)).Payload!);
+        Assert.Equal(oldDigest, doc.RootElement.GetProperty("planDigestFrom").GetString());
+        Assert.Equal("digest-of-S2", doc.RootElement.GetProperty("planDigestTo").GetString());
+        b.H.Services.LoadValidatedPlan(Run); // valid against the S2 handover
     }
 
     [Fact]
-    public async Task Drop_refuses_when_the_pr_is_already_merged()
+    public async Task A_reapproved_resume_where_a_built_tasks_element_was_removed_parks_naming_the_task()
     {
-        var b = await BuildAsync("true");
+        var b = await BuildAsync("test -f src/Fares.Api/second.txt");
         using var _ = b.H;
-        var head = (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output;
+        await PassGatesAsync(b);
+        var planPath = b.H.Services.Settings.PlanPath(Run);
+        var before = (await File.ReadAllTextAsync(planPath)).Replace(Db, "Fares Platform/Removed Thing");
+        await File.WriteAllTextAsync(planPath, before);
 
-        var onHost = await Drop(b, "u1", new MergedHost());
-        Assert.Contains("already merged", onHost.Refusal);
+        var end = await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: new string('a', 40)), default);
 
-        // No host: the base branch holds the unit's commits once the branch was merged into it.
-        await b.H.GitIn(b.H.Repo, "merge", "--ff-only", b.Branch);
-        var local = await Drop(b, "u2");
-        Assert.Contains("already merged", local.Refusal);
-        Assert.Equal(head, (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output);
-        Assert.Empty(b.H.Rows(LedgerKinds.UnitDropped));
+        Assert.Equal("checkpoint", end!.Status);
+        Assert.Contains("the design change needs a re-plan: task T-001 (element Fares Platform/Removed Thing is no longer in the design) no longer map", end.Detail);
+        Assert.Contains("Next: fix the design on change/orders-module", end.Detail);
+        Assert.Equal(before, await File.ReadAllTextAsync(planPath)); // left as it was
+        Assert.Equal("replan", Assert.Single(b.H.Rows(LedgerKinds.Checkpoint)).Outcome);
+        Assert.Empty(b.H.Rows(LedgerKinds.Verify)); // no full check ran
     }
 
     [Fact]
-    public async Task Drop_refuses_and_leaves_the_branch_alone_when_a_revert_conflicts()
+    public async Task A_resume_under_the_same_head_runs_no_full_check_and_records_no_reapproval()
     {
-        var b = await BuildAsync("true");
+        var b = await BuildAsync("test -f src/Fares.Data/nope.txt");
         using var _ = b.H;
-        // a later commit of another unit rewrites the file u1 created: reverting u1's creation of it cannot apply cleanly
-        await File.WriteAllTextAsync(Path.Combine(b.Wt, "src/Fares.Data/first.txt"), "changed by someone else\n");
-        await b.H.GitIn(b.Wt, "commit", "-aq", "-m", $"edit\n\nfactory-run: {Run}\nfactory-unit: u2");
-        var head = (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output;
-
-        var r = await Drop(b, "u1");
-
-        Assert.Contains("conflicts", r.Refusal);
-        Assert.Equal(head, (await b.H.GitIn(b.Wt, "rev-parse", "HEAD")).Output);
-        Assert.Equal("", (await b.H.GitIn(b.Wt, "status", "--porcelain")).Output.Trim());
-        Assert.Empty(b.H.Rows(LedgerKinds.UnitDropped));
+        Assert.Null(await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: null), default));
+        Assert.Empty(b.H.Rows(LedgerKinds.RegistryReapproved));
+        Assert.Empty(b.H.Rows(LedgerKinds.Verify));
     }
 
     [Fact]
-    public void ReplaceSection_swaps_only_the_unit_table()
+    public void The_drift_message_names_the_new_commits_on_main_and_the_step()
     {
-        var old = "head\n\n### Units (2, built in order)\n| a |\n\n### Tasks\n- T\n";
-        Assert.Equal("head\n\n### Units (2, built in order)\n| b |\n\n### Tasks\n- T\n", UnitReport.ReplaceSection(old, "### Units (2, built in order)\n| b |\n"));
-        Assert.EndsWith("### Units (1)\n| b |\n", UnitReport.ReplaceSection("no table here\n", "### Units (1)\n| b |\n"));
+        var text = Checkpoint.DriftMessage("r1", "orders-module", ["abc1234 Add billing design", "def5678 Fix claim names"]);
+        Assert.Equal("registry main has moved since this design was approved; new on main: abc1234 Add billing design; def5678 Fix claim names. " +
+            "Next: bring main into change/orders-module (designc), re-send, approve, then re-run with --run-id r1", text);
     }
 
     [Fact]
-    public async Task A_failed_unit_ends_the_change_run_awaiting_a_human_with_the_pr_open_and_the_unit_marked()
+    public async Task A_failed_unit_parks_the_change_run_as_a_checkpoint_with_no_pr_and_no_ship_without()
     {
         var model = new ScriptedChatClient();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 2), seedRepo: repo =>
@@ -266,15 +216,15 @@ public class UnitDropTests
         var result = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(Run, path), new NoHuman(), default);
 
         Assert.NotNull(result);
-        Assert.Equal("parked", result!.Status);
-        Assert.Contains("awaiting human: unit u1 failed its gates", result.Detail);
-        Assert.Contains($"factory-s2 unit drop {Run} u1", result.Detail);
+        Assert.Equal("checkpoint", result!.Status);
+        Assert.Contains("unit u1 failed its gates", result.Detail);
+        Assert.Contains("Next: fix the design on change/orders-module, re-send, approve the new head on the PR, then re-run with --run-id " + Run, result.Detail);
+        Assert.DoesNotContain("unit drop", result.Detail);
+        var row = Assert.Single(h.Rows(LedgerKinds.Checkpoint));
+        Assert.Equal("unit", row.Outcome);
         Assert.Equal("failed", Assert.Single(h.Rows(LedgerKinds.UnitGate)).Outcome);
         Assert.DoesNotContain(h.Rows(LedgerKinds.Run), e => e.Outcome == "failed");
-        var pr = await File.ReadAllTextAsync(Path.Combine(h.StateDir, "runs", Run, $"factory_{Run}_integration.pr.md"));
-        Assert.Contains("[factory] ", pr.Split('\n')[0]);
-        Assert.Contains("| u1 | - | 1 verify checks over 1 task | failed: team-T-001: T-001: VerifyBudgetExhausted", pr);
-        Assert.DoesNotContain("failed: team-T-001: T-001: VerifyBudgetExhausted [{ Name = \"never passes\"\n", pr);
+        Assert.Empty(Directory.GetFiles(Path.Combine(h.StateDir, "runs", Run), "*.pr.md")); // a checkpoint opens no code PR
         Assert.DoesNotContain("\n", UnitReport.OneLine("a\nb")); // the failure sits on one line
     }
 
