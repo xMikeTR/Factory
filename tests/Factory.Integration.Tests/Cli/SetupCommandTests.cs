@@ -413,10 +413,10 @@ public class SetupSectionTests : SetupTestBase
     {
         GiveAdc();
         // provider, project, region, f, s, sm, reviewer choice, reviewer model, sandbox y, choice, contracts y, choice, langfuse y, host, capture y, confirm, test
-        var (exit, o, e) = await Run("setup", "\n\n\n\n\n\n\n\ny\ndocker,local\ny\nrequire\ny\nhttps://lf.example\ny\ny\nn\n");
+        var (exit, o, e) = await Run("setup", "\n\n\n\n\n\n\n\ny\nlocal\ny\nrequire\ny\nhttps://lf.example\ny\ny\nn\n");
         Assert.Equal(0, exit);
         var env = Saved().Env;
-        Assert.Equal(("docker,local", "require", "https://lf.example", "1"),
+        Assert.Equal(("local", "require", "https://lf.example", "1"),
             (env["FACTORY_SANDBOX"], env["FACTORY_CONTRACTS"], env["LANGFUSE_HOST"], env["FACTORY_OTEL_CAPTURE_CONTENT"]));
         Assert.Contains("export LANGFUSE_PUBLIC_KEY=", o);
         Assert.Contains("export LANGFUSE_SECRET_KEY=", o);
@@ -477,7 +477,8 @@ public class SetupSectionTests : SetupTestBase
     [Fact]
     public async Task The_new_names_are_validated_and_the_keys_are_secrets()
     {
-        Assert.Equal(0, (await Run("config", "", "set", "FACTORY_SANDBOX", "docker,local")).Exit);
+        Assert.Equal(0, (await Run("config", "", "set", "FACTORY_SANDBOX", "local")).Exit);
+        Assert.Equal(2, (await Run("config", "", "set", "FACTORY_SANDBOX", "docker,local")).Exit);
         Assert.Equal(2, (await Run("config", "", "set", "FACTORY_SANDBOX", "vm")).Exit);
         Assert.Equal(0, (await Run("config", "", "set", "LANGFUSE_HOST", "https://x")).Exit);
         foreach (var k in new[] { "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY" })
@@ -708,7 +709,7 @@ public class NpmrcWithLocalSandboxTests : SetupTestBase
         try
         {
             Env["FACTORY_NPMRC"] = f;
-            Env["FACTORY_SANDBOX"] = "docker,local";
+            Env["FACTORY_SANDBOX"] = "local";
             var o = new StringWriter();
             await SetupCommands.RunAsync("doctor", [], Ctx(), new StringReader(""), o, new StringWriter(), CancellationToken.None);
             Assert.Contains("note     " + Factory.Harness.Sandbox.NpmFeed.LocalWarning, o.ToString());
@@ -721,9 +722,22 @@ public class NpmrcWithLocalSandboxTests : SetupTestBase
     }
 
     [Fact]
+    public async Task Doctor_warns_when_the_sandbox_is_local()
+    {
+        Env["FACTORY_SANDBOX"] = "local";
+        var o = new StringWriter();
+        await SetupCommands.RunAsync("doctor", [], Ctx(), new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        Assert.Contains("FACTORY_SANDBOX=local: agent-written code runs on this machine with no isolation", o.ToString());
+        Env["FACTORY_SANDBOX"] = "docker";
+        var o2 = new StringWriter();
+        await SetupCommands.RunAsync("doctor", [], Ctx(), new StringReader(""), o2, new StringWriter(), CancellationToken.None);
+        Assert.DoesNotContain("no isolation", o2.ToString());
+    }
+
+    [Fact]
     public void The_warning_applies_only_with_a_feed_and_local_in_the_list()
     {
-        var local = Factory.Harness.Sandbox.FallbackSandboxFactory.Parse("docker,local");
+        var local = Factory.Harness.Sandbox.FallbackSandboxFactory.Parse("local");
         var docker = Factory.Harness.Sandbox.FallbackSandboxFactory.Parse("docker");
         Assert.Equal(Factory.Harness.Sandbox.NpmFeed.LocalWarning, Factory.Harness.Sandbox.NpmFeed.LocalProblem(true, local));
         Assert.Null(Factory.Harness.Sandbox.NpmFeed.LocalProblem(false, local));

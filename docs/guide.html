@@ -143,7 +143,7 @@ dotnet run --project src/Factory.S2 -- run \
 <tr><td><code>FACTORY_COMMANDS</code></td><td>dotnet build;dotnet test;dotnet format</td><td>Commands the agent may run.</td></tr>
 <tr><td><code>FACTORY_BASE_BRANCH</code></td><td>main</td><td>Branch to merge into.</td></tr>
 <tr><td><code>FACTORY_STATE_DIR</code></td><td>&lt;repo&gt;/.factory</td><td>Where runs are kept.</td></tr>
-<tr><td><code>FACTORY_SANDBOX</code></td><td>docker</td><td>Comma-separated fallback chain (docker, local).</td></tr>
+<tr><td><code>FACTORY_SANDBOX</code></td><td>docker</td><td><code>docker</code> or <code>local</code>. <code>local</code> runs agent code on the host with no isolation, so it is only used when you set it; there is no automatic fallback.</td></tr>
 <tr><td><code>FACTORY_MERGE_ENFORCEMENT</code></td><td>review</td><td><code>review</code> (never merge: the run ends at the PR), <code>auto</code> or <code>tiered</code>; also settable in the merge policy file.</td></tr>
 <tr><td><code>FACTORY_PLAYWRIGHT_CLI</code></td><td>on</td><td>Set to <code>0</code> to stop the implementer using the browser tool.</td></tr>
 </table>

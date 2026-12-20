@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Factory.Integration.Tests.Sandbox;
 
-/// FACTORY_SANDBOX=docker,local: the first sandbox that starts is used, the ones before it that could not are named.
+/// The first sandbox that starts is used, the ones before it that could not are named.
 public class FallbackSandboxFactoryTests
 {
     private sealed class Stub(string kind) : ICommandSandbox
@@ -72,10 +72,47 @@ public class FallbackSandboxFactoryTests
     [Fact]
     public void The_list_parses_in_order_and_refuses_unknown_names()
     {
-        Assert.Equal(["docker", "local"], FallbackSandboxFactory.Parse("docker ,local"));
+        Assert.Equal(["local"], FallbackSandboxFactory.Parse(" local "));
         Assert.Equal(["docker"], FallbackSandboxFactory.Parse(null));
         Assert.Throws<ArgumentException>(() => FallbackSandboxFactory.Parse("docker,podman"));
         Assert.Throws<ArgumentException>(() => FallbackSandboxFactory.Parse("hub,docker"));
         Assert.Throws<ArgumentException>(() => FallbackSandboxFactory.Parse("docker,docker"));
+    }
+
+    // F3: the host is never chosen silently.
+    [Fact]
+    public void Docker_falling_back_to_local_is_refused_with_how_to_opt_in()
+    {
+        var e = Assert.Throws<ArgumentException>(() => FallbackSandboxFactory.Parse("docker,local"));
+        Assert.Contains("no isolation", e.Message);
+        Assert.Contains("factory-s2 config set FACTORY_SANDBOX local", e.Message);
+        Assert.Throws<ArgumentException>(() => FallbackSandboxFactory.Parse("local,docker"));
+    }
+
+    [Fact]
+    public void No_engine_and_no_opt_in_is_refused_and_says_how_to_opt_in()
+    {
+        var names = FallbackSandboxFactory.Parse(null);
+        var p = SandboxPreflight.Problem(names, localFallbackOk: false, isWindows: false, onPath: _ => false, engine: "podman");
+        Assert.NotNull(p);
+        Assert.Contains("factory-s2 config set FACTORY_SANDBOX local", p!.ToString());
+    }
+
+    [Fact]
+    public void The_explicit_opt_in_uses_local_and_an_engine_present_uses_the_container()
+    {
+        var optIn = FallbackSandboxFactory.Parse("local");
+        Assert.Equal(["local"], optIn);
+        Assert.Null(SandboxPreflight.Problem(optIn, false, false, _ => false, "podman")); // no engine needed
+        Assert.Null(SandboxPreflight.Problem(FallbackSandboxFactory.Parse(null), false, false, n => n == "podman", "podman"));
+    }
+
+    [Fact]
+    public async Task A_docker_that_cannot_start_stops_the_run_instead_of_reaching_for_the_host()
+    {
+        var f = new FallbackSandboxFactory([("docker", new Fails("no engine"))], (_, _) => Task.CompletedTask);
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => f.ForTeamAsync("t", "/w", default));
+        Assert.Contains("no engine", e.Message);
+        Assert.Contains("FACTORY_SANDBOX local", e.Message);
     }
 }
