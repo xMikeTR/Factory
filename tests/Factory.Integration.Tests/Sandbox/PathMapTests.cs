@@ -113,8 +113,19 @@ public class DockerArgsOnWindowsTests
         Assert.Equal("--network none", string.Join(' ', a.SkipWhile(x => x != "--network").Take(2)));
         Assert.Equal("--cap-drop ALL", string.Join(' ', a.SkipWhile(x => x != "--cap-drop").Take(2)));
         Assert.Equal("--user 0:0", string.Join(' ', a.SkipWhile(x => x != "--user").Take(2)));
-        Assert.Contains(@"C:\Users\someone\.cache\factory-s2\nuget:/nuget", a);
+        Assert.Contains(@"C:\Users\someone\.cache\factory-s2\nuget:/nuget:ro", a);
         Assert.DoesNotContain(a, x => x.Contains(Wt + ":" + Wt));
+    }
+
+    [Fact]
+    public void The_team_container_gets_the_NuGet_cache_read_only_and_the_restore_window_read_write()
+    {
+        var o = new DockerSandboxOptions(NuGetCache: "/cache/nuget", Paths: PathMap.Identity);
+        var team = DockerSandbox.TeamArgs("t", "1000:1000", "/tmp/wt", o);
+        var restore = DockerSandbox.RestoreWindowArgs("t-restore", "/tmp/wt", "1000:1000", o, "dotnet restore", withLogin: false);
+        Assert.Contains("/cache/nuget:/nuget:ro", team);
+        Assert.DoesNotContain("/cache/nuget:/nuget", team);
+        Assert.Contains("/cache/nuget:/nuget", restore);
     }
 
     [Fact]

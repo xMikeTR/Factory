@@ -1,0 +1,9 @@
+<Project>
+  <!-- Supply chain: every project records the exact packages it restored (packages.lock.json, committed).
+       CI and selfcheck restore with RestoreLockedMode, so a changed or swapped package fails the restore.
+       To change a dependency: edit Directory.Packages.props, run `dotnet restore` with the force-evaluate option, commit the lock files. -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+</Project>
