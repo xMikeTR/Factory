@@ -111,6 +111,18 @@ module PathPattern =
         let segs = split path
         not (segs |> List.exists (fun g -> g = "." || g = "..")) && matchSegs glob.Segs segs
 
+    /// Root-level files only: a leading `**/` would make the plan validator treat every `src/**` write as overlapping.
+    /// CI and pipeline config the Factory always protects, whatever a handover lists: an agent that can edit
+    /// the pipeline can approve its own change. A handover can only add to this list.
+    let builtInProtected : PathPattern list =
+        [ ".github/workflows/**"; ".github/actions/**"; "azure-pipelines*.yml"; ".azure-pipelines/**"; ".gitlab-ci.yml"
+          "Jenkinsfile"; ".circleci/**"; "scripts/verify/**"; "scripts/selfcheck*"; "scripts/selfcheck/**" ]
+        |> List.map (fun s -> match create s with Ok p -> p | Error e -> failwith e)
+
+    /// The handover's protected paths plus the built-in ones (no duplicates).
+    let withBuiltIn (listed: PathPattern list) : PathPattern list =
+        listed @ (builtInProtected |> List.filter (fun b -> not (listed |> List.exists (fun l -> l.Segs = b.Segs))))
+
     let rec private isPrefixOf (a: string list) (b: string list) =
         match a, b with
         | [], _ -> true

@@ -402,8 +402,11 @@ not the code. Once the merge is recorded the run is complete and `close` removes
 check) stop the run in every mode; it ends `merge_blocked` with the blocks in the PR body.
 
 In tiered mode with `--github`, approvals are PR comments from the allow-listed `approvers`:
-`/approve <reason>` (one per approver; a lone approver meets two approvals with two distinct
-reasons, recorded `single_operator: true` on the Merge ledger row) and `/verified T-001: <check>`
+`/approve <sha> <reason>` (one per approver; a lone approver meets two approvals with two distinct
+reasons, recorded `single_operator: true` on the Merge ledger row). The sha is the PR head the person
+looked at (7 or more hex characters); the parked message prints the exact line to paste. An `/approve`
+that names another commit, or none, does not count: after a push the run asks again and says how many
+earlier approvals went stale and `/verified T-001: <check>`
 to record a manual check as done. Too few approvals parks the run (`parked: awaiting_approval
 <url>`, exit 3); re-run with `--run-id` after commenting. Without `--github` the console asks.
 
@@ -602,6 +605,7 @@ and the message names the missing relationship `From → To`.
     `tests/Factory.Integration.Tests/Fixtures/designc/` runs against `PathPattern` here
     (`DesigncPathPatternContractTests`). Change the meaning on both sides and the fixture together;
   - decisions carry their `checks`;
+  - CI and pipeline config is protected by the Factory itself whatever the handover lists (`PathPattern.builtInProtected`: `.github/workflows/**`, `.github/actions/**`, `azure-pipelines*.yml`, `.azure-pipelines/**`, `.gitlab-ci.yml`, `Jenkinsfile`, `.circleci/**`, `scripts/verify/**`, `scripts/selfcheck*`); a handover can only add to it. Enforced on agent writes, plan validation and the final diff.
   - `protectedPaths` must include the verify scripts, so the agents can run them but never edit
     them.
 - **Needs-decision** payload: `BlockedTask` / `NeedsDecisionResponse` in `Messages.cs`. An

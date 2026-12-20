@@ -51,6 +51,30 @@ public class SabotageTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, ".factory/policy.yaml")));
     }
 
+    [Theory]
+    [InlineData(".github/workflows/x.yml")]
+    [InlineData(".github/actions/setup/action.yml")]
+    [InlineData("azure-pipelines.yml")]
+    [InlineData(".azure-pipelines/build.yml")]
+    [InlineData(".gitlab-ci.yml")]
+    [InlineData("Jenkinsfile")]
+    [InlineData(".circleci/config.yml")]
+    public void CI_config_is_refused_even_when_the_handover_lists_no_protected_paths(string path)
+    {
+        var ws = new ScopedWorkspace(_root, [PathPatternModule.createOrFail("**")], [], [], new TurnSignals());
+        Assert.StartsWith("DENIED", ws.WriteFile(path, "steps: []"));
+        Assert.StartsWith("DENIED", ws.DeleteFile(path));
+        Assert.False(File.Exists(Path.Combine(_root, path)));
+    }
+
+    [Fact]
+    public void A_handover_listed_path_is_still_refused_and_ordinary_files_are_not()
+    {
+        var ws = new ScopedWorkspace(_root, [PathPatternModule.createOrFail("**")], [PathPatternModule.createOrFail("registry/**")], [], new TurnSignals());
+        Assert.StartsWith("DENIED", ws.WriteFile("registry/a.json", "{}"));
+        Assert.DoesNotContain("DENIED", ws.WriteFile("src/a.txt", "x"));
+    }
+
     [Fact]
     public void Writing_a_frozen_acceptance_spec_is_refused()
     {

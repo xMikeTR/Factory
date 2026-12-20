@@ -520,25 +520,51 @@ let tests: (string * (unit -> unit)) list =
           equal (MergeAction.AwaitApproval(OneApproval, [ "alice" ])) (Merge.action tiered { Tier = OneApproval; Reasons = []; Blocks = [] }) "one"
 
       "approve: distinct allow-listed logins count; others and plain comments do not", fun () ->
+          let head = "abc1234def5678"
           let c a b = { Author = a; Body = b }
-          let comments = [ c "alice" "/approve looks right"; c "mallory" "/approve"; c "bob" "nice"; c "ALICE" "/approve again" ]
-          let a = Merge.approvals TwoApprovals [ "alice"; "bob" ] comments
+          let comments = [ c "alice" "/approve abc1234 looks right"; c "mallory" "/approve abc1234"; c "bob" "nice"; c "ALICE" "/approve abc1234 again" ]
+          let a = Merge.approvals TwoApprovals [ "alice"; "bob" ] head comments
           equal false a.Approved "one distinct approver"
           equal [ "alice" ] a.By "by"
           equal 1 a.Missing "missing"
-          let b = Merge.approvals TwoApprovals [ "alice"; "bob" ] (comments @ [ c "bob" "/approve ok" ])
+          let b = Merge.approvals TwoApprovals [ "alice"; "bob" ] head (comments @ [ c "bob" "/approve abc1234 ok" ])
           equal true b.Approved "two"
           equal false b.SingleOperator "not single"
       "approve: a single operator approves twice with two stated reasons, flagged", fun () ->
+          let head = "abc1234def5678"
           let c b = { Author = "mike"; Body = b }
-          let once = Merge.approvals TwoApprovals [ "mike" ] [ c "/approve schema reviewed"; c "/approve schema reviewed" ]
+          let once = Merge.approvals TwoApprovals [ "mike" ] head [ c "/approve abc1234 schema reviewed"; c "/approve abc1234 schema reviewed" ]
           equal false once.Approved "same reason twice is one approval"
-          let noReason = Merge.approvals TwoApprovals [ "mike" ] [ c "/approve"; c "/approve" ]
+          let noReason = Merge.approvals TwoApprovals [ "mike" ] head [ c "/approve abc1234"; c "/approve abc1234" ]
           equal false noReason.Approved "reasons are required"
-          let twice = Merge.approvals TwoApprovals [ "mike" ] [ c "/approve schema reviewed"; c "/approve migration dry-run ok" ]
+          let twice = Merge.approvals TwoApprovals [ "mike" ] head [ c "/approve abc1234 schema reviewed"; c "/approve abc1234 migration dry-run ok" ]
           equal true twice.Approved "approved"
           equal true twice.SingleOperator "flagged"
-          equal false (Merge.approvals OneApproval [ "mike" ] [ c "/approve" ]).SingleOperator "one approval is not an override"
+          equal false (Merge.approvals OneApproval [ "mike" ] head [ c "/approve abc1234" ]).SingleOperator "one approval is not an override"
+      "approve: an /approve naming an older commit, or none, does not count, and the stale ones are counted", fun () ->
+          let head = "abc1234def5678"
+          let c b = { Author = "mike"; Body = b }
+          let stale = Merge.approvals OneApproval [ "mike" ] head [ c "/approve 1111111 fine"; c "/approve fine" ]
+          equal false stale.Approved "stale"
+          equal 2 stale.Stale "both stale"
+          equal 1 stale.Missing "still missing"
+          let fresh = Merge.approvals OneApproval [ "mike" ] head [ c "/approve 1111111 fine"; c "/approve ABC1234DE fine" ]
+          equal true fresh.Approved "full or longer-than-7 prefix, any case, matches"
+          equal 1 fresh.Stale "one stale"
+          equal false (Merge.approvals OneApproval [ "mike" ] head [ c "/approve abc123 short" ]).Approved "under 7 chars is not a sha"
+          equal false (Merge.approvals OneApproval [ "mike" ] head [ c "/approve abc1234zz x" ]).Approved "not a prefix"
+      "paths: a handover can only add to the built-in protected list", fun () ->
+          let listed = [ p "registry/**" ]
+          let all = PathPattern.withBuiltIn listed
+          equal true (all |> List.exists (fun x -> PathPattern.matches x ".github/workflows/x.yml")) "workflows"
+          for f in [ ".github/actions/a/action.yml"; "azure-pipelines.yml"; "azure-pipelines-ci.yml"; ".azure-pipelines/x.yml"; ".gitlab-ci.yml"; "Jenkinsfile"; ".circleci/config.yml"; "scripts/selfcheck.sh" ] do
+              equal true (all |> List.exists (fun x -> PathPattern.matches x f)) f
+          equal true (all |> List.exists (fun x -> PathPattern.matches x "registry/a")) "listed kept"
+          equal false (all |> List.exists (fun x -> PathPattern.matches x "src/Foo.cs")) "source is free"
+          equal all (PathPattern.withBuiltIn all) "idempotent"
+      "merge: the built-in CI paths block the diff even when the handover lists none", fun () ->
+          let v = Merge.decide Merge.defaultPolicy { Teams = []; Handover = { handover with ProtectedPaths = [] }; ChangedLines = 1; ChangedFiles = [ ".github/workflows/ci.yml" ] }
+          equal [ ProtectedPathChanged ".github/workflows/ci.yml" ] v.Blocks "blocked"
       "approve: an allow-listed /verified comment clears that manual check's block", fun () ->
           let v = { Tier = OneApproval; Reasons = []; Blocks = [ ManualVerifyPending "T-001: eyeball"; ScopeLeak "x" ] }
           let comments = [ { Author = "eve"; Body = "/verified T-001: eyeball" } ]

@@ -405,13 +405,26 @@ public class S2WorkflowTests
         var waiting = await RunT001(h, model, human);
 
         Assert.Equal("parked", waiting?.Status); // TwoApprovals (Bookings DB is high risk); the handover stays open
-        Assert.Equal("parked: awaiting_approval https://github.com/o/r/pull/1 (2 more /approve from mike)", RunReport.Line(waiting!));
+        var head = await h.Services.Git.HeadAsync(h.Services.Git.IntegrationPath(TeamHarness.RunId), default);
+        var sha = head[..12];
+        Assert.Equal($"parked: awaiting_approval https://github.com/o/r/pull/1 (2 more /approve from mike). Comment on the PR: /approve {sha} <reason>", RunReport.Line(waiting!));
         Assert.Empty(human.Approvals);
         Assert.Equal(0, github.Merges);
 
-        github.Comments.Add(new PrComment("mallory", "/approve"));                 // not allow-listed
-        github.Comments.Add(new PrComment("mike", "/approve schema reviewed"));
+        // Approvals that name an older commit (or none) do not count: the run asks again and says why.
+        github.Comments.Add(new PrComment("mike", "/approve 1234567 schema reviewed"));
         github.Comments.Add(new PrComment("mike", "/approve migration dry-run ok"));
+        model.Enqueue();
+        var stale = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), human, default);
+        Assert.Equal("parked", stale?.Status);
+        Assert.Contains("2 more /approve", stale!.Detail);
+        Assert.Contains("2 earlier /approve named another commit", stale.Detail);
+        Assert.Contains($"/approve {sha} <reason>", stale.Detail);
+        Assert.Equal(0, github.Merges);
+
+        github.Comments.Add(new PrComment("mallory", $"/approve {sha}"));         // not allow-listed
+        github.Comments.Add(new PrComment("mike", $"/approve {sha} schema reviewed"));
+        github.Comments.Add(new PrComment("mike", $"/approve {sha[..8]} migration dry-run ok"));
         model.Enqueue();
         var merged = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), human, default);
 

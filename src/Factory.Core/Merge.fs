@@ -44,7 +44,7 @@ type MergeAction =
     | AwaitApproval of tier: MergeTier * approvers: string list
     | Blocked of MergeBlock list
 
-/// A PR comment. `/approve <reason>` and `/verified <task>: <check>` count only from allow-listed logins.
+/// A PR comment. `/approve <sha> <reason>` (the PR head the person looked at) and `/verified <task>: <check>` count only from allow-listed logins.
 type PrComment = { Author: string; Body: string }
 
 type Approval =
@@ -54,7 +54,10 @@ type Approval =
       /// One operator stood in for several approvers (distinct stated reasons); autonomy was
       /// lower than the policy says, so the ledger records it.
       SingleOperator: bool
-      Missing: int }
+      Missing: int
+      /// Allow-listed /approve comments that name no commit, or one that is no longer the PR head: pushed
+      /// after the person looked, so they do not count and the run asks again.
+      Stale: int }
 
 /// What a person recorded for a manual check (`factory-s2 verify`). Deferred still clears the
 /// block, and the note travels to the PR and the merge row.
@@ -116,7 +119,7 @@ module Merge =
 
         let blocks =
             [ for f in input.ChangedFiles do
-                  if input.Handover.ProtectedPaths |> List.exists (fun p -> PathPattern.matches p f) then ProtectedPathChanged f
+                  if PathPattern.withBuiltIn input.Handover.ProtectedPaths |> List.exists (fun p -> PathPattern.matches p f) then ProtectedPathChanged f
                   elif not (writes |> List.exists (fun w -> PathPattern.matches w f)) then ScopeLeak f
               for (t, name) in manual do
                   ManualVerifyPending $"{t.Value}: {name}" ]
@@ -160,21 +163,33 @@ module Merge =
         let b = body.Trim()
         if b = command || b.StartsWith(command + " ") then Some(b.Substring(command.Length).Trim()) else None
 
-    /// Spec: tests starting "approve:". Distinct allow-listed logins with an /approve comment count
+    /// Splits `<sha> <reason>`; Some(reason) when the sha (7+ hex chars) is a prefix of the PR head.
+    let private forHead (head: string) (arg: string) =
+        let sha, reason = match arg.IndexOf ' ' with -1 -> arg, "" | i -> arg.Substring(0, i), arg.Substring(i + 1).Trim()
+        let hex = sha.Length >= 7 && sha |> Seq.forall System.Uri.IsHexDigit
+        if hex && head.StartsWith(sha, System.StringComparison.OrdinalIgnoreCase) then Some reason else None
+
+    /// The line a person pastes to approve this exact commit.
+    let approveLine (head: string) = $"/approve {head.Substring(0, min 12 head.Length)} <reason>"
+
+    /// Spec: tests starting "approve:". An /approve counts only when it names the PR's current head commit
+    /// (`/approve <sha> <reason>`): a commit pushed after it voids it. Distinct allow-listed logins with an /approve comment count
     /// toward the tier. With exactly one allow-listed login, that operator may meet a tier above
     /// one approval with one /approve per distinct stated reason (single-operator override).
-    let approvals (tier: MergeTier) (approvers: string list) (comments: PrComment list) : Approval =
+    let approvals (tier: MergeTier) (approvers: string list) (head: string) (comments: PrComment list) : Approval =
         let need = required tier
-        let approves = comments |> List.choose (fun c -> if allowed approvers c.Author then argument "/approve" c.Body |> Option.map (fun r -> c.Author.ToLowerInvariant(), r) else None)
+        let all = comments |> List.choose (fun c -> if allowed approvers c.Author then argument "/approve" c.Body |> Option.map (fun r -> c.Author.ToLowerInvariant(), forHead head r) else None)
+        let stale = all |> List.filter (snd >> Option.isNone) |> List.length
+        let approves = all |> List.choose (fun (a, r) -> r |> Option.map (fun r -> a, r))
         let by = approves |> List.map fst |> List.distinct
         match approvers with
         | [ _ ] when need > 1 && by.Length < need ->
             let reasons = approves |> List.map snd |> List.filter (fun r -> r <> "") |> List.distinct
             let counted = min need reasons.Length
-            { Approved = counted >= need; By = by; SingleOperator = counted >= need; Missing = need - counted }
+            { Approved = counted >= need; By = by; SingleOperator = counted >= need; Missing = need - counted; Stale = stale }
         | _ ->
             let counted = min need by.Length
-            { Approved = counted >= need; By = by; SingleOperator = false; Missing = need - counted }
+            { Approved = counted >= need; By = by; SingleOperator = false; Missing = need - counted; Stale = stale }
 
     /// Drops ManualVerifyPending blocks an allow-listed `/verified <check>` comment records as done.
     let recordVerified (approvers: string list) (comments: PrComment list) (verdict: MergeVerdict) : MergeVerdict =

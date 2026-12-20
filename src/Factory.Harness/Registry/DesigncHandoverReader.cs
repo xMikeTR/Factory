@@ -68,6 +68,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var protectedPaths = Patterns(config.ProtectedPaths, "S2Config.ProtectedPaths", errors)
             .Concat(Patterns(resolved?.Reserved ?? [], "elements.json reserved", errors))
             .DistinctBy(p => p.Value).ToList();
+        protectedPaths = Core.WithBuiltInProtected(protectedPaths).ToList(); // CI paths are always protected; the handover only adds
 
         var acceptanceSpecs = AcceptanceSpecs(manifest, errors);
         var tokens = Tokens(manifest, files, errors);
