@@ -397,7 +397,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         var commit = await git.HeadAsync(integration, ct);
         var page = new UiPageCheck(svc.Ledger, svc.Sandboxes, svc.Settings.UiCommand, writesResult: false);
-        foreach (var screen in handover.Ui)
+        foreach (var screen in UiOverlay.pages(handover.Ui))
         {
             var uiExit = uiOutcomes.FirstOrDefault(o => o.Name == "ui:" + screen.Screen)?.ExitCode ?? 0;
             var h = holdout is not null && holdout.Screens.TryGetValue(screen.Screen, out var r) ? r : "pass";
@@ -416,7 +416,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
             payload: JsonSerializer.Serialize(new { drift }), ct: ct);
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         var commit = await git.HeadAsync(integration, ct);
-        foreach (var screen in svc.LoadHandover(runId).Ui)
+        foreach (var screen in UiOverlay.pages(svc.LoadHandover(runId).Ui))
             await svc.LogAsync(runId, "integration_verify", LedgerKinds.UiResult, outcome: "fail",
                 payload: JsonSerializer.Serialize(new { screen = screen.Screen, commit, outcome = "fail" }), ct: ct);
         return new RunFinished(runId, "integration_failed",

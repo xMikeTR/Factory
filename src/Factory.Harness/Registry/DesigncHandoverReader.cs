@@ -201,9 +201,14 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.GetProperty("schema").GetString() != "designc.handover.ui/1") { errors.Add($"{path}: schema is not designc.handover.ui/1"); return screens; }
+            // New-style overlay screens (named in a page's `overlays`) are built inside their page: they need no page file or component of their own.
+            var overlayScreens = root.GetProperty("screens").EnumerateArray()
+                .Where(x => x.TryGetProperty("overlays", out var o) && o.ValueKind == JsonValueKind.Array)
+                .SelectMany(x => x.GetProperty("overlays").EnumerateArray().Select(o => o.GetString()!)).ToHashSet();
             foreach (var sc in root.GetProperty("screens").EnumerateArray())
             {
                 var name = sc.GetProperty("screen").GetString()!;
+                var isOverlay = overlayScreens.Contains(name);
                 if (!listed.Contains(name)) errors.Add($"{path}: screen '{name}' is not in handover.yaml ui_screens");
                 UiText? Text(JsonElement f, string what)
                 {
@@ -225,6 +230,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                     using var specDoc = JsonDocument.Parse(spec.Text);
                     component = specDoc.RootElement.TryGetProperty("component", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
                     file = specDoc.RootElement.TryGetProperty("file", out var f) && f.ValueKind == JsonValueKind.String && f.GetString() is { Length: > 0 } v ? v : null;
+                    if (isOverlay) { file ??= ""; }
                     if (file is null) errors.Add($"spec {spec.Path} has no file, so the page test cannot be generated");
                     if (component is null) errors.Add($"spec {spec.Path} has no component");
                 }
@@ -240,9 +246,12 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                         new UiPathStep(st.GetProperty("from").GetString()!, st.GetProperty("event").GetString()!, st.GetProperty("on").GetRawText(), st.GetProperty("to").GetString()!))),
                         p.GetProperty("target").GetString()!)).ToList()
                     : [];
+                var overlays = sc.TryGetProperty("overlays", out var ov) && ov.ValueKind == JsonValueKind.Array
+                    ? ov.EnumerateArray().Select(o => o.GetString()!).ToList()
+                    : [];
                 if (spec is null || template is null || components.Any(c => c is null) || component is null || file is null) continue;
                 screens.Add(new UiScreen(name, component, file, spec, template, Core.ToList(components.Select(c => c!)), Core.ToList(previews.Select(p => Tuple.Create(p.Name, p.Item2))),
-                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames), machine, Core.ToList(paths)));
+                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames), machine, Core.ToList(paths), Core.ToList(overlays)));
             }
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); }

@@ -1,0 +1,327 @@
+{
+  "machine": {
+    "id": "bordereaux",
+    "type": "parallel",
+    "meta": {
+      "overlays": [
+        "bordereaux-menu",
+        "bordereaux-bulk"
+      ]
+    },
+    "states": {
+      "page": {
+        "initial": "ready",
+        "states": {
+          "ready": {
+            "on": {
+              "bordereaux-menu/CLICK_STAGE": "filtered",
+              "bordereaux-bulk/CLICK_APPLY": "filtered"
+            },
+            "meta": {
+              "events": {
+                "CLICK_MANAGE": {
+                  "to": "ready",
+                  "on": {
+                    "click": {
+                      "role": "button",
+                      "name": "Manage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "filtered": {
+            "on": {
+              "CLICK_REVERT": "ready",
+              "bordereaux-menu/CLICK_STAGE": "filtered",
+              "bordereaux-bulk/CLICK_APPLY": "filtered"
+            },
+            "meta": {
+              "unsaved": true,
+              "events": {
+                "CLICK_REVERT": {
+                  "to": "ready",
+                  "on": {
+                    "click": {
+                      "role": "button",
+                      "name": "Revert"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "overlay": {
+        "initial": "closed",
+        "states": {
+          "closed": {
+            "on": {
+              "CLICK_MANAGE": "bordereaux-menu/open"
+            }
+          },
+          "bordereaux-menu/open": {
+            "on": {
+              "bordereaux-menu/CLICK_STAGE": "closed",
+              "bordereaux-menu/CLICK_BULK": "bordereaux-bulk/editing",
+              "DISMISS": "closed"
+            },
+            "meta": {
+              "overlay": "bordereaux-menu",
+              "state": "open",
+              "mode": "anchored",
+              "events": {
+                "CLICK_STAGE": {
+                  "to": "closed",
+                  "on": {
+                    "click": {
+                      "role": "button",
+                      "name": "Stage Nordic"
+                    }
+                  },
+                  "sends": "stage",
+                  "closes": true
+                },
+                "CLICK_BULK": {
+                  "to": "bordereaux-bulk/editing",
+                  "on": {
+                    "click": {
+                      "role": "button",
+                      "name": "Bulk filter"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "bordereaux-bulk/editing": {
+            "on": {
+              "bordereaux-bulk/CLICK_APPLY": "closed",
+              "bordereaux-bulk/CLICK_CANCEL": "closed",
+              "DISMISS": "closed"
+            },
+            "meta": {
+              "overlay": "bordereaux-bulk",
+              "state": "editing",
+              "mode": "modal",
+              "events": {
+                "CLICK_APPLY": {
+                  "to": "closed",
+                  "on": {
+                    "click": {
+                      "role": "button",
+                      "name": "Apply"
+                    }
+                  },
+                  "sends": "stage",
+                  "closes": true
+                },
+                "CLICK_CANCEL": {
+                  "to": "closed",
+                  "on": {
+                    "click": {
+                      "role": "button",
+                      "name": "Cancel"
+                    }
+                  },
+                  "closes": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": [
+    {
+      "target": "ready|bordereaux-menu/open",
+      "steps": [
+        {
+          "from": "ready|closed",
+          "event": "CLICK_MANAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Manage"
+            }
+          },
+          "to": "ready|bordereaux-menu/open"
+        }
+      ]
+    },
+    {
+      "target": "ready|bordereaux-bulk/editing",
+      "steps": [
+        {
+          "from": "ready|closed",
+          "event": "CLICK_MANAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Manage"
+            }
+          },
+          "to": "ready|bordereaux-menu/open"
+        },
+        {
+          "from": "ready|bordereaux-menu/open",
+          "event": "bordereaux-menu/CLICK_BULK",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Bulk filter"
+            }
+          },
+          "to": "ready|bordereaux-bulk/editing"
+        }
+      ]
+    },
+    {
+      "target": "filtered|closed",
+      "steps": [
+        {
+          "from": "ready|closed",
+          "event": "CLICK_MANAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Manage"
+            }
+          },
+          "to": "ready|bordereaux-menu/open"
+        },
+        {
+          "from": "ready|bordereaux-menu/open",
+          "event": "bordereaux-menu/CLICK_STAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Stage Nordic"
+            }
+          },
+          "to": "filtered|closed",
+          "sends": "stage"
+        }
+      ]
+    },
+    {
+      "target": "filtered|closed",
+      "steps": [
+        {
+          "from": "ready|closed",
+          "event": "CLICK_MANAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Manage"
+            }
+          },
+          "to": "ready|bordereaux-menu/open"
+        },
+        {
+          "from": "ready|bordereaux-menu/open",
+          "event": "bordereaux-menu/CLICK_BULK",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Bulk filter"
+            }
+          },
+          "to": "ready|bordereaux-bulk/editing"
+        },
+        {
+          "from": "ready|bordereaux-bulk/editing",
+          "event": "bordereaux-bulk/CLICK_APPLY",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Apply"
+            }
+          },
+          "to": "filtered|closed",
+          "sends": "stage"
+        }
+      ]
+    },
+    {
+      "target": "ready|closed",
+      "steps": [
+        {
+          "from": "ready|closed",
+          "event": "CLICK_MANAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Manage"
+            }
+          },
+          "to": "ready|bordereaux-menu/open"
+        },
+        {
+          "from": "ready|bordereaux-menu/open",
+          "event": "bordereaux-menu/CLICK_BULK",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Bulk filter"
+            }
+          },
+          "to": "ready|bordereaux-bulk/editing"
+        },
+        {
+          "from": "ready|bordereaux-bulk/editing",
+          "event": "bordereaux-bulk/CLICK_CANCEL",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Cancel"
+            }
+          },
+          "to": "ready|closed"
+        }
+      ]
+    },
+    {
+      "target": "ready|closed",
+      "steps": [
+        {
+          "from": "ready|closed",
+          "event": "CLICK_MANAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Manage"
+            }
+          },
+          "to": "ready|bordereaux-menu/open"
+        },
+        {
+          "from": "ready|bordereaux-menu/open",
+          "event": "bordereaux-menu/CLICK_STAGE",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Stage Nordic"
+            }
+          },
+          "to": "filtered|closed",
+          "sends": "stage"
+        },
+        {
+          "from": "filtered|closed",
+          "event": "CLICK_REVERT",
+          "on": {
+            "click": {
+              "role": "button",
+              "name": "Revert"
+            }
+          },
+          "to": "ready|closed"
+        }
+      ]
+    }
+  ]
+}

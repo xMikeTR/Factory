@@ -26,6 +26,7 @@ public static class UiContractSeed
             written.Add(rel);
         }
 
+        var overlayScreens = UiOverlay.names(handover.Ui);
         foreach (var screen in handover.Ui)
         {
             await Put($"ui-contract/specs/{screen.Screen}.json", screen.Spec.Text);
@@ -33,11 +34,15 @@ public static class UiContractSeed
                 await Put($"ui-contract/manifests/{Path.GetFileName(c.Path)}", c.Text);
             // The template tells the implementer which layout to use; screens sharing one template write the same bytes to the same file.
             await Put($"ui-contract/templates/{Path.GetFileName(screen.Template.Path)}", screen.Template.Text);
-            await Put($"ui-contract/tests/{screen.Screen}.page.test.tsx",
-                UiPageTest.text(screen.Screen, screen.Component, screen.File, ListModule.OfSeq(UiSpecStates.ofSpec(screen.Spec.Text))));
+            // A new-style overlay screen is built inside its page: it has no page of its own, so no page test; its spec, manifests and previews are still seeded.
+            if (!overlayScreens.Contains(screen.Screen))
+                await Put($"ui-contract/tests/{screen.Screen}.page.test.tsx",
+                    UiPageTest.text(screen.Screen, screen.Component, screen.File, ListModule.OfSeq(UiSpecStates.ofSpec(screen.Spec.Text))));
 
             // A screen with a state machine and test paths gets one generated test per path (docs/ui-state-graph.md); none without them.
-            if (!screen.Paths.IsEmpty && screen.Machine is { Value: var machine } && UiPathTest.initialOf(machine) is { Value: var initial })
+            if (!screen.Paths.IsEmpty && screen.Machine is { Value: var combined } && UiOverlayPathTest.isCombined(combined))
+                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiOverlayPathTest.text(screen.Screen, screen.Component, screen.File, combined, screen.Paths));
+            else if (!screen.Paths.IsEmpty && screen.Machine is { Value: var machine } && UiPathTest.initialOf(machine) is { Value: var initial })
                 await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiPathTest.text(screen.Screen, screen.Component, screen.File, initial, screen.Paths));
 
             // designc's scenario test for this screen, as written: the Factory never regenerates it, and it sits in the drift baseline with the page test.

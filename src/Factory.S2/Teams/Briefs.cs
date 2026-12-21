@@ -62,8 +62,8 @@ public static class Briefs
         }
 
         // Only for a task that owns a bound screen (the page's element, or a write of its file): any other task's brief is unchanged.
-        var ownedScreens = handover.Ui.Where(s => !UiBlame.tasks(handover.Elements, ListModule.OfSeq([task]), s.Component, s.File).Item2.IsEmpty).ToList();
-        if (UiBrief.section(ListModule.OfSeq(ownedScreens)) is { } uiSection) sb.AppendLine().Append(uiSection.Value);
+        var ownedScreens = UiOverlay.pages(handover.Ui).Where(s => !UiBlame.tasks(handover.Elements, ListModule.OfSeq([task]), s.Component, s.File).Item2.IsEmpty).ToList();
+        if (UiBrief.sectionWith(handover.Ui, ListModule.OfSeq(ownedScreens)) is { } uiSection) sb.AppendLine().Append(uiSection.Value);
 
         if (generated is { Count: > 0 } && CodegenPhase.BriefSection(handover, generated, task.Elements.Select(e => e.Value)) is { } generatedSection)
             sb.AppendLine().Append(generatedSection);

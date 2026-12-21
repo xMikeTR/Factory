@@ -128,7 +128,18 @@ type UiScreen =
       /// The screen's XState v5 machine as JSON text (`ui.json` `machine`); None for a handover frozen before designc wrote it.
       Machine: string option
       /// The screen's test paths (`ui.json` `paths`); empty when the handover has none.
-      Paths: UiPath list }
+      Paths: UiPath list
+      /// Screens of new-style overlays this page hosts (`ui.json` `overlays`, designc docs/ui-state-graph.md "Overlays"); empty for a page without them.
+      /// For such a page `Machine` is the combined page + overlay machine and path steps carry `page|overlay` pair states.
+      Overlays: string list }
+
+/// Screens that are new-style overlays are built inside their host page, never as pages of their own.
+[<RequireQualifiedAccess>]
+module UiOverlay =
+    let names (screens: UiScreen list) : Set<string> = screens |> List.collect (fun s -> s.Overlays) |> Set.ofList
+    let isOverlay (screens: UiScreen list) (s: UiScreen) = Set.contains s.Screen (names screens)
+    /// The screens that are pages: everything except new-style overlay screens.
+    let pages (screens: UiScreen list) : UiScreen list = screens |> List.filter (fun s -> not (isOverlay screens s))
 
 /// One test a handover names (`tests.json`, designc.handover.tests/1). `Command` is None for a test designc lists but cannot run.
 type NamedTest = { Kind: string; Path: string; Command: string option; Via: string option }

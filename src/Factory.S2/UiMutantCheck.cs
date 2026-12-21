@@ -29,7 +29,7 @@ public sealed class UiMutantCheck(ILedger ledger, ISandboxFactory sandboxes, str
         ICommandSandbox? sandbox = null;
         try
         {
-            foreach (var screen in handover.Ui)
+            foreach (var screen in UiOverlay.pages(handover.Ui))
             {
                 var (generated, notes) = UiMutants.generate(screen.Spec.Text, ListModule.OfSeq(screen.Components.Select(c => c.Text)), tokens);
                 var all = generated.ToList();

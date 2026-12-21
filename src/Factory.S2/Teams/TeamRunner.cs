@@ -613,7 +613,7 @@ internal sealed class TaskLoop(
 
     /// The placement ids of the approved specs this task owns: it writes the spec's page file, or is linked to the page's element.
     private IEnumerable<UiItem> OwnedPlacements() =>
-        handover.Ui.Where(s => !UiBlame.tasks(handover.Elements, ListModule.OfSeq([task]), s.Component, s.File).Item2.IsEmpty)
+        UiOverlay.pages(handover.Ui).Where(s => !UiBlame.tasks(handover.Elements, ListModule.OfSeq([task]), s.Component, s.File).Item2.IsEmpty)
             .SelectMany(s => UiCodeCheck.placementIds(s.Spec.Text)).Distinct()
             .Select(id => new UiItem(UiItemKind.PlacementId, id));
 

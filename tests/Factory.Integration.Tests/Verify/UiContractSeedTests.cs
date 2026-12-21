@@ -126,7 +126,7 @@ public sealed class UiContractSeedTests : IDisposable
         var json = await HandoverInput.ResolveAsync(h.Dir, _state, default);
         var one = Core.ParseHandover(await File.ReadAllTextAsync(json));
         var first = one.Ui.Single();
-        var second = new UiScreen("other", first.Component, "src/Other.tsx", first.Spec, first.Template, first.Components, first.Previews, first.Holdout, first.HoldoutCases, first.Planned, first.Machine, first.Paths);
+        var second = new UiScreen("other", first.Component, "src/Other.tsx", first.Spec, first.Template, first.Components, first.Previews, first.Holdout, first.HoldoutCases, first.Planned, first.Machine, first.Paths, first.Overlays);
         var handover = one.WithUi(Core.ToList([first, second]));
         var runDir = Path.Combine(_state, "runs", "r3");
         HandoverInput.CopyUiPreviewsToRun(handover, json, runDir);

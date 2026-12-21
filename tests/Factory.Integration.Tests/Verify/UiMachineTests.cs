@@ -59,6 +59,35 @@ public sealed class UiMachineTests : IDisposable
         Assert.True(ui.Paths.IsEmpty);
     }
 
+    private static JsonNode Overlay() => JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ui-preview-app", "overlay-machine.json")))!;
+
+    [Fact]
+    public async Task A_page_with_overlays_reads_its_overlays_and_the_combined_machine_and_pair_paths()
+    {
+        var o = Overlay();
+        var h = UiHandoverDir.Create(machine: o["machine"], paths: o["paths"], overlays: new JsonArray("bordereaux-menu", "bordereaux-bulk"));
+        var ui = (await new DesigncHandoverReader().LoadAsync(h.Dir, S2Config.Default, CancellationToken.None)).Ui.Single();
+        Assert.Equal(["bordereaux-menu", "bordereaux-bulk"], ui.Overlays);
+        Assert.Equal("parallel", JsonNode.Parse(ui.Machine!.Value)!["type"]!.GetValue<string>());
+        Assert.Equal("ready|bordereaux-bulk/editing", ui.Paths[1].Target);
+        Assert.Equal("ready|bordereaux-menu/open", ui.Paths[1].Steps[0].To);
+        Assert.True(UiOverlayPathTest.isCombined(ui.Machine.Value));
+        // and through the run-dir json
+        var back = Core.ParseHandover(Core.HandoverJson(await new DesigncHandoverReader().LoadAsync(h.Dir, S2Config.Default, CancellationToken.None))).Ui.Single();
+        Assert.Equal(ui.Overlays, back.Overlays);
+    }
+
+    [Fact]
+    public async Task A_ui_json_without_overlays_has_none_and_an_overlay_screen_needs_no_page_file()
+    {
+        Assert.True((await LoadAsync(false)).Ui.Single().Overlays.IsEmpty);
+        // A screen named in a page's `overlays` is built inside that page: its spec need not say which file it lives in.
+        var h = UiHandoverDir.Create(overlays: new JsonArray("bordereaux"), spec: t => t.Replace("\"file\": \"src/BordereauxList.tsx\",", ""));
+        var ui = (await new DesigncHandoverReader().LoadAsync(h.Dir, S2Config.Default, CancellationToken.None)).Ui.Single();
+        Assert.Equal("", ui.File);
+        Assert.Empty(UiOverlay.pages(Core.ToList([ui])));
+    }
+
     private static bool FSharpOptionIsNone(Microsoft.FSharp.Core.FSharpOption<string> o) => Microsoft.FSharp.Core.FSharpOption<string>.get_IsNone(o);
 
     [Fact]

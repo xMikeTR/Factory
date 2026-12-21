@@ -30,7 +30,7 @@ public sealed class UiHoldoutCheck(ILedger ledger, ISandboxFactory sandboxes, st
         // screen -> (sample JSON, reason it cannot run)
         var samples = new Dictionary<string, string>();
         var notRun = new Dictionary<string, string>();
-        foreach (var screen in handover.Ui)
+        foreach (var screen in UiOverlay.pages(handover.Ui))
         {
             if (!FSharpOption<string>.get_IsSome(screen.Holdout))
             {
@@ -104,7 +104,7 @@ public sealed class UiHoldoutCheck(ILedger ledger, ISandboxFactory sandboxes, st
 
         var ms = sw.ElapsedMilliseconds;
         var commit = await git.HeadAsync(git.IntegrationPath(runId), ct);
-        foreach (var screen in handover.Ui)
+        foreach (var screen in UiOverlay.pages(handover.Ui))
         {
             if (!readings.TryGetValue(screen.Screen, out var r)) continue;
             results[screen.Screen] = r.Outcome;
