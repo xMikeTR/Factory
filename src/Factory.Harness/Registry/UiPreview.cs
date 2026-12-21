@@ -64,7 +64,9 @@ public static partial class UiPreview
     public static IReadOnlyList<string> CheckArguments(string registry) => ["-m", "designc", "check", registry, "--json", "--no-record"];
 
     /// Reasons designc's check refuses this screen: every `kind: ui` clause that names the screen, or names no screen
-    /// (a pack-level problem). Output that is not designc's JSON is itself a refusal: nothing was judged.
+    /// (a pack-level problem). A clause about this screen's own preview lifecycle (it names the screen and the element it is
+    /// for: spec not bound, previews not rendered, not approved, stale) is not a refusal: the render is what clears it.
+    /// Output that is not designc's JSON is itself a refusal: nothing was judged.
     public static IReadOnlyList<string> SpecRefusals(string checkJson, string screen)
     {
         try
@@ -79,6 +81,10 @@ public static partial class UiPreview
                     if (c.GetProperty("kind").GetString() != "ui") continue;
                     var named = c.TryGetProperty("screen", out var sc) && sc.ValueKind == JsonValueKind.String ? sc.GetString() : null;
                     var path = c.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+                    // A spec that does not parse has a path and no screen: its file name says which screen it is.
+                    if (named is null && path == $"ui/specs/{screen}.json") named = screen;
+                    var lifecycle = named == screen && c.TryGetProperty("about", out var about) && about.ValueKind == JsonValueKind.Array && about.GetArrayLength() > 0;
+                    if (lifecycle) continue;
                     if (named == screen || (named is null && path is null)) refusals.Add(c.GetProperty("text").GetString() ?? "");
                 }
             return refusals;

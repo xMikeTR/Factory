@@ -91,6 +91,21 @@ public class UiPreviewTests
     }
 
     [Fact]
+    public void The_first_render_is_not_refused_by_the_clause_it_would_clear()
+    {
+        var json = """
+            { "gate": { "ready": false, "clauses": [
+              { "kind": "ui", "text": "ui/specs/bordereaux.json: previews not rendered. Run factory-s2 preview for bordereaux", "path": "ui/specs/bordereaux.json", "screen": "bordereaux", "about": ["Bordereaux"] },
+              { "kind": "ui", "text": "ui/specs/bordereaux.json: spec not bound.", "path": "ui/specs/bordereaux.json", "screen": "bordereaux", "about": ["Bordereaux"] },
+              { "kind": "ui", "text": "ui/specs/other.json: previews not rendered", "path": "ui/specs/other.json", "screen": "other", "about": ["Other"] },
+              { "kind": "ui", "text": "ui/specs/bordereaux.json: bad slot", "path": "ui/specs/bordereaux.json", "screen": "bordereaux" },
+              { "kind": "ui", "text": "ui/specs/bordereaux.json: does not parse", "path": "ui/specs/bordereaux.json" } ] } }
+            """;
+
+        Assert.Equal(["ui/specs/bordereaux.json: bad slot", "ui/specs/bordereaux.json: does not parse"], UiPreview.SpecRefusals(json, "bordereaux"));
+    }
+
+    [Fact]
     public void A_clean_check_has_no_refusals_and_unreadable_output_is_one()
     {
         Assert.Empty(UiPreview.SpecRefusals("""{ "gate": { "clauses": [] } }""", "bordereaux"));
