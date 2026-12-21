@@ -189,10 +189,12 @@ try
             // Traces leave the process only when OTEL_EXPORTER_OTLP_ENDPOINT is set (Langfuse or any
             // OTLP collector); disposing the provider at the end of the run flushes them.
             using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-            var services = Services(settings, runId, env, PullRequestHost(opts, settings.RepoPath) as IPullRequests
+            var localCodePrs = CodePrs.IsLocal();
+            if (CodePrs.StartLine(opts, localCodePrs) is { } localLine) Console.WriteLine(localLine);
+            var services = Services(settings, runId, env, CodePrs.Host(opts, settings.RepoPath, localCodePrs) as IPullRequests
                 ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)),
                 // One PR host per named repo, bound to that repo's path; a dry run writes each repo's PR body in its own folder.
-                (name, path) => PullRequestHost(opts, path) as IPullRequests
+                (name, path) => CodePrs.Host(opts, path, localCodePrs) as IPullRequests
                     ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId, name)));
             // A change run completes its registry PR after the code PR: that PR lives on the registry's host.
             if (approvedRegistry is not null) services.RegistryHost = PullRequestHost(opts, settings.RegistryPath) as IApprovalComments;
@@ -629,7 +631,8 @@ try
             // A person merged a review-mode run's PR: confirm the merge, run the suite on the merged commit, record it so the registry closes the handover.
             var settings = FactorySettings.FromEnvironment(Required(opts, "repo"), opts.GetValueOrDefault("registry"), opts.GetValueOrDefault("base"));
             var runId = Required(opts, "run-id");
-            var host = PullRequestHost(opts, settings.RepoPath);
+            var closeLocal = CodePrs.IsLocal();
+            var host = CodePrs.Host(opts, settings.RepoPath, closeLocal);
             // A split run's repos were saved by `run`; the primary is the first of them.
             if (File.Exists(settings.ReposPath(runId)))
                 settings = settings with { Repos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(settings.ReposPath(runId))) };
@@ -639,7 +642,7 @@ try
             var branch = GitWorkspace.IntegrationBranch(runId);
             var split = services.IsSplit;
             async Task<string?> MergedIn(string repoPath, CancellationToken ct) =>
-                PullRequestHost(opts, repoPath) is { } h
+                CodePrs.Host(opts, repoPath, closeLocal) is { } h
                     ? await h.MergedPullRequestAsync(branch, ct) is { } url ? $"pr {url}" : null
                     : await RunClose.BranchMergedAsync(repoPath, branch, settings.BaseBranch, ct);
             var splitMerged = new RunClose.SplitMerged([.. SplitMerge.Order(services.RepoGits.Keys)

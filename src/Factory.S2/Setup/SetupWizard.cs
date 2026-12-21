@@ -4,7 +4,7 @@ using static Factory.S2.CliOptions;
 
 namespace Factory.S2.Setup;
 
-/// `factory-s2 setup [--section models|sandbox|contracts|pobserve|langfuse|npm] [--sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --pobserve-logs <folder> --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
+/// `factory-s2 setup [--section models|sandbox|contracts|pobserve|langfuse|npm|code-prs] [--code-prs host|local --sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --pobserve-logs <folder> --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
 /// One question at a time, each with a detected default (Enter accepts it); a flag answers its question. It shows the change as a diff against the
 /// current file and asks before writing. It writes only FACTORY_* values that are not secrets, and makes no model call unless asked to test.
 /// `setup profile <name>` saves a run profile for `features` (SetupProfile).
@@ -37,8 +37,8 @@ public static class SetupWizard
 
         o.WriteLine($"factory-s2 setup: writes {ctx.ConfigPath} (no secrets, no model call). Enter accepts the [default].");
         var section = flags.GetValueOrDefault("section") ?? "all";
-        if (section is not ("all" or "models" or "sandbox" or "contracts" or "pobserve" or "langfuse" or "npm"))
-            throw new ArgumentException("--section must be models|sandbox|contracts|pobserve|langfuse|npm");
+        if (section is not ("all" or "models" or "sandbox" or "contracts" or "pobserve" or "langfuse" or "npm" or "code-prs"))
+            throw new ArgumentException("--section must be models|sandbox|contracts|pobserve|langfuse|npm|code-prs");
         var want = new Dictionary<string, string?>();
         var secretHints = new List<(string Name, string Line)>();
         var runModels = section is "all" or "models";
@@ -121,7 +121,7 @@ public static class SetupWizard
             if (choice == "same")
             {
                 want["FACTORY_REVIEWER_SAME_FAMILY"] = "allow";
-                o.WriteLine("Same-family reviews are stamped as such and work only with dry-run merges (no --github or --azdo).");
+                o.WriteLine("Same-family reviews are stamped as such and work only with dry-run merges (no --github or --azdo, or FACTORY_CODE_PRS=local: factory-s2 setup --section code-prs).");
             }
             else if (choice == "another")
             {
@@ -165,6 +165,13 @@ public static class SetupWizard
             var contracts = Answer("contracts", "Agents without a compiled contract (warn | require | off)", Cur("FACTORY_CONTRACTS") is { Length: > 0 } cc ? cc : "warn",
                 v => v is "warn" or "require" or "off" ? null : "answer warn, require or off");
             want["FACTORY_CONTRACTS"] = contracts == "warn" ? null : contracts;
+        }
+        // asked for only when named (--section code-prs or --code-prs), like pobserve, so the default walk-through keeps its questions
+        if (section == "code-prs" || flags.ContainsKey("code-prs"))
+        {
+            var codePrs = Answer("code-prs", "Code PRs (host | local); local writes them under .factory/runs/<id>/ while --github/--azdo still reads registry approval",
+                Cur(CodePrs.Name) is { Length: > 0 } cp2 ? cp2 : "host", v => CodePrs.Values.Contains(v) ? null : "answer host or local");
+            want[CodePrs.Name] = codePrs == "host" ? null : codePrs;
         }
         // asked for only when named (--section pobserve or --pobserve-logs), like npm, so the default walk-through keeps its questions
         if (section == "pobserve" || flags.ContainsKey("pobserve-logs"))

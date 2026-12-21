@@ -45,13 +45,22 @@ public static class Doctor
             Ok($"model settings: provider {Get("FACTORY_PROVIDER") switch { "" => "openai", var p => p }}, "
                + $"implementer {gateways.Implementer.StandardModel}, reviewer {gateways.Reviewer.StandardModel} ({gateways.ReviewerIndependence})");
             if (gateways.ReviewerIndependence == Independence.SameFamily)
-                Note("same-family reviewer: valid only with dry-run merges (no --github or --azdo)");
+                Note("same-family reviewer: valid only with dry-run merges (no --github or --azdo, or FACTORY_CODE_PRS=local, which keeps code PRs local while --github/--azdo still reads registry approval)");
         }
         catch (FactoryRejectedException e)
         {
             var title = e.Message.Split('\n')[0].TrimEnd(':');
             Problem(title, FixesFor(title, e.Errors));
         }
+
+        var codePrsSource = ctx.Env.TryGetValue(CodePrs.Name, out var cpe) && cpe.Length > 0 ? "env" : file.Env.ContainsKey(CodePrs.Name) ? "file" : "default";
+        try
+        {
+            var local = CodePrs.IsLocal(Get(CodePrs.Name));
+            Ok(local ? $"code PRs: local ({CodePrs.Name}=local, from {codePrsSource}); --github/--azdo only reads registry approval, merges are dry-run"
+                     : $"code PRs: host ({CodePrs.Name}=host, from {codePrsSource}); --github/--azdo opens and merges them");
+        }
+        catch (ArgumentException e) { Problem(e.Message, $"factory-s2 config set {CodePrs.Name} host"); }
 
         var vertex = !unconfigured && new[] { "FACTORY_PROVIDER", "FACTORY_REVIEWER_PROVIDER" }.Any(n => Get(n) == "vertex");
         if (vertex)
