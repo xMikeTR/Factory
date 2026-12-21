@@ -276,6 +276,278 @@ describe("@SCREEN@ paths", () => {
         let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial).Replace("@PATHS@", literal)
         head + String.Join("", paths |> List.mapi (fun i p -> $"  test({js (title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n")) + "});\n"
 
+/// The generated path test of a page that hosts new-style overlays (designc docs/ui-state-graph.md "Overlays"). The machine is the combined
+/// page + overlay machine, so path states are pairs `page|overlay` (`overlay` is `closed` or `<overlay screen>/<state>`). Steps act on the
+/// overlay's controls like on any other; the pair shown is checked after every step: overlay closed = the page's approved ARIA tree for the
+/// page state and no popup in the page; overlay open = a popup is there and each control the overlay state offers is. On top of the paths,
+/// one generated check per overlay state (modal: dialog + aria-modal, focus inside after opening and held on Tab, Escape closes with the page
+/// state unchanged; anchored: a click outside closes with the page state unchanged) and one per `unsaved` page state (a cancelable
+/// `beforeunload` is prevented in it; the pair check also asserts it is not prevented in a page state that is not unsaved).
+[<RequireQualifiedAccess>]
+module UiOverlayPathTest =
+    type private Overlay = { State: string; Mode: string; Controls: (string * string) list }
+
+    let private jsOptions = JsonSerializerOptions(Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)
+    let private js (s: string) = JsonSerializer.Serialize(s, jsOptions)
+
+    let private regions (d: JsonDocument) =
+        match d.RootElement.TryGetProperty "states" with
+        | true, st when st.ValueKind = JsonValueKind.Object ->
+            match st.TryGetProperty "page", st.TryGetProperty "overlay" with
+            | (true, p), (true, o) -> Some(p, o)
+            | _ -> None
+        | _ -> None
+
+    /// True for a combined page + overlay machine (a parallel machine with `page` and `overlay` regions).
+    let isCombined (machineJson: string) : bool =
+        try
+            use d = JsonDocument.Parse machineJson
+            (regions d).IsSome
+        with :? JsonException -> false
+
+    /// The pair the machine starts in: the page region's `initial` and the overlay region's (`closed`).
+    let initialOf (machineJson: string) : string option =
+        try
+            use d = JsonDocument.Parse machineJson
+            regions d
+            |> Option.bind (fun (p, o) ->
+                match p.TryGetProperty "initial", o.TryGetProperty "initial" with
+                | (true, a), (true, b) when a.ValueKind = JsonValueKind.String && b.ValueKind = JsonValueKind.String -> Some($"{a.GetString()}|{b.GetString()}")
+                | _ -> None)
+        with :? JsonException -> None
+
+    let private overlays (machineJson: string) : Overlay list =
+        use d = JsonDocument.Parse machineJson
+        match regions d with
+        | None -> []
+        | Some(_, o) ->
+            match o.TryGetProperty "states" with
+            | true, sts when sts.ValueKind = JsonValueKind.Object ->
+                [ for st in sts.EnumerateObject() do
+                      if st.Name <> "closed" then
+                          match st.Value.TryGetProperty "meta" with
+                          | true, meta ->
+                              let mode = match meta.TryGetProperty "mode" with | true, m when m.ValueKind = JsonValueKind.String -> m.GetString() | _ -> "anchored"
+                              let controls =
+                                  match meta.TryGetProperty "events" with
+                                  | true, evs when evs.ValueKind = JsonValueKind.Object ->
+                                      [ for e in evs.EnumerateObject() do
+                                            match e.Value.TryGetProperty "on" with
+                                            | true, on ->
+                                                match on.TryGetProperty "click" with
+                                                | true, c ->
+                                                    match c.TryGetProperty "role", c.TryGetProperty "name" with
+                                                    | (true, r), (true, n) -> yield r.GetString(), n.GetString()
+                                                    | _ -> ()
+                                                | _ -> ()
+                                            | _ -> () ]
+                                      |> List.distinct
+                                  | _ -> []
+                              yield { State = st.Name; Mode = mode; Controls = controls }
+                          | _ -> () ]
+            | _ -> []
+
+    let private pageStatesWhere (machineJson: string) (flag: JsonElement -> bool) : string list =
+        use d = JsonDocument.Parse machineJson
+        match regions d with
+        | None -> []
+        | Some(p, _) ->
+            match p.TryGetProperty "states" with
+            | true, sts when sts.ValueKind = JsonValueKind.Object ->
+                [ for st in sts.EnumerateObject() do
+                      match st.Value.TryGetProperty "meta" with
+                      | true, m when flag m -> yield st.Name
+                      | _ -> () ]
+            | _ -> []
+
+    /// The page states the machine marks `unsaved`.
+    let unsavedStates (machineJson: string) : string list =
+        pageStatesWhere machineJson (fun m -> match m.TryGetProperty "unsaved" with | true, u -> u.ValueKind = JsonValueKind.True | _ -> false)
+
+    /// The page states that wait on a request (`meta.pending` lists them): the only place a step may send a write.
+    let pendingStates (machineJson: string) : string list =
+        pageStatesWhere machineJson (fun m -> match m.TryGetProperty "pending" with | true, u -> u.ValueKind = JsonValueKind.Array && u.GetArrayLength() > 0 | _ -> false)
+
+    let private header = """import React from "react";
+import { describe, test, expect } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import spec from "../specs/@SCREEN@.json";
+import { ariaFiles, checkAria, handlersFor, useWorker } from "../preview/vitest-ui";
+@PAGE@
+
+const approvedAria = ariaFiles(import.meta.glob("../previews/**/*.aria.yml", { query: "?raw", import: "default", eager: true }) as Record<string, string>);
+
+type On = { event: string } | { click: { role: string; name: string } } | { fill: { role: string; name: string } } | { select: { role: string; name: string } };
+type Step = { from: string; event: string; on: On; to: string };
+type Overlay = { mode: "anchored" | "modal"; controls: { role: string; name: string }[] };
+const initial = @INITIAL@;
+const paths: { target: string; steps: Step[] }[] = @PATHS@;
+const overlays: Record<string, Overlay> = @OVERLAYS@;
+const unsavedStates: string[] = @UNSAVED@;
+const pendingStates: string[] = @PENDING@;
+const popupSelector = "[role=dialog],[role=menu],[role=listbox],[role=alertdialog]";
+
+// Every non-GET request the page sends, so a step can be held to: only a step that commits (arrives at a page state that waits on a request) writes.
+const writes: string[] = [];
+const realFetch = window.fetch.bind(window);
+window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  if (method !== "GET" && method !== "HEAD") writes.push(`${method} ${input instanceof Request ? input.url : String(input)}`);
+  return realFetch(input, init);
+}) as typeof fetch;
+
+describe("@SCREEN@ paths", () => {
+  const worker = useWorker();
+  const pairOf = (s: string) => { const [p, o] = s.split("|"); return { page: p, overlay: o ?? "closed" }; };
+  const popup = () => document.querySelector(popupSelector) as HTMLElement | null;
+
+  const mount = async (state: string) => {
+    worker.use(...handlersFor(spec as any, state));
+    const view = await render(<div data-testid="ui-root"><Page /></div>);
+    await expect.element(page.getByTestId("ui-root")).toBeInTheDocument();
+    return view;
+  };
+
+  const act = async (on: On) => {
+    const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
+    const { role, name } = (on as any)[verb] as { role: string; name: string };
+    const target = page.getByRole(role as any, { name });
+    if (verb === "click") { await target.click(); return; }
+    // A list control takes its last option; anything else is typed into.
+    if (role === "combobox" || role === "listbox" || verb === "select") {
+      const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
+      await target.selectOptions(options[options.length - 1]);
+    } else await target.fill("x");
+  };
+
+  // The pair shown: overlay closed = the page's approved tree and no popup; open = a popup with the controls the overlay state offers.
+  const showsPair = async (state: string) => {
+    const { page: p, overlay: o } = pairOf(state);
+    if (o === "closed") {
+      await expect.poll(() => popup() === null, { timeout: 5000, interval: 100 }).toBe(true);
+      await checkAria(spec as any, p, "../previews", approvedAria);
+    } else {
+      const ov = overlays[o];
+      if (!ov) throw new Error(`overlay_unknown: no overlay state '${o}' in the machine`);
+      await expect.poll(() => popup() !== null, { timeout: 5000, interval: 100 }).toBe(true);
+      for (const c of ov.controls) await expect.element(page.getByRole(c.role as any, { name: c.name })).toBeInTheDocument();
+    }
+    // Leaving the page in an unsaved state must warn; leaving it in any other must not.
+    const ev = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented, `beforeunload in page state '${p}'`).toBe(unsavedStates.includes(p));
+  };
+
+  const walk = async (steps: Step[]) => {
+    writes.length = 0;
+    let view = await mount(pairOf(initial).page);
+    await showsPair(initial);
+    for (const step of steps) {
+      writes.length = 0;
+      // A request outcome is not a user action: the page is mounted again on the target page state (the overlay is closed then).
+      if ("event" in step.on) { await view.unmount(); view = await mount(pairOf(step.to).page); }
+      else await act(step.on);
+      await showsPair(step.to);
+      if (!pendingStates.includes(pairOf(step.to).page))
+        expect(writes, `a write request was sent by a step that does not commit (to ${step.to}): staging, Apply, Cancel and Revert only change the screen`).toEqual([]);
+    }
+  };
+
+  const insidePopup = () => { const el = popup(); return !!el && !!document.activeElement && el.contains(document.activeElement); };
+  const lastPair = (steps: Step[]) => pairOf(steps.length ? steps[steps.length - 1].to : initial);
+  const open = async (steps: Step[]) => { await walk(steps); await expect.poll(() => popup() !== null).toBe(true); };
+
+  const modalChecks = (state: string, steps: Step[]) => {
+    test(`overlay ${state}: dialog role and aria-modal`, async () => {
+      await open(steps);
+      expect(document.querySelector("[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]"), "a modal overlay is role=dialog with aria-modal=true").not.toBeNull();
+    });
+    test(`overlay ${state}: focus is inside after it opens`, async () => {
+      await open(steps);
+      await expect.poll(insidePopup, { timeout: 3000 }).toBe(true);
+    });
+    test(`overlay ${state}: focus stays inside on Tab`, async () => {
+      await open(steps);
+      await expect.poll(insidePopup, { timeout: 3000 }).toBe(true);
+      for (let i = 0; i < overlays[state].controls.length + 3; i++) {
+        await userEvent.tab();
+        expect(insidePopup(), `focus left the dialog after ${i + 1} Tab presses`).toBe(true);
+      }
+    });
+    test(`overlay ${state}: Escape closes it and the page state is unchanged`, async () => {
+      await open(steps);
+      await expect.poll(insidePopup, { timeout: 3000 }).toBe(true);
+      await userEvent.keyboard("{Escape}");
+      await showsPair(`${lastPair(steps).page}|closed`);
+    });
+  };
+
+  const anchoredChecks = (state: string, steps: Step[]) => {
+    test(`overlay ${state}: a click outside closes it and the page state is unchanged`, async () => {
+      await open(steps);
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+        document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      await showsPair(`${lastPair(steps).page}|closed`);
+    });
+  };
+
+  const unsavedCheck = (state: string, steps: Step[]) => {
+    test(`unsaved ${state}: leaving the page warns`, async () => {
+      await walk(steps);
+      const ev = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(ev);
+      expect(ev.defaultPrevented, `a cancelable beforeunload is prevented in page state '${state}'`).toBe(true);
+    });
+  };
+
+"""
+
+    /// The steps up to and including the first step that arrives at a pair the predicate accepts (none when no path reaches one).
+    let private reach (paths: UiPath list) (accept: string -> bool) : UiPathStep list option =
+        paths
+        |> List.tryPick (fun p ->
+            p.Steps
+            |> List.tryFindIndex (fun st -> accept st.To)
+            |> Option.map (fun i -> List.take (i + 1) p.Steps))
+
+    let private pageOf (pair: string) = pair.Split('|')[0]
+    let private overlayOf (pair: string) = match pair.Split('|') with | [| _; o |] -> o | _ -> "closed"
+
+    let private stepsLiteral (steps: UiPathStep list) =
+        let step (st: UiPathStep) = $"{{ from: {js st.From}, event: {js st.Event}, on: {st.On}, to: {js st.To} }}"
+        "[" + String.Join(", ", steps |> List.map step) + "]"
+
+    /// The test file for a combined machine. Paths are the combined paths of the handover.
+    let text (screen: string) (component': string) (file: string) (machineJson: string) (paths: UiPath list) : string =
+        let initial = initialOf machineJson |> Option.defaultValue "|closed"
+        let ovs = overlays machineJson
+        let unsaved = unsavedStates machineJson
+        let one (p: UiPath) = $"{{ target: {js p.Target}, steps: {stepsLiteral p.Steps} }}"
+        let literal = "[\n" + String.Join("", paths |> List.map (fun p -> "  " + one p + ",\n")) + "]"
+        let ovLiteral =
+            "{\n" + String.Join("", ovs |> List.map (fun o ->
+                let controls = String.Join(", ", o.Controls |> List.map (fun (r, n) -> $"{{ role: {js r}, name: {js n} }}"))
+                $"  {js o.State}: {{ mode: {js o.Mode}, controls: [{controls}] }},\n")) + "}"
+        let unsavedLiteral = "[" + String.Join(", ", unsaved |> List.map js) + "]"
+        let head =
+            header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial)
+                .Replace("@PATHS@", literal).Replace("@OVERLAYS@", ovLiteral).Replace("@UNSAVED@", unsavedLiteral).Replace("@PENDING@", "[" + String.Join(", ", pendingStates machineJson |> List.map js) + "]")
+        let pathTests = String.Join("", paths |> List.mapi (fun i p -> $"  test({js (UiPathTest.title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n"))
+        let overlayTests =
+            String.Join("", ovs |> List.choose (fun o ->
+                reach paths (fun pair -> overlayOf pair = o.State)
+                |> Option.map (fun steps ->
+                    let call = if o.Mode = "modal" then "modalChecks" else "anchoredChecks"
+                    $"  {call}({js o.State}, {stepsLiteral steps});\n")))
+        let unsavedTests =
+            String.Join("", unsaved |> List.choose (fun u ->
+                let steps =
+                    if pageOf initial = u then Some []
+                    else reach paths (fun pair -> pageOf pair = u && overlayOf pair = "closed") |> Option.orElse (reach paths (fun pair -> pageOf pair = u))
+                steps |> Option.map (fun st -> $"  unsavedCheck({js u}, {stepsLiteral st});\n")))
+        head + "\n" + pathTests + overlayTests + unsavedTests + "});\n"
+
 type UiFailure = { State: string; Kind: string; Placement: string option; Detail: string }
 
 /// A scenario test that failed. `Criterion` is the test title, `<scenario id> example <n>`. `Kind` is `body` (a request arrived with a

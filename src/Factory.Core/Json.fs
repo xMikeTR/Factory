@@ -131,6 +131,7 @@ module Json =
                 { Criterion = str q co "criterion"; Case = int q co "case" 0; State = str q co "state"; Sha256 = str q co "sha256" })
           Planned = (match o.["planned"] with null -> [] | _ -> strs p o "planned")
           Machine = (match o.["machine"] with null -> None | m -> Some(m.ToJsonString()))
+          Overlays = (match o.["overlays"] with null -> [] | _ -> strs p o "overlays")
           Paths =
             (match o.["paths"] with
              | null -> []
@@ -447,6 +448,7 @@ module Json =
                                   JsonArray(s.HoldoutCases |> List.map (fun c -> node [ "criterion", JsonValue.Create c.Criterion; "case", JsonValue.Create c.Case; "state", JsonValue.Create c.State; "sha256", JsonValue.Create c.Sha256 ]) |> Array.ofList)
                                   if not s.Planned.IsEmpty then "planned", strArr s.Planned
                                   match s.Machine with Some m -> "machine", JsonNode.Parse m | None -> ()
+                                  if not s.Overlays.IsEmpty then "overlays", strArr s.Overlays
                                   if not s.Paths.IsEmpty then
                                       "paths",
                                       JsonArray(s.Paths |> List.map (fun p ->

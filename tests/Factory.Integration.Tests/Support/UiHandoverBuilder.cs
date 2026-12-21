@@ -16,7 +16,7 @@ public sealed record UiHandoverDir(string Dir, string Screen, string UiJsonPath)
 
     /// `previews`: path under ui/previews/<screen>/ to bytes; null writes a stand-in file for every name the spec expects.
     /// `holdout`: the sample's sha256 and a hidden case, listed by hash only (never copied).
-    public static UiHandoverDir Create(IReadOnlyDictionary<string, byte[]>? previews = null, string workItem = "W-ui", Func<string, string>? spec = null, bool holdout = true, string? holdoutSha = null, IReadOnlyList<(string Criterion, int Case, string State, string Sha)>? holdoutCases = null, JsonNode? machine = null, JsonNode? paths = null)
+    public static UiHandoverDir Create(IReadOnlyDictionary<string, byte[]>? previews = null, string workItem = "W-ui", Func<string, string>? spec = null, bool holdout = true, string? holdoutSha = null, IReadOnlyList<(string Criterion, int Case, string State, string Sha)>? holdoutCases = null, JsonNode? machine = null, JsonNode? paths = null, JsonNode? overlays = null)
     {
         var dir = Directory.CreateTempSubdirectory("ui-handover").FullName;
         var files = new Dictionary<string, string>();
@@ -72,6 +72,8 @@ public sealed record UiHandoverDir(string Dir, string Screen, string UiJsonPath)
         // designc's optional `machine` and `paths` (docs/ui-state-graph.md): an older ui.json has neither.
         if (machine is not null) ui["screens"]![0]!["machine"] = machine.DeepClone();
         if (paths is not null) ui["screens"]![0]!["paths"] = paths.DeepClone();
+        // designc's `overlays` (new-style overlay screens the page hosts, docs/ui-state-graph.md "Overlays"): absent from an older ui.json.
+        if (overlays is not null) ui["screens"]![0]!["overlays"] = overlays.DeepClone();
         var uiText = ui.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
         Text("ui.json", uiText);
         Text("elements.json", "{\"schema\":\"designc.handover.elements/1\",\"elements\":[]}");

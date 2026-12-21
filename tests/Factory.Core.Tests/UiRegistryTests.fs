@@ -14,6 +14,28 @@ let private ok r = match r with | Ok t -> t | Error es -> raise (AssertFailed("e
 let private errors r = match r with | Error es -> es | Ok t -> raise (AssertFailed("expected errors, got: " + t))
 let private has (needle: string) (t: string) msg = check (t.Contains needle) $"{msg}: missing {needle} in\n{t}"
 
+/// A small combined page + overlay machine in the shape designc's `toXState(page, {overlays})` writes: an anchored menu `m` that replaces itself with a modal `b`.
+let private combined = """{"id":"orders-grid","type":"parallel","meta":{"overlays":["m","b"]},"states":{
+  "page":{"initial":"viewing","states":{
+    "viewing":{"on":{"m/CLICK_STAGE":"staging"},"meta":{}},
+    "staging":{"on":{"m/CLICK_STAGE":"staging","CLICK_SAVE":"saving"},"meta":{"unsaved":true}},
+    "saving":{"on":{"SAVED":"viewing"},"meta":{"pending":["orders"]}}}},
+  "overlay":{"initial":"closed","states":{
+    "closed":{"on":{"CLICK_MANAGE":"m/open"}},
+    "m/open":{"on":{"m/CLICK_STAGE":"closed","m/CLICK_BULK":"b/editing"},"meta":{"overlay":"m","state":"open","mode":"anchored","events":{
+      "CLICK_STAGE":{"to":"closed","on":{"click":{"role":"button","name":"Stage"}},"sends":"stage","closes":true},
+      "CLICK_BULK":{"to":"b/editing","on":{"click":{"role":"button","name":"Bulk"}}}}}},
+    "b/editing":{"on":{"b/CLICK_APPLY":"closed"},"meta":{"overlay":"b","state":"editing","mode":"modal","events":{
+      "CLICK_APPLY":{"to":"closed","on":{"click":{"role":"button","name":"Apply"}},"sends":"stage","closes":true},
+      "CLICK_CANCEL":{"to":"closed","on":{"click":{"role":"button","name":"Cancel"}},"closes":true}}}}}}}}"""
+
+let private combinedPaths : UiPath list =
+    let step f e on t : UiPathStep = { From = f; Event = e; On = on; To = t }
+    let manage = step "viewing|closed" "CLICK_MANAGE" """{"click":{"role":"button","name":"Manage"}}""" "viewing|m/open"
+    [ { Steps = [ manage ]; Target = "viewing|m/open" }
+      { Steps = [ manage; step "viewing|m/open" "m/CLICK_BULK" """{"click":{"role":"button","name":"Bulk"}}""" "viewing|b/editing" ]; Target = "viewing|b/editing" }
+      { Steps = [ manage; step "viewing|m/open" "m/CLICK_STAGE" """{"click":{"role":"button","name":"Stage"}}""" "staging|closed" ]; Target = "staging|closed" } ]
+
 let tests : (string * (unit -> unit)) list =
     [ "ui registry: named, default and absent export become the right import lines", fun () ->
           let t = ok (UiRegistryGen.generate [ button; table; header ] [ plainTemplate ])
@@ -140,7 +162,7 @@ let tests : (string * (unit -> unit)) list =
               { Screen = "bordereaux"; Component = "BordereauxList"; File = "src/BordereauxList.tsx"
                 Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
                 Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = "{}" }
-                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = [] }
+                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = []; Overlays = [] }
           let with' = (UiBrief.section [ screen (Some machine) ]).Value
           has "useMachine(createMachine(machine))" with' "useMachine"
           has machine with' "machine verbatim"
@@ -169,6 +191,77 @@ let tests : (string * (unit -> unit)) list =
           equal [ { Path = "path 2: loading > error"; Detail = "AssertionError: aria drift in error" } ] (UiReport.pathFailures "bordereaux" report) "named"
           equal 2 (UiReport.pathExecuted "bordereaux" report) "executed"
           equal 1 (UiReport.executed "bordereaux" report) "the page tests do not count path tests"
+      "ui overlays: the brief gives the combined machine, the overlay rules, and says overlays are built inside their page", fun () ->
+          let screen name overlays m : UiScreen =
+              { Screen = name; Component = "OrdersGrid"; File = "src/OrdersGrid.tsx"
+                Spec = { Path = $"ui/specs/{name}.json"; Sha256 = ""; Text = "{}" }
+                Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = "{}" }
+                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = []; Overlays = overlays }
+          let page = screen "orders-grid" [ "orders-grid-tags-menu" ] (Some combined)
+          let overlay = { screen "orders-grid-tags-menu" [] None with Component = "TagsMenu"; File = "" }
+          let text = (UiBrief.sectionWith [ page; overlay ] [ page ]).Value
+          has "ONE machine for the page and its overlays" text "one machine"
+          has "single `useMachine(createMachine(machine))`" text "one useMachine"
+          has "rendered" (text.Replace("Render each overlay from the `overlay` region", "rendered")) "overlay region"
+          has "ONLY in those page states" text "from is enforced"
+          has "`role=\"dialog\"` with `aria-modal=\"true\"`" text "modal"
+          has "moves focus inside it when it opens and keeps focus inside" text "focus"
+          has "closes on Escape and on Cancel, both without changing anything" text "escape"
+          has "a click outside it closes it without changing anything" text "anchored"
+          has "`beforeunload` handler while the page is in it" text "unsaved"
+          has "Only a transition that commits" text "only commit writes"
+          has "built INSIDE this page's file" text "inside the page"
+          has "Overlay `orders-grid-tags-menu` (component `TagsMenu`, built inside `src/OrdersGrid.tsx`)" text "overlay line"
+          has "\"type\": \"parallel\"" text "machine given"
+          has "\"DISMISS\": \"closed\"" text "DISMISS added"
+          // a page without overlays gets none of it
+          let plain = (UiBrief.section [ screen "p" [] (Some """{"id":"b","initial":"a","states":{"a":{}}}""") ]).Value
+          equal false (plain.Contains "overlay") "no overlay text for a page without overlays"
+      "ui overlays: DISMISS is added to overlay states only, once, and anything else is returned as it was", fun () ->
+          let once = UiBrief.withDismiss combined
+          equal 2 (System.Text.RegularExpressions.Regex.Matches(once, "DISMISS").Count) "menu and dialog, not closed"
+          equal once (UiBrief.withDismiss once) "idempotent"
+          let plain = """{"id":"b","initial":"a","states":{"a":{}}}"""
+          equal plain (UiBrief.withDismiss plain) "plain machine"
+          equal "{" (UiBrief.withDismiss "{") "bad json"
+      "ui overlays: the generated test walks pairs and adds a check per overlay state and per unsaved state", fun () ->
+          let text = UiOverlayPathTest.text "orders-grid" "OrdersGrid" "src/OrdersGrid.tsx" combined combinedPaths
+          has "const initial = \"viewing|closed\";" text "initial pair"
+          has "test(\"path 1: viewing|closed > viewing|m/open\"" text "path title with pairs"
+          has "test(\"path 3: viewing|closed > viewing|m/open > staging|closed\"" text "path 3"
+          has "\"m/open\": { mode: \"anchored\", controls: [{ role: \"button\", name: \"Stage\" }, { role: \"button\", name: \"Bulk\" }] }" text "anchored overlay"
+          has "\"b/editing\": { mode: \"modal\", controls: [{ role: \"button\", name: \"Apply\" }" text "modal overlay"
+          has "const unsavedStates: string[] = [\"staging\"];" text "unsaved states"
+          has "const pendingStates: string[] = [\"saving\"];" text "pending states"
+          has "anchoredChecks(\"m/open\", [{ from: \"viewing|closed\"" text "anchored check, steps to open it"
+          has "modalChecks(\"b/editing\", [" text "modal check"
+          has "unsavedCheck(\"staging\", [" text "unsaved check"
+          has "dialog role and aria-modal" text "dialog check"
+          has "focus is inside after it opens" text "focus check"
+          has "Escape closes it and the page state is unchanged" text "escape check"
+          has "a click outside closes it and the page state is unchanged" text "outside click"
+          has "window.dispatchEvent(ev)" text "beforeunload dispatched"
+          has "ev.defaultPrevented" text "defaultPrevented"
+          has "a write request was sent by a step that does not commit" text "writes"
+          has "../../src/OrdersGrid" text "page import"
+          // one test per path, plus 4 modal + 1 anchored + 1 unsaved declared as helper calls
+          equal 3 (System.Text.RegularExpressions.Regex.Matches(text, "\n  test\\(\"path ").Count) "three path tests"
+          equal (Some "viewing|closed") (UiOverlayPathTest.initialOf combined) "initial"
+          equal [ "staging" ] (UiOverlayPathTest.unsavedStates combined) "unsaved"
+          check (UiOverlayPathTest.isCombined combined) "combined"
+          check (not (UiOverlayPathTest.isCombined """{"id":"b","initial":"a","states":{"a":{}}}""")) "a plain machine is not"
+      "ui overlays: a failed overlay check is named by its title like a path", fun () ->
+          let report =
+              """{"testResults":[{"assertionResults":[
+                {"title":"overlay b/editing: focus is inside after it opens","status":"failed","ancestorTitles":["orders-grid paths"],"failureMessages":["AssertionError: expected false to be true"]},
+                {"title":"path 1: a > b","status":"passed","ancestorTitles":["orders-grid paths"],"failureMessages":[]}]}]}"""
+          equal [ { Path = "overlay b/editing: focus is inside after it opens"; Detail = "AssertionError: expected false to be true" } ] (UiReport.pathFailures "orders-grid" report) "named"
+      "ui overlays: overlay screens are not pages", fun () ->
+          let s name overlays : UiScreen =
+              { Screen = name; Component = "C"; File = "f"; Spec = { Path = ""; Sha256 = ""; Text = "{}" }; Template = { Path = ""; Sha256 = ""; Text = "{}" }
+                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = overlays }
+          let all = [ s "page" [ "ov" ]; s "ov" []; s "other" [] ]
+          equal [ "page"; "other" ] (UiOverlay.pages all |> List.map (fun x -> x.Screen)) "pages"
       "ui brief: no owned screen means no section, so such a task's brief is unchanged", fun () ->
           equal None (UiBrief.section []) "none"
       "ui brief: a screen names its files and the plain layout rule, and the setup rule", fun () ->
@@ -177,7 +270,7 @@ let tests : (string * (unit -> unit)) list =
                 Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
                 Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = tpl }
                 Components = [ { Path = "ui/pack/components/Button.json"; Sha256 = ""; Text = "{}" } ]
-                Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = [] }
+                Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = [] }
           let plain = (UiBrief.section [ screen plainTemplate ]).Value
           has "`src/BordereauxList.tsx`, component `BordereauxList`" plain "page"
           has "`ui-contract/specs/bordereaux.json`" plain "spec"

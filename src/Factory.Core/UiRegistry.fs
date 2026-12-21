@@ -234,8 +234,61 @@ module UiBrief =
 
     let private fileName (p: string) = p.Replace('\\', '/').Split('/') |> Array.last
 
-    /// The brief section for the screens a task owns; None for no screens, so a task without one keeps the brief it always had.
-    let section (screens: UiScreen list) : string option =
+    /// What the implementer must do for a page that hosts new-style overlays (designc docs/ui-state-graph.md "Overlays"). The Factory's generated
+    /// path tests check each of these (`UiOverlayPathTest`): the rules here and the checks there are the same list.
+    let overlayRules (overlays: string list) : string =
+        let names = String.Join(", ", overlays |> List.map (fun o -> $"`{o}`"))
+        String.Join("\n", [
+            $"This page hosts the overlays {names}. The machine below is ONE machine for the page and its overlays (`type: parallel`, regions `page` and `overlay`): use it for both, with a single `useMachine(createMachine(machine))` in the page, and do not write a machine or a `useMachine` of your own for an overlay."
+            "- Render each overlay from the `overlay` region: when the machine is in `overlay.<overlay screen>/<state>`, show that overlay (its spec's slots and states) over the page; when it is in `overlay.closed`, show none. Overlay events are named `<overlay screen>/<EVENT>`; opening from the page is the placement's click event."
+            "- Enforce `from`: an event in `machine.states.overlay.states.closed.meta.events[KEY].from` (when it lists page states) opens the overlay ONLY in those page states. Plain JSON cannot guard it, so do not send the event, or do not show the control, in any other page state."
+            "- Escape and a click outside change nothing and have no transition in the spec: the machine below has one added event, `DISMISS`, on every overlay state (to `closed`). Send it for Escape and for a click outside; the spec's own Cancel is its own event."
+            "- A `modal` overlay (`meta.mode`) renders `role=\"dialog\"` with `aria-modal=\"true\"`, moves focus inside it when it opens and keeps focus inside (Tab and Shift+Tab wrap), makes the page behind inert, and closes on Escape and on Cancel, both without changing anything."
+            "- An `anchored` overlay renders a popup under its anchor (`role=\"menu\"`, or `listbox` or `dialog`); a click outside it closes it without changing anything."
+            "- A page state with `meta.unsaved: true` registers a `beforeunload` handler while the page is in it (call `event.preventDefault()` and set `event.returnValue`), and removes it when the page leaves that state. A page state that is not unsaved must not warn."
+            "- An overlay transition with `sends` makes the page handle that event (the page's transitions on it are already in the machine); `closes: true` closes the overlay after it. Only a transition that commits (the page state's pending request, e.g. Save) sends a write request: staging, Apply, Cancel and Revert change the machine's state and what is shown, and never call the API."
+            "- The overlay screens' own specs (below) are built INSIDE this page's file, as components the page renders. They are not pages: do not give them a file, a route or a machine of their own."
+        ])
+
+    /// Escape and a click outside an overlay change nothing, so the spec has no transition for them and designc's machine has no event. The
+    /// brief adds one, `DISMISS`, to every overlay state that lacks it (`overlay.<state>.on.DISMISS = "closed"`), so the page still has one
+    /// machine and can close an overlay through it. Anything that is not a combined machine comes back as it was.
+    let withDismiss (machineJson: string) : string =
+        try
+            match System.Text.Json.Nodes.JsonNode.Parse machineJson with
+            | :? System.Text.Json.Nodes.JsonObject as root ->
+                match root["states"] with
+                | :? System.Text.Json.Nodes.JsonObject as regions ->
+                    match regions["overlay"] with
+                    | :? System.Text.Json.Nodes.JsonObject as overlay ->
+                        match overlay["states"] with
+                        | :? System.Text.Json.Nodes.JsonObject as states ->
+                            for KeyValue(name, st) in Seq.toList states do
+                                if name <> "closed" then
+                                    match st with
+                                    | :? System.Text.Json.Nodes.JsonObject as o ->
+                                        let on =
+                                            match o["on"] with
+                                            | :? System.Text.Json.Nodes.JsonObject as x -> x
+                                            | _ ->
+                                                let x = System.Text.Json.Nodes.JsonObject()
+                                                o["on"] <- x
+                                                x
+                                        if not (on.ContainsKey "DISMISS") then on["DISMISS"] <- System.Text.Json.Nodes.JsonValue.Create "closed"
+                                    | _ -> ()
+                            root.ToJsonString(JsonSerializerOptions(WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping))
+                        | _ -> machineJson
+                    | _ -> machineJson
+                | _ -> machineJson
+            | _ -> machineJson
+        with :? JsonException -> machineJson
+
+    let private overlayScreenLine (host: UiScreen) (o: UiScreen) =
+        let manifests = String.Join(", ", o.Components |> List.map (fun c -> $"`ui-contract/manifests/{fileName c.Path}`"))
+        $"- Overlay `{o.Screen}` (component `{o.Component}`, built inside `{host.File}`): spec `ui-contract/specs/{o.Screen}.json`, template `ui-contract/templates/{fileName o.Template.Path}`" + (if manifests = "" then "" else $", manifests {manifests}") + "."
+
+    /// `all` is every screen of the handover: the overlay screens a page hosts are looked up there.
+    let sectionWith (all: UiScreen list) (screens: UiScreen list) : string option =
         if List.isEmpty screens then None
         else
             let sb = StringBuilder()
@@ -254,9 +307,24 @@ module UiBrief =
                     sb.AppendLine($"- Layout: the template has a `layout`. The page imports `{i}` and uses {how} as the layout, passing each slot as a prop of the same name.") |> ignore
                 | None ->
                     sb.AppendLine("- Layout: the template has no `layout`. Put the top-level slots in template order inside a plain unstyled `<div>`; do not add a layout component of your own.") |> ignore
+            // Overlay screens a page hosts are listed under the page, not as pages of their own.
+            for s in screens do
+                if not s.Overlays.IsEmpty then
+                    sb.AppendLine().AppendLine($"### Overlays of screen `{s.Screen}`") |> ignore
+                    for o in s.Overlays do
+                        match all |> List.tryFind (fun x -> x.Screen = o) with
+                        | Some os -> sb.AppendLine(overlayScreenLine s os) |> ignore
+                        | None -> sb.AppendLine($"- Overlay `{o}` (spec `ui-contract/specs/{o}.json`).") |> ignore
             // Prompt context, not a gate: the machine is given verbatim so the page's states and events are the spec's.
             for s in screens do
                 match s.Machine with
+                | Some m when not s.Overlays.IsEmpty ->
+                    sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}` (page and overlays)") |> ignore
+                    sb.AppendLine("Implement this screen with `useMachine(createMachine(machine))` from `@xstate/react`, using the machine below as written (XState v5), so the page's states and events are the spec's. "
+                                  + "Wire each event to the control named in `meta.events[EVENT].on` of its state (a `click`, `fill` or `select` locator is a role and an accessible name; an `event` trigger is a request outcome, not a control). "
+                                  + "Show the state the machine is in through what the page renders. The Factory's path tests (`ui-contract/tests/*.paths.page.test.tsx`) walk it in pairs `page|overlay`, also acting on the overlay's controls.") |> ignore
+                    sb.AppendLine(overlayRules s.Overlays) |> ignore
+                    sb.AppendLine("```json").AppendLine(withDismiss m).AppendLine("```") |> ignore
                 | Some m ->
                     sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}`") |> ignore
                     sb.AppendLine("Implement this screen with `useMachine(createMachine(machine))` from `@xstate/react`, using the machine below as written (XState v5), so the page's states and events are the spec's. "
@@ -266,3 +334,6 @@ module UiBrief =
                 | None -> ()
             sb.AppendLine().AppendLine("If `ui-contract/setup.tsx` (or `.jsx`) exists, it already wraps the page in every test: do not add a theme, router or other wrapper of your own around the page.") |> ignore
             Some(sb.ToString())
+
+    /// The brief section for the screens a task owns; None for no screens, so a task without one keeps the brief it always had.
+    let section (screens: UiScreen list) : string option = sectionWith screens screens

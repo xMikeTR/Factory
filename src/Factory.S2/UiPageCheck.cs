@@ -63,7 +63,7 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
             }
         }
 
-        foreach (var screen in handover.Ui)
+        foreach (var screen in UiOverlay.pages(handover.Ui))
         {
             var failures = new List<(string? State, string? Placement, string Kind, string? Detail, string? Criterion, string? ScenarioKind)>();
             var pagePath = Path.Combine(integration, screen.File);
