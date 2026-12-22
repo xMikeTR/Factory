@@ -96,7 +96,7 @@ factory-s2 run --handover ../registry/handovers/fares-v3 --repo . --registry ../
 
 Use a run id you can remember. It names the run folder and is how you resume. A real run calls a model and costs money.
 
-**From designc.** If the registry's `designc.json` has a `dispatch` command, the Design sidebar shows **Build it <id>** for the newest handover. It types the command into designc's Terminal panel. Read it, then press Enter to run it. See the designc README, "Dispatching a handover to a coding agent".
+**From designc.** If the registry's `designc.json` has a `dispatch` command, the Design sidebar shows **Build it <id>** for the newest handover. It opens a confirm card with the exact command; Confirm types it into designc's Terminal panel and runs it. Resume asks the same way. See the designc README, "Dispatching a handover to a coding agent".
 
 While it runs you see one line per step. It ends with a status, and the exit code tells you how:
 
