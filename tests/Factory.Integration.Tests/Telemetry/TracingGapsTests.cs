@@ -17,7 +17,7 @@ public sealed class FakeLangfuse : IDisposable
 {
     public sealed record Call(string Method, string Path, string? Auth, string Body);
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     public ConcurrentQueue<Call> Calls { get; } = new();
     public int Status { get; set; } = 200;
     public TimeSpan Delay { get; set; }
@@ -25,10 +25,15 @@ public sealed class FakeLangfuse : IDisposable
 
     public FakeLangfuse()
     {
-        var port = ((IPEndPoint)Probe()).Port;
-        Url = $"http://127.0.0.1:{port}";
-        _listener.Prefixes.Add(Url + "/");
-        _listener.Start();
+        // Another test can take the probed port before it is bound here, so try again on a fresh one.
+        for (var attempt = 1; ; attempt++)
+        {
+            Url = $"http://127.0.0.1:{((IPEndPoint)Probe()).Port}";
+            _listener = new HttpListener();
+            _listener.Prefixes.Add(Url + "/");
+            try { _listener.Start(); break; }
+            catch (HttpListenerException) when (attempt < 10) { _listener.Close(); }
+        }
         _ = Task.Run(Loop);
     }
 
