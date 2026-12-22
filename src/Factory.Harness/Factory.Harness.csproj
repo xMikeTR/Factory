@@ -14,6 +14,7 @@
     <PackageReference Include="Anthropic.Vertex" />
     <PackageReference Include="Microsoft.AgentGovernance" />
     <PackageReference Include="YamlDotNet" />
+    <PackageReference Include="System.Text.Json" />
     <PackageReference Include="OpenTelemetry" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
   </ItemGroup>
