@@ -195,6 +195,27 @@ public class FactoryCommandsTests : SetupTestBase
     }
 
     [Fact]
+    public void Detection_skips_a_subfolder_it_cannot_read_and_still_uses_the_readable_ones()
+    {
+        if (OperatingSystem.IsWindows() || RunningAsRoot()) return;
+        var dir = Repo("package.json");
+        var locked = Path.Combine(dir, "locked");
+        var open = Path.Combine(dir, "open");
+        Directory.CreateDirectory(locked);
+        Directory.CreateDirectory(open);
+        File.WriteAllText(Path.Combine(open, "App.csproj"), "");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            Assert.Equal((true, true), CommandList.Detect(dir));
+            Assert.Equal(CommandList.DotnetDefault + ";" + CommandList.NodeSuggestion, CommandList.Suggest(dir));
+        }
+        finally { File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    }
+
+    private static bool RunningAsRoot() => File.Exists("/proc/self/status") && File.ReadAllLines("/proc/self/status").Any(l => l.StartsWith("Uid:\t0\t"));
+
+    [Fact]
     public async Task Config_show_set_wizard_and_doctor_cover_the_setting()
     {
         Assert.Contains($"FACTORY_COMMANDS={CommandList.DotnetDefault}  (default)", (await Run("config", "", "show")).Out);
