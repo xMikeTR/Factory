@@ -150,7 +150,8 @@ try
                 var approvers = settings.MergePolicy?.Enforcement is Factory.Core.MergeEnforcement.Tiered tiered ? [.. tiered.approvers] : new List<string>();
                 var (approved, refusal, _) = await RegistryApproval.StartAsync(handoverArg, settings.RegistryPath, settings.RunDir(runId),
                     PullRequestHost(opts, settings.RegistryPath) as IApprovalComments, approvers,
-                    opts.GetValueOrDefault("registry-pr"), opts.GetValueOrDefault("registry-commit"), cts.Token);
+                    opts.GetValueOrDefault("registry-pr"), opts.GetValueOrDefault("registry-commit"), cts.Token,
+                    new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), runId);
                 if (refusal is not null)
                 {
                     Console.Error.WriteLine("refused: " + refusal);
