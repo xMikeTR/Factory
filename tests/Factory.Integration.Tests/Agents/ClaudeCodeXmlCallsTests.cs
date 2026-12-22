@@ -105,6 +105,19 @@ public class ClaudeCodeXmlCallsTests
     }
 
     [Fact]
+    public void A_reply_that_is_only_a_fenced_block_of_calls_is_unreadable_so_it_gets_the_retry_but_never_runs()
+    {
+        var tools = Tools.Cast<AIFunctionDeclaration>().ToList();
+        var reply = "```xml\n" + DoneXml() + "\n```";
+        Assert.Empty(Calls(reply));
+        Assert.True(ClaudeCodeChatClient.LooksUnreadable(reply, tools));
+        Assert.True(ClaudeCodeChatClient.LooksUnreadable("\n```\n" + DoneXml() + "\n```\n", tools));
+        // two fenced blocks, or prose around the block, stay quoted examples
+        Assert.False(ClaudeCodeChatClient.LooksUnreadable(reply + "\nand also\n```\nx\n```", tools));
+        Assert.False(ClaudeCodeChatClient.LooksUnreadable("Like this:\n" + reply, tools));
+    }
+
+    [Fact]
     public void A_fence_inside_the_written_content_does_not_hide_the_call()
     {
         Assert.Equal(2, Calls(WriteXml("# Title\n```js\nlet a = 1;\n```\n") + "\n" + DoneXml()).Count);
@@ -149,6 +162,17 @@ public class ClaudeCodeXmlCallsTests
         var r = await client.GetResponseAsync([new(ChatRole.User, "go")], new ChatOptions { Tools = Tools.Cast<AITool>().ToList() });
         Assert.Equal(1, runs);
         Assert.True(r.AdditionalProperties!.ContainsKey(ClaudeCodeChatClient.TruncatedKey));
+    }
+
+    [Fact]
+    public async Task A_reply_that_is_only_a_fenced_block_of_calls_gets_the_retry_and_is_never_run_if_it_repeats()
+    {
+        var runs = 0;
+        var fenced = "```xml\n" + DoneXml() + "\n```";
+        var client = new ClaudeCodeChatClient("m", run: (_, _, _) => { runs++; return Task.FromResult(Result(fenced)); });
+        var r = await client.GetResponseAsync([new(ChatRole.User, "go")], new ChatOptions { Tools = Tools.Cast<AITool>().ToList() });
+        Assert.Equal(2, runs);
+        Assert.Empty(r.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
     }
 
     [Fact]

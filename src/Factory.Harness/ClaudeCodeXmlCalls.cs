@@ -10,7 +10,8 @@ namespace Factory.Harness;
 /// parameter values are taken exactly as written (no entity decoding, no whitespace trimming), so file content with <, & or code stays intact.
 ///
 /// Rules, each chosen so that a call is never guessed:
-///  - An invoke that starts inside a ``` fence is a quoted example and is skipped (never run, never retried).
+///  - An invoke that starts inside a ``` fence is a quoted example and is skipped (never run, never retried), unless the whole reply is just one fenced block:
+///    then the model meant it as its call, so it is unreadable (never run, but it gets the one corrective retry).
 ///  - Prose before the first call is fine; anything but whitespace and the wrapper tags between calls or after the last one makes the reply unreadable.
 ///  - A parameter value ends at the first closing parameter tag, which must be followed by another parameter or the closing invoke tag. A value that itself
 ///    contains a parameter or invoke tag is ambiguous and makes the reply unreadable.
@@ -32,9 +33,23 @@ internal static class ClaudeCodeXmlCalls
     private static readonly Regex Wrapper = new(@"</?" + Ns + @"function_calls\s*>", RegexOptions.CultureInvariant);
     private static readonly Regex TagInValue = new(@"<" + Ns + @"(?:invoke\b|parameter\b)|</" + Ns + @"invoke\s*>", RegexOptions.CultureInvariant);
 
+    /// A reply that is nothing but one ``` block: the model put its real calls in a code fence, so it is not a quoted example.
+    private static bool OnlyAFencedBlock(string text, out string body)
+    {
+        body = "";
+        var lines = text.Trim().Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        if (lines.Count < 3 || !lines[0].StartsWith("```") || lines[^1].Trim() != "```") return false;
+        var inner = lines.Skip(1).Take(lines.Count - 2).ToList();
+        if (inner.Any(l => l.TrimStart().StartsWith("```"))) return false;
+        body = string.Join("\n", inner);
+        return true;
+    }
+
     /// `tools` null: only the structure is checked (names are not), which is all LooksCutOff needs.
     internal static Result Parse(string text, IReadOnlyList<AIFunctionDeclaration>? tools)
     {
+        if (OnlyAFencedBlock(text, out var fencedBody) && InvokeStart.IsMatch(fencedBody))
+            return new(Kind.Unreadable, [], "the whole reply is a fenced block holding tool calls");
         var calls = new List<(string, Dictionary<string, object?>)>();
         var pos = 0; var fenceFrom = 0; var inFence = false; var lastEnd = -1;
         while (true)
