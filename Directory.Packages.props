@@ -24,7 +24,9 @@
     <PackageVersion Include="FSharp.Compiler.Service" Version="43.8.400" />
     <PackageVersion Include="TngTech.ArchUnitNET" Version="0.13.4" />
     <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="9.0.0" />
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
+    <!-- Floor for the transitive System.Text.Json (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89: fixed in 10.0.16). Drop when the Agents/Extensions.AI packages resolve it themselves. -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageVersion Include="xunit" Version="2.9.2" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />

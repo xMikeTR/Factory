@@ -111,11 +111,11 @@ public class ParentTraceTests
     }
 
     [Fact]
-    public void Tasks_and_checks_stay_in_the_inherited_trace()
+    public async Task Tasks_and_checks_stay_in_the_inherited_trace()
     {
         using var spans = new SpanCollectorForAnyTrace();
         using var run = FactoryTelemetry.StartRun("r4", Env(Parent));
-        var check = FactoryTelemetry.CheckAsync("test", "unit", () => Task.FromResult(new ProcessResult(0, "", TimeSpan.FromMilliseconds(5), false))).Result;
+        await FactoryTelemetry.CheckAsync("test", "unit", () => Task.FromResult(new ProcessResult(0, "", TimeSpan.FromMilliseconds(5), false)));
         var span = Assert.Single(spans.Spans, s => s.OperationName == "check unit");
         Assert.Equal("0af7651916cd43dd8448eb211c80319c", span.TraceId.ToHexString());
         Assert.Equal(run!.SpanId, span.ParentSpanId);
