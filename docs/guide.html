@@ -82,7 +82,7 @@ npm start -- /path/to/registry     # opens straight into a registry folder</pre>
 <li>Open your design folder (File, Open Design Folder). The status bar shows the gate: ready or not, with each blocking clause listed in the Design sidebar in working order.</li>
 <li>Work the clauses. A finding offers <em>Record decision</em> or <em>Accept risk</em>; an unbound decision offers <em>Bind</em>; a decision check offers <em>Run check</em>. Binding is always a person's action.</li>
 <li>When the gate is ready and your files are committed, <em>Freeze handover</em>. It writes <code>handovers/&lt;id&gt;/</code> with copies of the model, requirements, bound decisions, scenarios, evals, an <code>elements.json</code> and a <code>BUILD.md</code> brief. A frozen handover is never rewritten.</li>
-<li>Dispatch it: set <code>dispatch</code> in <code>designc.json</code> to your pipeline command. designc types the filled command into the integrated terminal and stops before Enter.</li>
+<li>Dispatch it: set <code>dispatch</code> in <code>designc.json</code> to your pipeline command. Build shows a confirm card with the filled command; Confirm types it into the integrated terminal and runs it.</li>
 </ol>
 
 <h3>Settings</h3>
