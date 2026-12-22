@@ -70,7 +70,7 @@ public static class HandoverChecks
         var files = r.Succeeded ? r.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => Path.GetFileName(l) == ".npmrc").ToList() : [];
         return files.Count == 0 ? null : new CheckIssue(RepoNpmrc, null, null,
             $"the repo has its own .npmrc ({string.Join(", ", files)}); the sandbox's restore does not use it and refuses it unless FACTORY_NPMRC is set",
-            "factory-s2 config set FACTORY_NPMRC <path of your npmrc>   (see README, Private npm feed)");
+            "factory-s2 config set FACTORY_NPMRC <path of your npmrc>   (see docs/sandbox.md, Private npm feed)");
     }
     public const string CodegenClash = "CODEGEN_CONTRACT_CLASH";
     public const string UiContractMissing = "UI_CONTRACT_MISSING";

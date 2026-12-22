@@ -1,6 +1,6 @@
 namespace Factory.S2.Setup;
 
-/// The FACTORY_* settings the Factory reads that a person may set (README env tables are the reference), the secrets that
+/// The FACTORY_* settings the Factory reads that a person may set (docs/configuration.md is the reference), the secrets that
 /// must never reach the config file, and the values the few enum settings accept.
 public static class SettingsCatalog
 {

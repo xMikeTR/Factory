@@ -105,26 +105,66 @@ dotnet run --project src/Factory.S2 -- dispatch --handover examples/fares-v3/han
 <p><code>validate</code> and <code>dispatch</code> are deterministic: no agents, no network, no cost. <code>dispatch</code> prints the waves of tasks that can run in parallel.</p>
 
 <h3>A real run</h3>
-<p>This calls a paid model. Pick one provider setup.</p>
+<p>This calls a model, which costs money or uses your subscription. Pick one provider setup. <code>factory-s2 setup</code> asks for the same things and <code>factory-s2 doctor</code> checks them.</p>
 <pre># an LLM gateway
 export FACTORY_GATEWAY_URL=https://&lt;gateway&gt;/v1 FACTORY_GATEWAY_KEY=&lt;key&gt;
 export FACTORY_MODEL_FRONTIER=&lt;alias&gt; FACTORY_MODEL_STANDARD=&lt;alias&gt; FACTORY_MODEL_SMALL=&lt;alias&gt;
 # or the Anthropic API
 export FACTORY_PROVIDER=anthropic ANTHROPIC_API_KEY=&lt;key&gt;
+# or your Claude subscription, through the local claude CLI (no key, no gateway)
+claude login
+export FACTORY_PROVIDER=claude-code
 
 dotnet run --project src/Factory.S2 -- run \
   --handover &lt;registry&gt;/handovers/&lt;id&gt;/handover.json \
-  --repo &lt;target repo&gt; --registry &lt;registry&gt; [--base main] [--github | --azdo]</pre>
+  --repo &lt;target repo&gt; --registry &lt;registry&gt; --run-id &lt;a name you can remember&gt; [--base main] [--github | --azdo]</pre>
+<p>Without <code>--github</code> or <code>--azdo</code> the PR is written to <code>.factory/runs/&lt;id&gt;/</code> instead of a host.</p>
+
 <p>The reviewer and QA must run on a different model family from the author. Start-up refuses otherwise; with one provider only, <code>FACTORY_REVIEWER_SAME_FAMILY=allow</code> allows dry-run merges and stamps the reviews as same-family. <code>--azdo</code> opens them on Azure DevOps through the az CLI (with the <code>azure-devops</code> extension, logged in; the organisation, project and repo come from the <code>origin</code> remote). Without either, pull requests are written under <code>.factory/runs/&lt;id&gt;/</code> instead of opened.</p>
 <p>A change run refuses a registry PR that is already merged or completed, closed or abandoned, or has auto-merge (GitHub) or auto-complete (Azure DevOps) set: the codes are <code>registry_pr_merged</code>, <code>registry_pr_closed</code> and <code>registry_pr_auto_merge</code>, and each message says what to do next. A person approves the registry PR and nothing more; the Factory merges it after the build. A run that already merged its own registry PR (or its code PR) can still be resumed with <code>--run-id</code>.</p>
 <p>One provider, but a registry on GitHub or Azure DevOps? A change run needs <code>--github</code> or <code>--azdo</code> to read the registry approval, and that flag normally also makes code PRs and merges real, which the same-family rule refuses. Set <code>FACTORY_CODE_PRS=local</code> (<code>factory-s2 config set FACTORY_CODE_PRS local</code>, or <code>factory-s2 setup --section code-prs</code>) and the flag then only reads registry approval: code PRs are written under <code>.factory/runs/&lt;id&gt;/</code> and you merge them yourself. The reviewer rule is not relaxed; it still applies exactly as for dry-run merges. The default is <code>host</code> (today's behaviour), so a work machine without the setting is unchanged. <code>factory-s2 config show</code> and <code>factory-s2 doctor</code> say which value is in force and whether it came from the environment, the config file or the default.</p>
 
+<h3>The Claude subscription provider</h3>
+<p><code>FACTORY_PROVIDER=claude-code</code> runs each model call as one <code>claude -p</code> process of the <code>claude</code> CLI you already logged in to with <code>claude login</code>. You need no API key and no gateway. A few things to know:</p>
+<ul>
+<li>The CLI's own tools are turned off. The Factory's tools are offered as text and read back from a JSON reply.</li>
+<li><code>ANTHROPIC_API_KEY</code> is removed from the child process, so it cannot override your login.</li>
+<li>Each call passes <code>--strict-mcp-config</code> and <code>--safe-mode</code>, so your own MCP servers, plugins, hooks and CLAUDE.md files are not loaded into the call. An older CLI without these flags fails with a message naming the flag: run <code>claude update</code>.</li>
+<li>Pick this in <code>factory-s2 setup</code> (provider <code>claude-code</code>). It prints "run <code>claude login</code> once" and asks for no key.</li>
+</ul>
+
+<h3>Containers: podman, docker and Windows</h3>
+<p>Agent commands run in a container, not on your machine. The Factory uses <strong>podman</strong> by default; set <code>FACTORY_CONTAINER_ENGINE=docker</code> to use docker. Build the runner image once with <code>factory-s2 setup --section sandbox</code> (or <code>docker/runner/build.sh</code>). The container has no network.</p>
+<pre>Linux       the worktree is mounted at its own path; the container runs as you
+Windows     podman runs a small Linux VM (a "podman machine"), so C:\work\x does not exist inside it.
+            The Factory mounts the worktree at /work and translates paths in both directions.</pre>
+<p>On Windows, from PowerShell:</p>
+<pre>powershell -ExecutionPolicy Bypass -File scripts\install.ps1    # installs factory-s2.cmd, then open a new terminal
+factory-s2 setup --section sandbox   # finds podman, offers to start the machine, builds the image (about 5 GB), tests it
+factory-s2 doctor</pre>
+<p><code>setup --section sandbox</code> is safe to run again and asks before it creates or starts the podman machine. <code>preview</code>, <code>replay</code> and <code>run</code> check the engine first and say if the machine is stopped, the image is missing or the VM has too little memory. <strong>Windows with podman is supported in the code, but it has not been tried on a real work machine yet.</strong> If it fails, the message names the cause and the fix.</p>
 <h3>Agent contracts</h3>
 <p>If the design has agents, designc can compile a contract for each (Design sidebar, Agent contracts) and copy the compiled files into the handover at freeze. S2 reads them: <code>FACTORY_CONTRACTS=warn</code> (the default) names agents that have none, <code>require</code> refuses to start a run, <code>off</code> ignores them. S2 does not yet enforce the policy while a run is going; that is still to do.</p>
 
+<h3>Checkpoints and resume</h3>
+<p>A run does not always finish in one go. It stops on purpose when it needs you, and you resume it with the same run id.</p>
+<table>
+<tr><th>Run ends as</th><th>Exit</th><th>What it means</th><th>What you do</th></tr>
+<tr><td><code>parked</code></td><td>3</td><td>A question needs a person (a <code>needs_decision</code>), or review findings are open.</td><td>Answer it in designc, then <code>run ... --run-id &lt;id&gt;</code> again.</td></tr>
+<tr><td><code>checkpoint</code></td><td>3</td><td>A change run: one unit's gates failed. No PR was opened.</td><td>Fix the design on the change branch, send it again, approve the new head on the registry PR, then resume with the same run id.</td></tr>
+<tr><td><code>checkpoint_drift</code></td><td>3</td><td>Registry main moved after approval.</td><td>Bring main into the change branch, send it again, approve the new commit, then resume with the same run id.</td></tr>
+<tr><td><code>failed</code>, <code>integration_failed</code>, ...</td><td>1</td><td>Something broke.</td><td>Run <code>factory-s2 explain &lt;id&gt;</code> and follow what it says.</td></tr>
+</table>
+<pre>factory-s2 run --handover &lt;handover&gt; --repo . --registry &lt;registry&gt; --run-id first    # stops at a checkpoint
+# ... fix the design, re-send, approve the new head ...
+factory-s2 run --handover &lt;handover&gt; --repo . --registry &lt;registry&gt; --run-id first    # resumes</pre>
+<p>Two limits to know. A run that was crashed or killed may have written no end row to the ledger, so <code>explain</code> can only say that the run has not ended. And when <code>explain</code> says a task stalled and was abandoned, start again with a <em>new</em> run id: the same id does not retry an abandoned task.</p>
+
 <h3>Useful commands</h3>
+<p>Every command, grouped by goal, is in <code>docs/cli.md</code>. In the terminal: <code>factory-s2 help</code> lists them and <code>factory-s2 help &lt;command&gt;</code> shows flags and an example.</p>
 <table>
 <tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>explain [&lt;id&gt;] --repo .</code></td><td>Why a run ended the way it did, and what to do next. Read-only.</td></tr>
 <tr><td><code>run --run-id &lt;id&gt;</code></td><td>Resume a run.</td></tr>
 <tr><td><code>run --repair &lt;run&gt;</code></td><td>Repair a run that ended <code>integration_failed</code>.</td></tr>
 <tr><td><code>budget --repo . --registry r</code></td><td>Check spend caps. Exit 2 when exceeded; <code>run</code> then exits 4.</td></tr>
@@ -149,7 +189,7 @@ dotnet run --project src/Factory.S2 -- run \
 <tr><td><code>FACTORY_MERGE_ENFORCEMENT</code></td><td>review</td><td><code>review</code> (never merge: the run ends at the PR), <code>auto</code> or <code>tiered</code>; also settable in the merge policy file.</td></tr>
 <tr><td><code>FACTORY_PLAYWRIGHT_CLI</code></td><td>on</td><td>Set to <code>0</code> to stop the implementer using the browser tool.</td></tr>
 </table>
-<p class="note">Start with tight limits and loosen them as the numbers justify it. Per-repo policy lives in <code>.factory/</code> files (integration, merge, quality, npm, UI contract); see the factory-s2 README and <code>ARCHITECTURE.md</code>.</p>
+<p class="note">Start with tight limits and loosen them as the numbers justify it. Per-repo policy lives in <code>.factory/</code> files (integration, merge, quality, npm, UI contract); see the factory-s2 README, <code>docs/configuration.md</code> and <code>ARCHITECTURE.md</code>.</p>
 
 <h2 id="new">Beyond the first run</h2>
 <p>Four things you switch on once a single run works. Each is independent. The map first:</p>
@@ -222,7 +262,7 @@ dotnet run --project src/Factory.S2 -- run \
 <h2 id="more">Where to read more</h2>
 <ul>
 <li>designc: <code>README.md</code> (user guide), <code>AGENTS.md</code> (technical reference), <code>docs/pipeline-contract.md</code>, <code>docs/handover-elements.schema.json</code>.</li>
-<li>factory-s2: <code>README.md</code>, <code>ARCHITECTURE.md</code>, <code>docs/evals/</code>.</li>
+<li>factory-s2: <code>README.md</code> (start here), <code>docs/cli.md</code> (every command), <code>docs/setup.md</code>, <code>docs/configuration.md</code>, <code>docs/running.md</code>, <code>docs/sandbox.md</code>, <code>ARCHITECTURE.md</code>, <code>docs/evals/</code>.</li>
 </ul>
 </main>
 </body>

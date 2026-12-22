@@ -115,7 +115,7 @@ public sealed record NpmFeed(string Path, IReadOnlyList<(string Label, string Di
         if (!Regex.IsMatch(output, @"\b(E401|E403|E404|401 Unauthorized|403 Forbidden|404 Not Found)\b") || !Regex.IsMatch(output, @"@[a-z0-9][a-z0-9._~-]*(/|%2[fF])[a-z0-9]")) return null;
         return feedSet
             ? "hint: the private npm feed refused the login in FACTORY_NPMRC (a wrong or expired token, or one without read access to the package)"
-            : "hint: the private npm feed needs a login; set FACTORY_NPMRC to the path of your npmrc (factory-s2 config set FACTORY_NPMRC <path>; see README, Private npm feed)";
+            : "hint: the private npm feed needs a login; set FACTORY_NPMRC to the path of your npmrc (factory-s2 config set FACTORY_NPMRC <path>; see docs/sandbox.md, Private npm feed)";
     }
 
     private static bool IsInside(string path, string root)

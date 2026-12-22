@@ -1,0 +1,707 @@
+# Command guide
+
+Every `factory-s2` command, grouped by what you want to do. Each has its purpose, flags, one example and its exit codes. The same text is in the terminal: `factory-s2 help` lists the commands and `factory-s2 help <command>` (or `factory-s2 <command> --help`) shows one.
+
+Back to the [README](../README.md).
+
+| I want to... | Group |
+|---|---|
+| get configured and check a handover before spending anything | [Set up](#set-up) |
+| build a handover and finish what a run leaves open | [Run](#run) |
+| find out why a run ended the way it did, or re-measure it | [Debug](#debug) |
+| see what needs a person, what failed, what it cost | [Track work](#track-work) |
+| special cases: plans, legacy parity, gate shadowing | [Rarely used](#rarely-used) |
+
+Exit codes: `0` success, `1` the command found a problem, `2` usage error (a missing or unknown flag), `3` could not run or stopped part-way (parked, checkpoint), `4` refused (over budget). Each command lists its own.
+
+Add `--repo <dir>` to point at the code repo; it defaults to the current folder for most commands.
+
+## Set up
+
+### `setup`
+
+Ask a few questions and write the config file (no secrets, no model call).
+
+```
+factory-s2 setup [--section models|sandbox|contracts|pobserve|langfuse|npm|code-prs|commands] [flags] [--yes]
+factory-s2 setup profile <name>
+```
+
+- `--section <name>`: ask only one section
+- `--yes`: accept every default without asking
+- `--provider p, --project x, --region r, --gateway-url u, --gateway-timeout s`: answer the provider questions
+- `--model-frontier m, --model-standard m, --model-small m`: answer the model questions
+- `--reviewer-model m | --reviewer-same-family`: answer the reviewer question
+- `--code-prs host|local, --commands "<prefixes;...>", --repo <folder>`: code PRs and the commands an agent may run
+- `--sandbox s, --designc-dir <designc app folder>`: sandbox section
+- `setup profile <name>`: save a run profile for `features`
+
+Example:
+
+```bash
+factory-s2 setup --section models
+```
+
+Exit codes: 0 written or nothing to write, 2 usage error or input ended.
+
+The config file is `$FACTORY_CONFIG`, else `$XDG_CONFIG_HOME/factory/factory.json`, else `~/.config/factory/factory.json`. It shows the change as a diff and asks before writing. More: [setup.md](setup.md).
+
+### `config`
+
+Show, set or remove one FACTORY_* setting in the config file.
+
+```
+factory-s2 config show [--profile <name>] | config set <NAME> <value> | config unset <NAME>
+```
+
+- `show`: every setting with where it came from (env, file or default); secrets only as set or unset
+- `set <NAME> <value>`: write one setting; a secret is refused
+- `unset <NAME>`: remove one setting from the file
+- `--profile <name>`: show a saved run profile
+
+Example:
+
+```bash
+factory-s2 config set FACTORY_SANDBOX docker
+```
+
+Exit codes: 0 ok, 2 usage error.
+
+Names the Factory does not know are refused with the closest match. More: [setup.md](setup.md).
+
+### `doctor`
+
+Check the settings and the tools a run needs. One line per problem, with the fix.
+
+```
+factory-s2 doctor
+```
+
+Example:
+
+```bash
+factory-s2 doctor
+```
+
+Exit codes: 0 all fine, 1 problems found.
+
+Never makes a model call. For Langfuse it only checks that the settings are present (host plus both keys); it does not send a trace. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
+
+### `check`
+
+Everything `run` would refuse a handover for, before any run. No model call.
+
+```
+factory-s2 check <handover dir | handover.json> [--registry <dir>] [--repo <dir>] [--reference key=path]... [--json]
+factory-s2 check --elements e.json --handover-yaml h.yaml
+```
+
+- `--registry <dir>`: the registry checkout
+- `--repo <dir>`: the code repo (default .)
+- `--reference key=path`: bind a read-only reference (repeatable)
+- `--json`: print {ok, errors:[{code, element, ...}]}
+- `--elements, --handover-yaml`: check a draft staged in a temp folder
+
+Example:
+
+```bash
+factory-s2 check ../registry/handovers/fares-v3 --registry ../registry --repo .
+```
+
+Exit codes: 0 ok, 1 errors, 2 usage error.
+
+Same functions `run` uses, so a handover that passes `check` will not be refused for those reasons. More: [running.md](running.md#check-a-handover).
+
+### `validate`
+
+Check a plan file against a handover. No agents, no git.
+
+```
+factory-s2 validate --handover <h.json> --plan <plan.json>
+```
+
+- `--handover <file>`: the handover
+- `--plan <file>`: the plan
+
+Example:
+
+```bash
+factory-s2 validate --handover h.json --plan plan.json
+```
+
+Exit codes: 0 valid, 1 invalid.
+
+Deterministic. Use it on the example in `examples/fares-v3/`.
+
+### `features`
+
+Run each feature journey against a running app and record the result.
+
+```
+factory-s2 features [--profile <name>] --registry <dir> --repo <dir> --designc <dir> --start "<cmd>" --base-url <url> [flags]
+```
+
+- `--profile <name>`: a saved run profile (flags given here win)
+- `--registry, --repo, --designc`: folders (designc: or FACTORY_DESIGNC_DIR)
+- `--start "<cmd>"`: command that starts the app (repeatable)
+- --base-url <url>, --api-base-url <url>, --start-timeout <s>
+- --feature <id>|all, --journey <id>, --item W-1, --adapter web|fixture:<file>, --param name=value, --out <dir>
+- `--handover <dir>`: read the journeys from a frozen handover
+
+Example:
+
+```bash
+factory-s2 features --profile myapp --feature all
+```
+
+Exit codes: 0 pass, 1 fail, 3 could not run, 2 error.
+
+Starts the app itself (refuses a URL that is already served), runs each feature journey through designc with `--allow-writes` (safe because the Factory started the app), reads back its effect and records one `feature_result` per feature at HEAD. Signed-in apps: a profile with an auth file and scope fetches the token itself; by hand, set `FACTORY_FEATURES_TOKEN` just before the run. An unexpected 401 or 403 on the effect is `could_not_run`. See [setup.md](setup.md#run-profiles-for-features) and [parity-runbook.md](parity-runbook.md).
+
+## Run
+
+### `run`
+
+Build a frozen handover: plan, teams, verify, merge.
+
+```
+factory-s2 run --handover <h.json | handover dir> --repo <dir> [--registry <dir>] [--base main] [--run-id <id>] [--github | --azdo] [flags]
+```
+
+- `--handover <path>`: the frozen handover (a designc handover folder or its json)
+- `--repo <dir>`: the code repo (a worktree is made per run)
+- `--registry <dir>`: the registry checkout (approvals and status)
+- `--base <branch>`: branch to merge into (default main)
+- `--run-id <id>`: name the run; the same id resumes a run that stopped at a checkpoint or was parked
+- `--github | --azdo`: open and merge PRs on that host (with FACTORY_CODE_PRS=host)
+- `--registry-pr <url> --registry-commit <sha>`: give a change handover's approved registry PR by hand, when the ledger row is not available
+- `--since <run id>`: the previous run this one follows
+- `--repair <run id> [--diagnose]`: fix an integration_failed run (at most FACTORY_MAX_FIX_ROUNDS rounds)
+- `--reference key=path`: bind a read-only reference (repeatable)
+- `--allow-stale-handover`: run a handover although the registry holds a newer one for the same item (warns)
+
+Example:
+
+```bash
+factory-s2 run --handover ../registry/handovers/fares-v3 --repo . --registry ../registry --run-id first
+```
+
+Exit codes: 0 merged / auto_merge_enabled / ready_for_review, 3 parked or checkpoint, 1 anything else, 4 refused (budget), 2 usage error.
+
+A new run opens a worktree and branch, plans, builds, verifies and ends with a PR or a stop. Every exit path writes `.factory/runs/<id>/result.json`. When a run ends parked, at a checkpoint or failed, it prints `To see why: factory-s2 explain <id>`. To resume a parked or checkpointed run, give the same `--run-id`. A run that crashed or was killed before it ended may have no `run_ended` row, so `explain` can say little (see [Debug](#debug)). More: [running.md](running.md).
+
+### `rerun`
+
+Run one task k times, fresh each time. No merge.
+
+```
+factory-s2 rerun --handover <h.json | dir> --plan <plan.json> --task T-001 [--k 3] --repo <dir> [--registry <dir>] [--base main]
+```
+
+- `--task <id>`: the task
+- `--k <n>`: attempts (default 3)
+- `--plan <file>`: the plan
+
+Example:
+
+```bash
+factory-s2 rerun --handover h.json --plan plan.json --task T-001 --k 3 --repo .
+```
+
+Exit codes: 0.
+
+Does not merge and does not touch the registry. See [running.md](running.md#reruns).
+
+### `close`
+
+Record that a person merged a review-mode run's PR, so the registry closes the handover.
+
+```
+factory-s2 close --repo <dir> --run-id <id> [--registry <dir>] [--by <you>] [--base main] [--github | --azdo]
+```
+
+- `--run-id <id>`: the run whose PR was merged
+- `--by <you>`: who merged
+- `--github | --azdo`: confirm the merge on that host
+
+Example:
+
+```bash
+factory-s2 close --repo . --run-id first --registry ../registry --github
+```
+
+Exit codes: 0 merge recorded, 1 otherwise.
+
+For review-mode runs: you merge the PR yourself, then run `close`. The Factory re-checks the merged commit and closes the handover in the registry. See [running.md](running.md#review-close-and-merge).
+
+### `verify`
+
+Record a manual check for a task, so the run can reach the merge.
+
+```
+factory-s2 verify --repo <dir> --run-id <id> --check "T-001: <check name>" --by <you> [--outcome done|deferred] [--note "why"]
+```
+
+- `--check "<task>: <name>"`: the check
+- `--by <you>`: who did it (Tiered: an approver)
+- `--outcome done|deferred`: (deferred needs --note)
+- --note "why"
+
+Example:
+
+```bash
+factory-s2 verify --repo . --run-id first --check "T-001: login" --by me
+```
+
+Exit codes: 0 recorded, 1 refused.
+
+For a task whose check needs a person. Then run `factory-s2 run ... --run-id <id>` again to reach the merge.
+
+### `preview`
+
+Render a screen's spec with the app's library in the runner image.
+
+```
+factory-s2 preview --registry <dir> --screen <screen> --repo <app> [--designc <dir>]
+```
+
+- --screen <name>
+- `--repo <app>`: the app
+- `--designc <dir>`: or FACTORY_DESIGNC_DIR
+
+Example:
+
+```bash
+factory-s2 preview --registry ../registry --screen login --repo .
+```
+
+Exit codes: 0 rendered, 3 could not run, 2 error.
+
+Renders in the runner image from a scratch worktree at HEAD (`FACTORY_UI_PREVIEW_CMD`) into `<registry>/ui/previews/<screen>/` and appends `ui_preview_rendered`. Needs the sandbox. See [ui-contract-verify.md](ui-contract-verify.md).
+
+### `replay`
+
+Replay a recorded legacy scenario against the page in a scratch copy of the repo.
+
+```
+factory-s2 replay --registry <dir> --scenario <id> [--repo <dir>]
+```
+
+- --scenario <id>
+- --registry <dir>
+- `--repo <dir>`: (default .)
+
+Example:
+
+```bash
+factory-s2 replay --registry ../registry --scenario S-1
+```
+
+Exit codes: 0 served from the HAR, 1 the page asked for a request the HAR lacks, 3 could not run, 2 error.
+
+Renders the scenario's screen in the runner image against `parity/har/<id>-legacy.har` served as MSW handlers (scratch worktree at HEAD, `FACTORY_UI_CMD`, no ledger row). Needs the sandbox. See [ui-contract-verify.md](ui-contract-verify.md).
+
+## Debug
+
+### `explain`
+
+Why a run ended the way it did, and what to do next. Read-only.
+
+```
+factory-s2 explain [run-id] [--repo <dir>] [--json] [--save]
+```
+
+- `run-id`: the run (default: the latest run in the repo)
+- `--repo <dir>`: (default .)
+- `--json`: machine-readable output
+- `--save`: write explain.md into the run folder
+
+Example:
+
+```bash
+factory-s2 explain first --repo .
+```
+
+Exit codes: 0 explained, 1 no runs or no ledger rows.
+
+Reads the ledger and the run folder; no model, no network, no container. The cause is one of: `in_progress`, `none`, `drift`, `setup`, `plan_preflight`, `codegen_failed`, `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress`, `tests_failed`, `needs_decision`, `review_open`, `cancelled`, `unknown`, and it says where to fix it (design, setup, code, factory). If the run has no `run_ended` row (a crash or a kill), it says the run "has not ended" and has little else to report. Some causes say to start again with a new run id, because the same id does not retry an abandoned task; others say to re-run with `--run-id <id>` to resume.
+
+### `qa`
+
+Follow-up QA: measure the run's protected tests again, with no author.
+
+```
+factory-s2 qa --repo <dir> --run-id <id> [--registry <dir>] [--base main]
+```
+
+- --run-id <id>
+
+Example:
+
+```bash
+factory-s2 qa --repo . --run-id first
+```
+
+Exit codes: 0 clean, 1 findings or no tests, 3 timed out.
+
+No author is involved: the run's protected tests are measured again.
+
+### `repro`
+
+Turn a bug report into reproduction steps. Makes a model call (paid).
+
+```
+factory-s2 repro --repo <dir> --summary "..." [--run-id <id>] [--branch <b>] [--registry <dir>] [--base main]
+```
+
+- `--summary "..."`: the bug
+- `--run-id <id>`: a run to learn from
+- --branch <b>
+
+Example:
+
+```bash
+factory-s2 repro --repo . --summary "login button does nothing"
+```
+
+Exit codes: 0, 1 no steps.
+
+Paid: one model call.
+
+### `ci-report`
+
+Blame a CI failure after a run on the tasks that own the failing files.
+
+```
+factory-s2 ci-report --repo <dir> --run-id <id> --check "<CI check>" --log <file | -> [--file a.cs,b.cs | --task T-001] [--commit sha]
+```
+
+- `--log <file | ->`: the CI log (- reads stdin)
+- `--file a.cs,b.cs | --task T-001`: narrow the blame
+- --commit <sha>
+- then: factory-s2 run --repair <run id>
+
+Example:
+
+```bash
+factory-s2 ci-report --repo . --run-id first --check build --log ci.log
+```
+
+Exit codes: 0 recorded, 1 refused.
+
+Writes one `ci_failed` ledger row per blamed task. Then `factory-s2 run --handover <h> --repo . --repair <run id>` re-runs only those tasks. See [running.md](running.md#ci-for-heavy-suites-then-a-bug-fix-run).
+
+### `mutation-full`
+
+Whole-solution Stryker.NET run on a merged run's commit. Report only.
+
+```
+factory-s2 mutation-full --repo <dir> --run-id <id> [--registry <dir>] [--base main]
+```
+
+- `--run-id <id>`: must be a closed (merged) run
+
+Example:
+
+```bash
+factory-s2 mutation-full --repo . --run-id first
+```
+
+Exit codes: 0, 1 refused (run not closed).
+
+Report only. Writes a `mutation_full` row. The time limit is `FACTORY_MUTATION_FULL_TIMEOUT_MIN` (default 120). Refused before `close` recorded the merge.
+
+### `ux-review`
+
+Take screenshots of the app for a handover and optionally have a model score them. Needs FACTORY_SCREENSHOT_CMD.
+
+```
+factory-s2 ux-review --repo <dir> --handover <dir> --run-id <id> [--judge ...] [--item ...] [--registry <dir>] [--threshold n]
+```
+
+- `--judge`: also score the shots with a model (paid, opt-in)
+- `--item <id> --registry <dir>`: record an item_judge row for that item
+- `--threshold <n>`: pass mark (default 3.5)
+- `--judge-name <name>`: who is recorded as judge (default ux)
+
+Example:
+
+```bash
+factory-s2 ux-review --repo . --handover h --run-id first
+```
+
+Exit codes: 0, 1 no screenshots or FACTORY_SCREENSHOT_CMD unset.
+
+Opt-in `--judge` is paid. The judge's mean score becomes an `item_judge` row, a gradient that never decides Done.
+
+### `compare-browser`
+
+Compare browser runs of the same app.
+
+```
+factory-s2 compare-browser --repo <dir> --runs <ids>
+```
+
+- `--runs <ids>`: the runs to compare
+
+Example:
+
+```bash
+factory-s2 compare-browser --repo . --runs a,b
+```
+
+Exit codes: 0.
+
+Compares the CLI browser tool against the MCP one, from the acting turns in each run's ledger.
+
+## Track work
+
+### `digest`
+
+What needs a person, what failed a gate, what is done, what waits.
+
+```
+factory-s2 digest --registry <dir> [--repo <dir>] [--base main] [--last-look <epoch ms>] [--wip 3] [--notify-state <file>]
+```
+
+- `--wip <n>`: work-in-progress limit
+- `--last-look <epoch ms>`: what changed since
+- `--notify-state <file>`: print NOTIFY only for new rows
+
+Example:
+
+```bash
+factory-s2 digest --registry ../registry
+```
+
+Exit codes: 0, 1 failed rows or problems.
+
+Rows are Needs decision, Failed a gate, Done and Waiting.
+
+### `pull-plan`
+
+What the scheduler would pull now and why the rest waits. Pulls nothing.
+
+```
+factory-s2 pull-plan --registry <dir> [--repo <dir>] [--base main] [--wip 3]
+```
+
+- --wip <n>
+
+Example:
+
+```bash
+factory-s2 pull-plan --registry ../registry
+```
+
+Exit codes: 0.
+
+Read-only.
+
+### `metrics`
+
+Throughput, lead time, human wait, deferrals, re-check rate, escapes.
+
+```
+factory-s2 metrics --registry <dir> [--repo <dir>] [--base main]
+```
+
+Example:
+
+```bash
+factory-s2 metrics --registry ../registry
+```
+
+Exit codes: 0.
+
+Read-only.
+
+### `budget`
+
+Per-item token spend against the budget in .factory/policy.yaml.
+
+```
+factory-s2 budget --repo <dir> [--registry <dir>] [--no-report]
+```
+
+- `--no-report`: do not write item_budget rows
+
+Example:
+
+```bash
+factory-s2 budget --repo .
+```
+
+Exit codes: 0, 2 an item is over budget (run then refuses it, exit 4).
+
+Writes `item_budget` rows unless `--no-report`. A new `run` for an exceeded item is refused (exit 4).
+
+### `budget-import`
+
+Import prices and spend from a CSV or JSON file.
+
+```
+factory-s2 budget-import --repo <dir> [--prices <file>] [--spend <file>]
+```
+
+- `--prices <file>`: effective-dated prices
+- `--spend <file>`: spend
+
+Example:
+
+```bash
+factory-s2 budget-import --repo . --prices prices.csv
+```
+
+Exit codes: 0.
+
+CSV or JSON, schema `schemas/budget-import.schema.json`. Effective-dated prices replace the catalog placeholders; spend feeds `budget.userMonthlyCost`.
+
+### `router-stats`
+
+What the run ledgers taught the model router, per model, role and size.
+
+```
+factory-s2 router-stats --repo <dir> [--role implementer] [--json]
+```
+
+- --role <name>
+- --json
+
+Example:
+
+```bash
+factory-s2 router-stats --repo . --role implementer
+```
+
+Exit codes: 0.
+
+Successes, failures, mean tokens and cost per success (catalog prices) per model, role and size.
+
+### `jira-mirror`
+
+One-way ledger to Jira plan. Drift is flagged, never overwritten.
+
+```
+factory-s2 jira-mirror --registry <dir> [--snapshot jira.json] [--state <file>] [--apply [--comment] | --applied] [--no-flag]
+```
+
+- `--snapshot <file>`: Jira state
+- `--apply [--comment]`: make the moves (needs JIRA_URL and JIRA_TOKEN)
+- `--applied`: show what was applied
+- `--no-flag`: do not flag drift
+
+Example:
+
+```bash
+factory-s2 jira-mirror --registry ../registry --snapshot jira.json
+```
+
+Exit codes: 0, 2 drift, 1 no snapshot / no JIRA settings / failed moves.
+
+One-way: the ledger to a Jira plan. Drift is flagged, never overwritten. `--comment` (with `--apply`) posts gate evidence as a comment; Jira Cloud only. See [running.md](running.md#jira-mirror).
+
+### `intake`
+
+Close a bug as an escape row (what the gates missed).
+
+```
+factory-s2 intake --registry <dir> --id BUG-1 --summary "..." --spec <file> --origin spec_gap|design_error|translation_error|gate_gap --ref <req|decision|task|gate> --gate "<gate>" [--strengthens <gate>] [--caught-by pipeline|scenario]
+```
+
+- --origin <kind>
+- --ref <what>
+- --gate "<new or strengthened gate>"
+- `--caught-by pipeline|scenario`: (a scenario escape is always spec_gap)
+
+Example:
+
+```bash
+factory-s2 intake --registry ../registry --id BUG-1 --summary "bad total" --spec tests/acceptance/x/AC-1.spec.ts --origin spec_gap --ref decision --gate "total check"
+```
+
+Exit codes: 0, 1 refused.
+
+A scenario escape is always `spec_gap`.
+
+## Rarely used
+
+### `dispatch`
+
+Print the teams and waves of a plan. No agents, no git.
+
+```
+factory-s2 dispatch --handover <h.json> --plan <plan.json>
+```
+
+- --handover <file>
+- --plan <file>
+
+Example:
+
+```bash
+factory-s2 dispatch --handover h.json --plan plan.json
+```
+
+Exit codes: 0, 1 invalid.
+
+Prints the teams and waves, for example `wave 0: team-T-001 [T-001, T-004]`.
+
+### `parity`
+
+Record the next side of a legacy parity scenario at the clean HEAD.
+
+```
+factory-s2 parity --registry <dir> --item W-1 [--repo <dir>] [--designc <dir>] [--base-url <url>] [--adapter web|fixture:<file>]
+```
+
+- --item <id>
+- `--base-url <url>`: the new app
+
+Example:
+
+```bash
+factory-s2 parity --registry ../registry --item W-1
+```
+
+Exit codes: 0 pass, 1 fail, 3 could not run, 2 error.
+
+Runs designc's recorder against the next side at the clean HEAD, appends `parity_result`, then runs `parity-decisions`. Work-VM runbook: [parity-runbook.md](parity-runbook.md).
+
+### `parity-decisions`
+
+Raise one open decision per scenario whose latest parity result failed.
+
+```
+factory-s2 parity-decisions --registry <dir>
+```
+
+Example:
+
+```bash
+factory-s2 parity-decisions --registry ../registry
+```
+
+Exit codes: 0 none raised, 2 raised.
+
+One open A/B decision (build like legacy, or ask the product owner) per failed scenario.
+
+### `gate-shadow`
+
+Compare the QA gate's Jira policy with recorded decisions. Enforces nothing.
+
+```
+factory-s2 gate-shadow --cases <cases.json> [--repo <dir>]
+```
+
+- --cases <file>
+
+Example:
+
+```bash
+factory-s2 gate-shadow --cases cases.json
+```
+
+Exit codes: 0, 2 disagreement.
+
+Logs what the QA gate's `jira.transition` policy would allow or deny, and lists where it disagrees with the kit.
