@@ -62,6 +62,13 @@ public static class Doctor
         }
         catch (ArgumentException e) { Problem(e.Message, $"factory-s2 config set {CodePrs.Name} host"); }
 
+        var commandsSource = ctx.Env.TryGetValue(CommandList.Name, out var cme) && cme.Length > 0 ? "env" : file.Env.ContainsKey(CommandList.Name) ? "file" : "default";
+        var commands = Get(CommandList.Name);
+        if (CommandList.NodeOnlyButDotnetList(ctx.RepoDir, commands))
+            Note($"warning: {CommandList.Name} is {(commands.Length == 0 ? CommandList.DotnetDefault + " (default)" : commands)} (from {commandsSource}) but {ctx.RepoDir} is a Node repo (package.json, no .sln/.csproj), so agents cannot run its tests. "
+                + $"Fix: factory-s2 config set {CommandList.Name} \"{CommandList.NodeSuggestion}\"   (or: factory-s2 setup --section commands)");
+        else Ok($"commands the agent may run: {(commands.Length == 0 ? CommandList.DotnetDefault : commands)} ({CommandList.Name}, from {commandsSource})");
+
         var vertex = !unconfigured && new[] { "FACTORY_PROVIDER", "FACTORY_REVIEWER_PROVIDER" }.Any(n => Get(n) == "vertex");
         if (vertex)
         {
