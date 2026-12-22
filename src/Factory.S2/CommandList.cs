@@ -15,10 +15,20 @@ public static class CommandList
     public static (bool Node, bool Dotnet) Detect(string repoDir)
     {
         if (!Directory.Exists(repoDir)) return (false, false);
+        // A folder this user cannot read (seen when run in /tmp) counts as having no match; detection goes on with the readable ones.
+        static bool Any(Func<IEnumerable<string>> list)
+        {
+            try { return list().Any(); }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return false; }
+        }
+        IEnumerable<string> Subfolders()
+        {
+            try { return [.. Directory.EnumerateDirectories(repoDir).Where(d => !Path.GetFileName(d).StartsWith('.') && Path.GetFileName(d) != "node_modules")]; }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return []; }
+        }
         bool Has(string pattern) =>
-            Directory.EnumerateFiles(repoDir, pattern).Any()
-            || Directory.EnumerateDirectories(repoDir).Where(d => !Path.GetFileName(d).StartsWith('.') && Path.GetFileName(d) != "node_modules")
-                .Any(d => Directory.EnumerateFiles(d, pattern).Any());
+            Any(() => Directory.EnumerateFiles(repoDir, pattern))
+            || Subfolders().Any(d => Any(() => Directory.EnumerateFiles(d, pattern)));
         return (File.Exists(Path.Combine(repoDir, "package.json")),
                 Has("*.sln") || Has("*.slnx") || Has("*.csproj"));
     }
