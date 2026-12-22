@@ -112,6 +112,7 @@ public sealed class DockerSandbox : ICommandSandbox
                     }
                 }
             }
+            if (sandbox.Restore is { } restored) Factory.Harness.Telemetry.FactoryTelemetry.RecordFinishedCheck("restore", "restore", restored);
             return sandbox;
         }
         catch

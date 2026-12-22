@@ -31,7 +31,7 @@ public static class CliHelp
              "set <NAME> <value>   write one setting; a secret is refused",
              "unset <NAME>   remove one setting from the file", "--profile <name>   show a saved run profile"],
             "factory-s2 config set FACTORY_SANDBOX docker", "0 ok, 2 usage error"),
-        C("doctor", "Set up", "Check the settings and the tools a run needs. One line per problem, with the fix.",
+        C("doctor", "Set up", "Check the settings, the tools a run needs and, if configured, the tracing connection. One line per problem, with the fix.",
             "factory-s2 doctor", [], "factory-s2 doctor", "0 all fine, 1 problems found"),
         C("check", "Set up", "Everything `run` would refuse a handover for, before any run. No model call.",
             "factory-s2 check <handover dir | handover.json> [--registry <dir>] [--repo <dir>] [--reference key=path]... [--json]\n       factory-s2 check --elements e.json --handover-yaml h.yaml",

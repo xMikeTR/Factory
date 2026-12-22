@@ -52,7 +52,7 @@ public sealed class SandboxCodeGenerator(ISandboxFactory sandboxes) : ICodeGener
             }
             foreach (var command in commands)
             {
-                var run = await sandbox.RunAsync(command, workDir, CommandLimit, NoEnv, ct);
+                var run = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("codegen", "codegen", () => sandbox.RunAsync(command, workDir, CommandLimit, NoEnv, ct));
                 if (!run.Succeeded) return new CodegenRun("failed", $"{command}\nexit {run.ExitCode}{(run.TimedOut ? " (timed out)" : "")}\n{run.Tail(2000)}", commands);
             }
         }

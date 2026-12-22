@@ -53,7 +53,7 @@ public sealed partial class VerifyRunner
 
         var line = TestPlan.shellLine(FList(green));
         await using var sandbox = await sandboxes.ForTeamAsync(teamId, worktree, ct);
-        var r = await sandbox.RunAsync(line, worktree, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct);
+        var r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p", () => sandbox.RunAsync(line, worktree, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
         var outcome = r.TimedOut ? "timed_out" : r.ExitCode == 0 ? "passed" : "failed";
         await Row(outcome, line, r.TimedOut ? 124 : r.ExitCode, 0, red.Count == 0 ? null : red);
         if (outcome == "passed") return null;
@@ -79,7 +79,7 @@ public sealed partial class VerifyRunner
             await using var sandbox = await sandboxes.ForTeamAsync($"{teamId}-p2p-baseline", checkout.Path, ct);
             foreach (var c in missing)
             {
-                var r = await sandbox.RunAsync(c, checkout.Path, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct);
+                var r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p baseline", () => sandbox.RunAsync(c, checkout.Path, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
                 var exit = r.TimedOut ? 124 : r.ExitCode;
                 known[Sha(c)] = exit;
                 await ledger.AppendAsync(new LedgerEvent(runId, "S2", "p2p_baseline", LedgerKinds.Verify, TeamId: teamId,
@@ -108,7 +108,7 @@ public sealed partial class VerifyRunner
         if (!owning.IsEmpty)
         {
             await using var sandbox = await sandboxes.ForTeamAsync($"{teamId}-p2p-affected", worktree, ct);
-            var r = await sandbox.RunAsync(Affected.dotnetCommand(owning), worktree, TimeSpan.FromMinutes(5), new Dictionary<string, string>(), ct);
+            var r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "affected tests", () => sandbox.RunAsync(Affected.dotnetCommand(owning), worktree, TimeSpan.FromMinutes(5), new Dictionary<string, string>(), ct));
             var parsed = Affected.parseDotnet(r.TimedOut ? 124 : r.ExitCode, r.Output);
             if (parsed.IsError) reason = r.ExitCode == 127 ? "dotnet-affected is not installed" : parsed.ErrorValue;
             else
