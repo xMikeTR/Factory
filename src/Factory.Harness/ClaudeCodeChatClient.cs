@@ -19,10 +19,15 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
         "{\"tool_calls\":[{\"name\":\"<tool>\",\"arguments\":{...}}]}. You will get the results in the next message. " +
         "Keep working through tool calls until the task is done: a reply without a tool call ends your turn, and nothing you say in prose does the work. " +
         "If one of the tools is how you declare you are finished (declare_done, submit_plan, submit_approach and the like), finish by calling it, not by saying so. " +
+        "Use only that JSON form, also for the finishing tool: never XML tags such as <invoke>. " +
         "Answer in plain text only when no tools are offered or your instructions ask for a text answer. Never invent tool results.";
 
     /// ChatResponse.AdditionalProperties key set on a reply that looks like a tool call cut off before its end (the output limit).
     public const string TruncatedKey = "claude_code.truncated";
+
+    /// ChatResponse.AdditionalProperties key (value: the first reply's text) set when the model's first reply looked like a tool call but could not be read,
+    /// so the client asked once more. The ledger wrapper writes it as a model_text row with outcome "unreadable".
+    public const string UnreadableKey = "claude_code.unreadable_reply";
 
     private readonly Func<IReadOnlyList<string>, string, CancellationToken, Task<string>> _run = run ?? ((args, stdin, ct) => RunProcess(command, args, stdin, ct));
     private int _seq;
@@ -30,6 +35,28 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         var tools = (options?.Tools ?? []).OfType<AIFunctionDeclaration>().ToList();
+        var history = messages.ToList();
+        var (response, reply) = await CallOnceAsync(history, options, tools, cancellationToken);
+        if (tools.Count == 0 || HasCalls(response) || response.AdditionalProperties?.ContainsKey(TruncatedKey) == true || !LooksUnreadable(reply, tools)) return response;
+
+        // The reply tried to call a tool and could not be read: one corrective retry, then whatever comes back stands.
+        history.Add(new ChatMessage(ChatRole.Assistant, reply));
+        history.Add(new ChatMessage(ChatRole.User, "Your last reply could not be read as a tool call, so nothing was run. Reply again with ONLY this JSON and nothing else: " +
+            "{\"tool_calls\":[{\"name\":\"<tool>\",\"arguments\":{...}}]}. Use only these tool names: " + string.Join(", ", tools.Select(t => t.Name)) + ". Do not use XML tags such as <invoke>, also for the finishing tool."));
+        var (second, _) = await CallOnceAsync(history, options, tools, cancellationToken);
+        if (response.Usage is { } first)
+        {
+            if (second.Usage is { } u) first.Add(u);
+            second.Usage = first;
+        }
+        (second.AdditionalProperties ??= new AdditionalPropertiesDictionary())[UnreadableKey] = reply;
+        return second;
+    }
+
+    private static bool HasCalls(ChatResponse r) => r.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Any();
+
+    private async Task<(ChatResponse Response, string Reply)> CallOnceAsync(IReadOnlyList<ChatMessage> messages, ChatOptions? options, IReadOnlyList<AIFunctionDeclaration> tools, CancellationToken cancellationToken)
+    {
         var (system, transcript) = ToPrompt(options?.Instructions, messages, tools);
         var args = new List<string> { "-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--safe-mode" };
         var m = options?.ModelId ?? model;
@@ -61,7 +88,7 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
                 CachedInputTokenCount = In("cache_read_input_tokens"),
                 AdditionalCounts = new AdditionalPropertiesDictionary<long> { [TurnUsage.CacheWriteCount] = In("cache_creation_input_tokens") } };
         }
-        return response;
+        return (response, reply);
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
@@ -125,13 +152,15 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
             }
             if (list.Count > 0) return list;
         }
+        if (tools.Count > 0 && ClaudeCodeXmlCalls.Parse(text, tools) is { Kind: ClaudeCodeXmlCalls.Kind.Calls } xml)
+            return xml.Calls.Select((c, n) => (AIContent)new FunctionCallContent($"call_cc{seq}_{n}", c.Name, c.Args)).ToList();
         return [new TextContent(text)];
     }
 
     /// True when the text starts a tool_calls object that never closes: the reply was cut off, not prose.
     public static bool LooksCutOff(string text)
     {
-        var cut = false;
+        var cut = ClaudeCodeXmlCalls.Parse(text, null) is { Kind: ClaudeCodeXmlCalls.Kind.CutOff };
         foreach (var i in CallStarts(text))
         {
             if (Close(text, i) >= 0) return false;
@@ -139,6 +168,11 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
         }
         return cut;
     }
+
+    /// True when a reply that gave no usable call still tried to make one: a {"tool_calls"..} object that is not readable or names no offered tool,
+    /// or XML-style calls that are malformed, name an unknown tool or sit in the middle of prose. Calls quoted inside a ``` fence and plain prose are not attempts.
+    public static bool LooksUnreadable(string text, IReadOnlyList<AIFunctionDeclaration> tools) =>
+        !LooksCutOff(text) && (CallStarts(text).Any() || ClaudeCodeXmlCalls.Parse(text, tools) is { Kind: ClaudeCodeXmlCalls.Kind.Unreadable });
 
     /// The first {"tool_calls":[..]} object anywhere in the text (bare, after prose, or inside a ```json fence).
     /// Only a '{' directly followed by the "tool_calls" key is tried, so prose braces and stray quotes before it
