@@ -32,9 +32,19 @@ public interface IApprovalComments
     Task MergeAsync(string url, string headSha, CancellationToken ct);
 }
 
+/// What a PR host says about a PR's life: `State` is open | merged | closed (completed | abandoned on Azure DevOps), `AutoMerge` is
+/// true while host auto-merge (GitHub) or auto-complete (Azure DevOps) is set on it.
+public sealed record PullRequestLifecycle(string State, bool AutoMerge);
+
+/// A PR host that can say whether a PR is still open for a person's approval, or was merged, closed or handed to auto-merge.
+public interface IPullRequestLifecycle
+{
+    Task<PullRequestLifecycle> LifecycleAsync(string url, CancellationToken ct);
+}
+
 /// GitHub via the gh CLI, authenticated as the operator. Who may approve is the policy's
 /// allow-list (Merge.approvals), never "whoever commented".
-public sealed class GhCliPullRequests(string repoPath, string gh = "gh") : IPullRequests, IApprovalComments, IMergedPullRequests, IPullRequestState
+public sealed class GhCliPullRequests(string repoPath, string gh = "gh") : IPullRequests, IApprovalComments, IMergedPullRequests, IPullRequestState, IPullRequestLifecycle
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
@@ -57,6 +67,19 @@ public sealed class GhCliPullRequests(string repoPath, string gh = "gh") : IPull
 
     public async Task<bool> IsCompletedAsync(string url, CancellationToken ct) =>
         await Gh(ct, "pr", "view", url, "--json", "state", "--jq", ".state") == "MERGED";
+
+    public async Task<PullRequestLifecycle> LifecycleAsync(string url, CancellationToken ct) =>
+        ParseLifecycle(await Gh(ct, "pr", "view", url, "--json", "state,autoMergeRequest"));
+
+    /// `{"state":"OPEN|CLOSED|MERGED","autoMergeRequest":null|{...}}`.
+    public static PullRequestLifecycle ParseLifecycle(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var r = doc.RootElement;
+        var state = r.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString()!.ToLowerInvariant() : "open";
+        var auto = r.TryGetProperty("autoMergeRequest", out var a) && a.ValueKind == JsonValueKind.Object;
+        return new(state is "merged" or "closed" ? state : "open", auto);
+    }
 
     public async Task<string?> MergedPullRequestAsync(string head, CancellationToken ct)
     {
@@ -94,7 +117,7 @@ public sealed class GhCliPullRequests(string repoPath, string gh = "gh") : IPull
 /// Azure DevOps Repos via the az CLI (azure-devops extension), signed in as the operator. The organisation,
 /// project and repository come from the repo's origin remote (az's --detect), so nothing about them is configured.
 /// Approval is the branch policy (required reviewers, reset votes on push) at the head the Factory built, never comments or a Factory allow-list.
-public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPullRequests, IMergedPullRequests, IApprovalComments, IPolicyApprovals, IPullRequestState
+public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPullRequests, IMergedPullRequests, IApprovalComments, IPolicyApprovals, IPullRequestState, IPullRequestLifecycle
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
 
@@ -127,6 +150,19 @@ public sealed class AzCliPullRequests(string repoPath, string az = "az") : IPull
     public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
 
     public async Task<string> HeadAsync(string url, CancellationToken ct) => (await ShowAsync(url, ct)).Head;
+
+    public async Task<PullRequestLifecycle> LifecycleAsync(string url, CancellationToken ct) =>
+        ParseLifecycle(await Az(ct, "repos", "pr", "show", "--id", IdOf(url), "-o", "json"));
+
+    /// `{"status":"active|abandoned|completed","autoCompleteSetBy":{...}|absent}`.
+    public static PullRequestLifecycle ParseLifecycle(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var r = doc.RootElement;
+        var status = r.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString()!.ToLowerInvariant() : "active";
+        var auto = r.TryGetProperty("autoCompleteSetBy", out var a) && a.ValueKind == JsonValueKind.Object;
+        return new(status switch { "completed" => "merged", "abandoned" => "closed", _ => "open" }, auto);
+    }
 
     public async Task<bool> IsCompletedAsync(string url, CancellationToken ct) =>
         await Az(ct, "repos", "pr", "show", "--id", IdOf(url), "--query", "status", "-o", "tsv") == "completed";

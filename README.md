@@ -175,7 +175,12 @@ A change handover directory (`handover.yaml` names a `change`) builds only from 
 as a registry PR and its `change_sent` row names the PR and the pushed commit S. Before the run starts the Factory asks the PR host
 (`--azdo` or `--github`, bound to the registry repo) whether S is still the PR head and the PR is approved at S (Azure DevOps: the
 branch policies; GitHub: an `/approve <sha>` from `Merge.approvals`). It refuses with `registry_not_pushed`, `registry_head_moved`
-(naming both commits) or `registry_not_approved`. The handover and the P/UI files are then read from a detached worktree of the
+(naming both commits) or `registry_not_approved`. It also refuses a registry PR that is already merged or completed
+(`registry_pr_merged`), closed or abandoned (`registry_pr_closed`) or has auto-merge (GitHub) / auto-complete (Azure DevOps) set
+(`registry_pr_auto_merge`): the PR is for a person to approve, and the Factory completes it itself after the build. At run start and on
+`--run-id` resume the PR is asked; a registry PR the Factory merged itself (the run's ledger has its `merged` row for that PR, or a
+`code_merged` row, so the paired merge owns the PR) is not refused, so resuming or re-running that run works as before. The refusal says
+what to do next. The handover and the P/UI files are then read from a detached worktree of the
 registry at S under `.factory/runs/<id>/registry-at-commit`, and S and the PR are recorded in `registry.json` there and in the run
 ledger (`registry_approved`). `--registry-pr <url> --registry-commit <sha>` give them by hand when the ledger row is not available.
 A change sent before registry PRs (a `merge_commit`, no `pr`) and single-item handovers run as before.

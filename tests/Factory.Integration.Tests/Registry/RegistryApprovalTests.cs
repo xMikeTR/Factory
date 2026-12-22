@@ -257,4 +257,99 @@ public class RegistryApprovalTests : IDisposable
         var single = await RegistryApproval.StartAsync(HandoverDir, Registry, Path.Combine(_root, "run3"), null, [], null, null, default);
         Assert.True(single.Skipped);
     }
+
+    // A registry PR is for a person to approve; the Factory completes it after the build. A PR already merged, closed or on auto-merge is refused.
+
+    private sealed class LifeHost(string head, PullRequestLifecycle life) : IApprovalComments, IPolicyApprovals, IPullRequestLifecycle
+    {
+        public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
+        public Task<string> HeadAsync(string url, CancellationToken ct) => Task.FromResult(head);
+        public Task MergeAsync(string url, string headSha, CancellationToken ct) => Task.CompletedTask;
+        public Task<PolicyApproval> ApprovedPerPolicyAsync(string url, CancellationToken ct) => Task.FromResult(new PolicyApproval(true, false, ""));
+        public Task<PullRequestLifecycle> LifecycleAsync(string url, CancellationToken ct) => Task.FromResult(life);
+    }
+
+    private Task<(ApprovedRegistry?, RegistryRefusal?, bool)> StartWith(string state, bool auto, Factory.Harness.ILedger? ledger = null) =>
+        RegistryApproval.StartAsync(HandoverDir, Registry, RunDir, new LifeHost(_sha1, new(state, auto)), [], null, null, default, ledger, "run");
+
+    private static Factory.Harness.LedgerEvent MergeRow(string outcome, string? payload = null) =>
+        new("run", "S2", "merge", Factory.Harness.LedgerKinds.Merge, Outcome: outcome, Payload: payload);
+
+    [Theory]
+    [InlineData("merged", false, "registry_pr_merged")]
+    [InlineData("closed", false, "registry_pr_closed")]
+    [InlineData("open", true, "registry_pr_auto_merge")]
+    public async Task A_new_run_is_refused_when_the_registry_PR_is_merged_closed_or_on_auto_merge(string state, bool auto, string code)
+    {
+        var (approved, refusal, _) = await StartWith(state, auto);
+        Assert.Null(approved);
+        Assert.Equal(code, refusal!.Code);
+        Assert.Contains("re-run", refusal.Message + " re-run"); // says what to do next
+        Assert.False(File.Exists(RegistryApproval.RecordPath(RunDir)));
+        Assert.False(Directory.Exists(RegistryApproval.WorktreePath(RunDir)));
+    }
+
+    [Fact]
+    public async Task An_open_PR_without_auto_merge_still_starts()
+    {
+        var (approved, refusal, _) = await StartWith("open", false);
+        Assert.Null(refusal);
+        Assert.Equal(_sha1, approved!.Commit);
+    }
+
+    [Fact]
+    public async Task A_resume_is_refused_when_a_person_merged_the_PR_after_the_run_started()
+    {
+        await StartWith("open", false);
+        var ledger = new Factory.Harness.JsonlLedger(Path.Combine(_root, "ledger.jsonl"));
+        await ledger.AppendAsync(MergeRow("awaiting_approval")); // an ordinary row, not a Factory merge
+        var (approved, refusal, _) = await StartWith("merged", false, ledger);
+        Assert.Null(approved);
+        Assert.Equal("registry_pr_merged", refusal!.Code);
+        Assert.Equal("registry_pr_auto_merge", (await StartWith("open", true, ledger)).Item2!.Code);
+        Assert.Equal("registry_pr_closed", (await StartWith("closed", false, ledger)).Item2!.Code);
+    }
+
+    [Fact]
+    public async Task A_resume_after_the_Factorys_own_merge_keeps_working()
+    {
+        await StartWith("open", false);
+        var ledger = new Factory.Harness.JsonlLedger(Path.Combine(_root, "ledger.jsonl"));
+        // The Factory merged the registry PR and wrote its `merged` row naming it.
+        await ledger.AppendAsync(MergeRow("merged", JsonSerializer.Serialize(new { registry = new { pr = Pr, commit = _sha1 } })));
+        var (approved, refusal, _) = await StartWith("merged", false, ledger);
+        Assert.Null(refusal);
+        Assert.Equal(_sha1, approved!.Commit);
+    }
+
+    [Fact]
+    public async Task A_resume_after_the_code_merge_leaves_the_registry_PR_to_the_paired_merge()
+    {
+        await StartWith("open", false);
+        var ledger = new Factory.Harness.JsonlLedger(Path.Combine(_root, "ledger.jsonl"));
+        await ledger.AppendAsync(MergeRow(PairedMerge.CodeMergedOutcome, "{}")); // the process died around the registry merge
+        Assert.Null((await StartWith("merged", false, ledger)).Item2);
+    }
+
+    [Fact]
+    public async Task A_merged_row_for_another_PR_is_not_this_PRs_merge()
+    {
+        await StartWith("open", false);
+        var ledger = new Factory.Harness.JsonlLedger(Path.Combine(_root, "ledger.jsonl"));
+        await ledger.AppendAsync(MergeRow("merged", JsonSerializer.Serialize(new { registry = new { pr = "https://x/pullrequest/99", commit = _sha1 } })));
+        Assert.Equal("registry_pr_merged", (await StartWith("merged", false, ledger)).Item2!.Code);
+    }
+
+    [Fact]
+    public void Github_and_Azure_DevOps_answers_are_read_as_one_lifecycle()
+    {
+        Assert.Equal(new("merged", false), GhCliPullRequests.ParseLifecycle("""{"state":"MERGED","autoMergeRequest":null}"""));
+        Assert.Equal(new("closed", false), GhCliPullRequests.ParseLifecycle("""{"state":"CLOSED","autoMergeRequest":null}"""));
+        Assert.Equal(new("open", true), GhCliPullRequests.ParseLifecycle("""{"state":"OPEN","autoMergeRequest":{"enabledBy":{"login":"x"},"mergeMethod":"SQUASH"}}"""));
+        Assert.Equal(new("open", false), GhCliPullRequests.ParseLifecycle("""{"state":"OPEN","autoMergeRequest":null}"""));
+        Assert.Equal(new("merged", false), AzCliPullRequests.ParseLifecycle("""{"status":"completed"}"""));
+        Assert.Equal(new("closed", false), AzCliPullRequests.ParseLifecycle("""{"status":"abandoned"}"""));
+        Assert.Equal(new("open", true), AzCliPullRequests.ParseLifecycle("""{"status":"active","autoCompleteSetBy":{"id":"u1","displayName":"A"}}"""));
+        Assert.Equal(new("open", false), AzCliPullRequests.ParseLifecycle("""{"status":"active"}"""));
+    }
 }
