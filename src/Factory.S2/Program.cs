@@ -25,6 +25,7 @@ using static Factory.S2.ServiceWiring;
 // factory-s2 pull-plan --registry ../registry [--repo .] [--base main] [--wip 3]   what the scheduler would pull now and why the rest waits (nothing is pulled)
 // factory-s2 metrics --registry ../registry [--repo .] [--base main]   S4 work metrics: throughput, lead time, human wait, deferrals, re-check rate, escapes
 // factory-s2 jira-mirror --registry ../registry [--snapshot jira.json] [--state f] [--apply [--comment] | --applied] [--no-flag]   one-way ledger -> Jira plan; drift is flagged, never overwritten
+// factory-s2 explain [run-id] [--repo .] [--json] [--save]   why a run ended the way it did: outcome and where it stopped, the cause, what to do next, a short timeline and the raw files; read-only (no model, no network, no docker); no run id is the latest run in the repo; --json prints the structure the registry run_ended carries as payload.explanation; --save writes explain.md into the run folder
 // factory-s2 budget --repo . [--registry ../registry] [--no-report]   per-item token spend vs .factory/policy.yaml budget:; writes item_budget rows; exit 2 when an item is exceeded; `run` refuses a new run for an exceeded item (exit 4)
 // factory-s2 budget-import --repo . [--prices <file>] [--spend <file>]   vendor-neutral import (CSV or JSON, schemas/budget-import.schema.json): effective-dated prices replace catalog placeholders, spend feeds budget.userMonthlyCost
 // factory-s2 router-stats --repo . [--role implementer] [--json]   what the run ledgers have taught the model router: successes, failures, mean tokens and cost per success (catalog prices) per model, role and size
@@ -136,7 +137,11 @@ try
 
             // result.json in the run folder says how this attempt ended and why, whatever the exit path.
             // An attempt that ended without reaching Finalize (crash, Ctrl+C, workflow error) is ended in the registry too.
-            Task Ended(RunOutcome o) => Factory.Harness.Registry.RunAttempt.EndAsync(ProgressLedger(settings), runId, o.Status, o.Reason, CancellationToken.None);
+            async Task Ended(RunOutcome o)
+            {
+                await Factory.Harness.Registry.RunAttempt.EndAsync(ProgressLedger(settings), runId, o.Status, o.Reason, CancellationToken.None);
+                if (RunOutcome.NeedsExplaining(o.Status)) Console.WriteLine(ExplainCommand.Hint(runId, Required(opts, "repo")));
+            }
             return await RunOutcomeFile.RecordAsync(settings.RunDir(runId), runId, async () =>
             {
             using var cts = new CancellationTokenSource();
@@ -448,6 +453,9 @@ try
             Console.Write(Factory.Harness.Registry.WorkDigestReport.RenderMetrics(m));
             return 0;
         }
+
+        case "explain":
+            return await ExplainCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
 
         case "budget":
         {
@@ -763,7 +771,7 @@ try
         }
 
         default:
-            Console.WriteLine("usage: factory-s2 setup|config|doctor|check|validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
+            Console.WriteLine("usage: factory-s2 setup|config|doctor|check|validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|explain|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
             return 2;
     }
 }
