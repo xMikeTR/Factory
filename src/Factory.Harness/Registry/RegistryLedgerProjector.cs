@@ -34,11 +34,11 @@ public static partial class RegistryLedgerProjector
     private const string Checks = "checks.jsonl";
 
     /// `limits`: the run's task limits; a task's end (and so its cause and trace) is replayed with them, as a resume does.
-    public static IReadOnlyList<RegistryEvent> Project(IReadOnlyList<LedgerEvent> run, HandoverRef handover, Limits limits)
+    public static IReadOnlyList<RegistryEvent> Project(IReadOnlyList<LedgerEvent> run, HandoverRef handover, Limits limits, Func<IReadOnlyList<LedgerEvent>, RunExplanation>? explain = null)
     {
         var rows = new List<(DateTimeOffset Ts, RegistryEvent Row)>();
         var traces = TraceReader.Read(run, limits).ToDictionary(t => t.Task);
-        rows.AddRange(Attempts(run, handover));
+        rows.AddRange(Attempts(run, handover, explain ?? RunExplainer.Explain));
         rows.AddRange(Tasks(run, handover, traces, limits));
         rows.AddRange(Traces(run, traces));
         rows.AddRange(AsBuiltEdges(run));
@@ -273,12 +273,14 @@ public static partial class RegistryLedgerProjector
 
     /// One run_started per attempt and one run_ended per attempt that ended: at Finalize (a Run row with no
     /// task; a task's Run row is a rerun) or without it (RunAborted).
-    private static IEnumerable<(DateTimeOffset, RegistryEvent)> Attempts(IReadOnlyList<LedgerEvent> run, HandoverRef handover)
+    private static IEnumerable<(DateTimeOffset, RegistryEvent)> Attempts(IReadOnlyList<LedgerEvent> run, HandoverRef handover, Func<IReadOnlyList<LedgerEvent>, RunExplanation> explain)
     {
+        var seen = 0;
         LedgerEvent? lastCheckpoint = null; // the checkpoint row is written just before the run ends on it
         string? registryPr = null;          // the registry PR the run builds from, for code_merged
         foreach (var e in run)
         {
+            seen++;
             if (e.Kind == LedgerKinds.Checkpoint) lastCheckpoint = e;
             else if (e.Kind is LedgerKinds.RegistryApproved or LedgerKinds.RegistryReapproved && e.Payload is not null && TryParse(e.Payload) is { } approved)
             {
@@ -337,6 +339,8 @@ public static partial class RegistryLedgerProjector
                 var (status, reason) = RunEnd(s2Status, e.Payload is null ? null : DetailOf(e.Payload));
                 // A parked change run says why as fields, taken from the checkpoint row itself (never from the reason text).
                 var cp = s2Status is "checkpoint" or "checkpoint_drift" && lastCheckpoint?.Payload is not null ? CheckpointOf(lastCheckpoint) : null;
+                // Why it ended, from the rows up to and including this one (a later resume must not change this row's id). Never fails the projection.
+                var explanation = status == "succeeded" ? null : ExplanationOf(run, seen, explain);
                 yield return (e.Ts, Row(Pipeline, "run_ended", e, w =>
                 {
                     w.WriteString("run", e.RunId);
@@ -351,9 +355,20 @@ public static partial class RegistryLedgerProjector
                         if (c.Findings is not null) w.WriteString("findings", c.Findings);
                         w.WriteEndObject();
                     }
+                }, explanation is null ? null : w =>
+                {
+                    w.WritePropertyName("explanation");
+                    w.WriteRawValue(explanation);
                 }));
             }
         }
+    }
+
+    /// The registry form of the run's explanation, or null when it cannot be built: a failure here never costs the run its end row.
+    private static string? ExplanationOf(IReadOnlyList<LedgerEvent> run, int upTo, Func<IReadOnlyList<LedgerEvent>, RunExplanation> explain)
+    {
+        try { return RunExplainer.ForRow(explain([.. run.Take(upTo)])); }
+        catch (Exception) { return null; }
     }
 
     /// The `run` command line the run start row recorded (payload {resume:{args}}), so designc can show the whole resume command. Null on an older row.

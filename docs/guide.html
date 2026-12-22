@@ -171,6 +171,13 @@ dotnet run --project src/Factory.S2 -- run \
 </ol>
 <p class="note">Risk comes from the handover (designc writes it from the Jira labels you mapped). With none, the router uses the highest risk among the task's elements.</p>
 
+<h3>Find out why a run stopped</h3>
+<ol>
+<li>A failed, parked or cancelled run prints <code>To see why: factory-s2 explain &lt;id&gt;</code>.</li>
+<li><code>factory-s2 explain &lt;id&gt; --repo .</code> (or no id for the latest run) prints the outcome, the likely cause, what to do next, a short timeline and the raw file paths. It reads only local files: no model, network or docker.</li>
+<li><code>--save</code> writes <code>explain.md</code> into the run folder; <code>--json</code> prints the same result for tools and agents.</li>
+</ol>
+
 <h3>Make cost count (prices and budget)</h3>
 <ol>
 <li>Export prices and spend from wherever you collect them (a CSV or JSON in the factory's own format, <code>schemas/budget-import.schema.json</code>).</li>

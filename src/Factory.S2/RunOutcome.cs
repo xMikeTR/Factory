@@ -6,6 +6,10 @@ namespace Factory.S2;
 /// How a run ended: a RunFinished status (merged, parked, ...), or refused / no_result from the CLI.
 public sealed record RunOutcome(string Status, string Reason, int ExitCode)
 {
+    /// A run that ended failed, parked or cancelled has a story worth reading (`factory-s2 explain`); a refusal before any run row, or a rejected input, does not.
+    public static bool NeedsExplaining(string status) =>
+        status is not ("merged" or "auto_merge_enabled" or "ready_for_review" or "refused" or "rejected" or "no_result");
+
     /// 0 done, 3 parked for a person (including checkpoints), 1 anything else.
     public static int ExitCodeOf(string status) =>
         status switch { "merged" or "auto_merge_enabled" or "ready_for_review" => 0, "parked" or Checkpoint.Status or Checkpoint.DriftStatus => 3, _ => 1 };
