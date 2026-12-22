@@ -39,7 +39,7 @@ public static class LedgerKinds
     public const string TaskEvent = "task";         // payload = encoded F# TaskEvent; replayed on resume
     public const string Turn = "turn";              // one agent turn: model, tokens, tool calls
     public const string ToolCall = "tool_call";     // allowed or denied by policy
-    public const string ModelText = "model_text";   // outcome no_tool_calls|truncated, payload {chars, reply (first 500 chars), truncated}: a claude-code model call offered tools and answered without calling one. Run ledger only
+    public const string ModelText = "model_text";   // outcome no_tool_calls|truncated|unreadable, payload {chars, reply (first 500 chars), truncated, and for unreadable: retried, recovered}: a claude-code model call offered tools and answered without calling one. Run ledger only
     public const string Route = "route";            // task + payload {role, size, risk, ladder: {tier: modelId}, warnings}: the catalog ladder a (task, role) pair was routed to at run start (FACTORY_ROUTING=catalog). Run ledger only: not in RegistryStreams
     public const string Configurator = "configurator"; // routing decision before a turn: kind, tier, reason
     public const string Verify = "verify";
