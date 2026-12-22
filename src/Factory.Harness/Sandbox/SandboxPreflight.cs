@@ -9,7 +9,7 @@ public sealed record SandboxProblem(string What, IReadOnlyList<string> Fixes)
 
 public static class SandboxPreflight
 {
-    private const string UseLocal = "or run without containers: factory-s2 config set FACTORY_SANDBOX local   (see README, Sandbox)";
+    private const string UseLocal = "or run without containers: factory-s2 config set FACTORY_SANDBOX local   (see docs/sandbox.md)";
 
     /// null when the named sandboxes can start. Only the docker sandbox has a precondition here: a container engine on the PATH. On native Windows
     /// the sandbox runs in the podman machine's VM, which ProblemAsync asks about. `localFallbackOk`: a `local` entry follows, so

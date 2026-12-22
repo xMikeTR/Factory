@@ -160,7 +160,7 @@ module PackageJsonChange =
             | Some _, Some b when norm b = norm a -> Ok()
             | Some _, _ -> Error [ $"{path}: this task changed or added it; .npmrc is HEAD's, because it outranks the login's own settings and could send it to another registry" ]
             | None, Some b when norm b = norm a ->
-                Error [ $"{path}: the repo has its own .npmrc, which the restore does not use; set FACTORY_NPMRC to the path of your npmrc to use its registries (see README, Private npm feed)" ]
+                Error [ $"{path}: the repo has its own .npmrc, which the restore does not use; set FACTORY_NPMRC to the path of your npmrc to use its registries (see docs/sandbox.md, Private npm feed)" ]
             | None, _ -> Error [ $"{path}: the registry is fixed by the factory; .npmrc cannot change" ]
         | Some text ->
             let errors =

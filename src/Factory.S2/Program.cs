@@ -13,35 +13,13 @@ using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
 using static Factory.S2.ServiceWiring;
 
-// factory-s2 setup [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]   the setup wizard: writes ~/.config/factory/factory.json (FACTORY_CONFIG), never a secret, no model call unless you answer yes to the test
-// factory-s2 config show | set <NAME> <value> | unset <NAME>   the config file's FACTORY_* values, with their source (env / file / default)
-// factory-s2 doctor   checks the effective configuration and the tools a run needs; one line per problem with its fix; exit 0 fine, 1 problems; no model call
-// factory-s2 validate --handover h.json --plan plan.json      deterministic, no agents, no git
-// factory-s2 check <handover dir | handover.json> [--registry ../registry] [--repo .] [--reference key=path]... [--json]   everything `run` would refuse the handover for, before any run, from the same functions; no model call; exit 0 ok, 1 errors, 2 usage. Also `check --elements e.json --handover-yaml h.yaml` (a draft: staged in a temp dir). --json prints {"ok","errors":[{"code","element"?,"decision"?,"message","fix"}],"warnings":[...]}
-// factory-s2 dispatch --handover h.json --plan plan.json      prints teams and waves
-// factory-s2 run --handover <h.json | designc handover dir> --repo . [--registry ../registry] [--base main] [--run-id id] [--github | --azdo] [--since <previous run id>] [--repair <integration_failed run id> [--diagnose]]
-// factory-s2 qa --repo . --run-id <id> [--base main]   follow-up QA: the run's protected tests, measured again, no author
-// factory-s2 digest --registry ../registry [--repo .] [--base main] [--last-look <epoch ms>] [--wip 3] [--notify-state <file>: print NOTIFY for new Needs/Failed rows only]   Needs decision / Failed a gate / Done / Waiting
-// factory-s2 pull-plan --registry ../registry [--repo .] [--base main] [--wip 3]   what the scheduler would pull now and why the rest waits (nothing is pulled)
-// factory-s2 metrics --registry ../registry [--repo .] [--base main]   S4 work metrics: throughput, lead time, human wait, deferrals, re-check rate, escapes
-// factory-s2 jira-mirror --registry ../registry [--snapshot jira.json] [--state f] [--apply [--comment] | --applied] [--no-flag]   one-way ledger -> Jira plan; drift is flagged, never overwritten
-// factory-s2 explain [run-id] [--repo .] [--json] [--save]   why a run ended the way it did: outcome and where it stopped, the cause, what to do next, a short timeline and the raw files; read-only (no model, no network, no docker); no run id is the latest run in the repo; --json prints the structure the registry run_ended carries as payload.explanation; --save writes explain.md into the run folder
-// factory-s2 budget --repo . [--registry ../registry] [--no-report]   per-item token spend vs .factory/policy.yaml budget:; writes item_budget rows; exit 2 when an item is exceeded; `run` refuses a new run for an exceeded item (exit 4)
-// factory-s2 budget-import --repo . [--prices <file>] [--spend <file>]   vendor-neutral import (CSV or JSON, schemas/budget-import.schema.json): effective-dated prices replace catalog placeholders, spend feeds budget.userMonthlyCost
-// factory-s2 router-stats --repo . [--role implementer] [--json]   what the run ledgers have taught the model router: successes, failures, mean tokens and cost per success (catalog prices) per model, role and size
-// factory-s2 parity --registry ../registry --item W-1 [--repo .] [--designc <dir>|FACTORY_DESIGNC_DIR] [--base-url <new app>] [--adapter web|fixture:<file>]   designc's recorder on the next side at the clean HEAD (appends parity_result), then parity-decisions; exit 0 pass, 1 fail, 3 could not run, 2 error
-// factory-s2 features [--profile <name>: a saved run profile, see `setup profile`; options given here win] --registry <dir> [--handover <dir>] --repo <dir> --designc <dir>|FACTORY_DESIGNC_DIR --start "<command>" [--start ...] --base-url <url> [--api-base-url <url>] [--start-timeout 60] [--feature <id>|all] [--journey <id>] [--item W-1] [--adapter web|fixture:<file>] [--param name=value]... [--out <dir>]   starts the app itself (refuses a URL already served), runs each feature journey through designc's feature-run, reads back its effect and records one feature_result per feature at the clean HEAD via designc record; --handover reads the journeys from a frozen handover (hashes checked; with no --registry nothing is recorded); --item needs --registry; exit 0 pass, 1 fail, 3 could not run, 2 error (nothing recorded)
-// factory-s2 preview --registry <dir> --screen <screen> --repo <app> [--designc <dir>|FACTORY_DESIGNC_DIR]   renders the screen's spec with the app's library in the runner image (scratch worktree at HEAD, FACTORY_UI_PREVIEW_CMD) into <registry>/ui/previews/<screen>/ and appends ui_preview_rendered; exit 0 rendered, 3 could not run, 2 error
-// factory-s2 parity-decisions --registry ../registry   one open needs_decision (A build like legacy / B ask the PO) per scenario whose latest parity_result failed; exit 2 when any was raised
-// factory-s2 gate-shadow --cases cases.json [--repo .]   the QA gate's jira.transition policy against recorded kit decisions: logs what it would allow or deny (nothing enforced) and lists where it disagrees with the kit
-// factory-s2 intake --registry ../registry --id BUG-1 --summary "..." --spec tests/acceptance/<element>/<AC>.spec.ts --origin spec_gap|design_error|translation_error|gate_gap --ref <requirement|decision|task|gate> --gate "<new or strengthened gate>" [--strengthens <gate>] [--caught-by pipeline|scenario (a scenario escape is always spec_gap)]   closes a bug as an escape row
-// factory-s2 mutation-full --repo . --run-id <id>   the whole-solution Stryker.NET run on a merged run's commit (report only, FACTORY_MUTATION_FULL_TIMEOUT_MIN, default 120); refused until `close` recorded the merge
-// factory-s2 ci-report --repo . --run-id <id> --check "<CI check>" --log <file | -> [--file a.cs,b.cs | --task T-001] [--commit sha]   a CI failure after the run ended, blamed on the tasks whose write paths own the files; then run --repair <id> (at most FACTORY_MAX_FIX_ROUNDS rounds, default 2)
-// factory-s2 verify --repo . --run-id <id> --check "T-001: <check name>" --by <you> [--outcome done|deferred] [--note "why"]   records a manual check; run again with --run-id <id> to reach the merge (Tiered: --by must be an approver; deferred needs --note)
-// factory-s2 run|rerun ... [--reference key=path]...   binds each read-only reference the handover names (a legacy app) to a folder outside the repo; agents read it with read_reference/list_reference and never write it
-// factory-s2 rerun --handover <h.json | dir> --plan plan.json --task T-001 [--k 3] --repo . [--base main]   k fresh attempts, no merge
+// factory-s2 commands, their flags and one example each live in CliHelp.cs (`factory-s2 help`, `factory-s2 help <command>`) and docs/cli.md.
+// A test (CliHelpTests) fails when a `case` below is missing from either, or when either lists a command that does not exist.
 
 var cmd = args.FirstOrDefault() ?? "help";
+// `factory-s2 <command> --help` and `-h` show that command's help instead of running it; `factory-s2 --help` shows the list.
+if (cmd is "--help" or "-h") cmd = "help";
+else if (args.Length > 1 && args[1] is "--help" or "-h" && CliHelp.Find(cmd) is { } helpFor) { Console.Write(CliHelp.Detail(helpFor)); return 0; }
 var opts = ParseOptions(args.Skip(1).ToArray());
 // `--repo` may repeat as Name=path pairs; every command then works on the primary (first) one, `run` also gets the map.
 var repoMap = RepoMap.FromArgs(args);
@@ -770,8 +748,16 @@ try
             return 0;
         }
 
+        case "help":
+        {
+            var (text, code) = CliHelp.Run(args.Skip(1).FirstOrDefault());
+            (code == 0 ? Console.Out : Console.Error).Write(text);
+            return code;
+        }
+
         default:
-            Console.WriteLine("usage: factory-s2 setup|config|doctor|check|validate|dispatch|run|rerun|qa|digest|pull-plan|metrics|explain|jira-mirror|budget|budget-import|router-stats|parity|parity-decisions|preview|intake|ci-report|verify|mutation-full|repro|ux-review|compare-browser  (see README)");
+            Console.Error.Write(CliHelp.Run(null).Text);
+            if (args.Length > 0 && !args[0].StartsWith('-')) Console.Error.Write($"\nfactory-s2: no command '{args[0]}'." + (CliHelp.Closest(args[0]) is { } near ? $" Did you mean '{near}'?" : "") + "\n");
             return 2;
     }
 }
