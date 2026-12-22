@@ -77,8 +77,18 @@ export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic $(printf %s "$LANGFUSE_PU
 The attribute contract (`Factory.Harness/Telemetry/FactoryTelemetry.cs`): `factory.system`,
 `factory.run_id`, `factory.team`, `factory.task`, `factory.element[]`, `factory.decision[]`,
 `factory.attempt`, the score `factory.score.task_passed` (1/0, also a `score` span event), and
-Langfuse's `langfuse.trace.tags=[designc]` and `langfuse.session.id=<run id>`. Langfuse does not
-take scores over OTel; post `task_passed` to its scores API if you want it there as a score.
+Langfuse's `langfuse.trace.tags=[designc]` and `langfuse.session.id=<run id>`. Each `check <name>` span
+(restore, codegen, tests, acceptance and the other deterministic checks) nests under the task or run span and carries
+`factory.check.kind`, `.name`, `.passed`, `.exit_code` and `.duration_ms`; never the command or its output.
+
+**Parent trace.** If `TRACEPARENT` (and optionally `TRACESTATE`) holds a valid W3C trace context, the run span is its child, so a run started by another system joins that trace and every ledger row carries the inherited `trace_id`. A missing or invalid value gives a root span and never fails the run. The parent's sampling flag is followed.
+
+**Langfuse score.** When Langfuse is the target (all three `LANGFUSE_*` variables set and no other OTLP endpoint), `task_passed` is also posted as a boolean score on the trace and the task observation through `POST /api/public/scores`. It is best effort: sent in the background with a 3 second limit, never slows or fails a run, and a failure prints one warning line (no keys, no URL). The span attribute and event stay. Authentication is Basic `public:secret`, as for the span export.
+
+**Export failures.** If the OTLP exporter reports an error (collector down, wrong keys), one warning line per run says so and points to `factory-s2 doctor`.
+
+**doctor.** With tracing off, `doctor` prints one note saying how to turn it on (exit code unchanged). With tracing configured it tests the connection with a 4 second limit: for Langfuse one authenticated read-only request (`GET /api/public/projects`, which needs project keys), for another OTLP endpoint a TCP connection to its host and port. It reports ok, wrong keys or unreachable, each with its fix, and names the missing variables when only some `LANGFUSE_*` settings are set.
+
 Prompts and replies stay off spans unless `FACTORY_OTEL_CAPTURE_CONTENT=1`.
 Opt-in check against langfuse-local (v4; read back through `/api/public/v2/observations`):
 `. ~/Desktop/Coding/langfuse-local/env.sh; FACTORY_LIVE_LANGFUSE=1 dotnet test tests/Factory.Integration.Tests --filter LiveLangfuse`.

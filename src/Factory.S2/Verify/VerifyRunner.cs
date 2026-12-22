@@ -2,6 +2,7 @@ using System.Text.Json;
 using Factory.Core;
 using Factory.Harness;
 using Factory.Harness.Sandbox;
+using Factory.Harness.Telemetry;
 using Factory.S2.Git;
 
 namespace Factory.S2.Verify;
@@ -42,7 +43,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
                     await using (await git.LeaveAsFoundAsync(worktree, ct))
                     try
                     {
-                        outcomes.Add(ToOutcome(a.Name, await sandbox.RunAsync(a.Run, worktree, TimeSpan.FromSeconds(a.TimeoutSeconds), env, ct)));
+                        outcomes.Add(ToOutcome(a.Name, await FactoryTelemetry.CheckAsync("test", a.Name, () => sandbox.RunAsync(a.Run, worktree, TimeSpan.FromSeconds(a.TimeoutSeconds), env, ct))));
                     }
                     finally
                     {
@@ -65,7 +66,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         // The repo's own verify script: one more verdict, run against the tree as found like the rest.
         if (conventionCommand is not null && stage == "verify" && sandbox.RestoreRefusal is null)
             await using (await git.LeaveAsFoundAsync(worktree, ct))
-                outcomes.Add(ToOutcome("verify", await sandbox.RunAsync(conventionCommand, worktree, TimeSpan.FromMinutes(10), env, ct)));
+                outcomes.Add(ToOutcome("verify", await FactoryTelemetry.CheckAsync("check", "verify", () => sandbox.RunAsync(conventionCommand, worktree, TimeSpan.FromMinutes(10), env, ct))));
 
         var passed = outcomes.Count > 0 && outcomes.All(o => o.ExitCode == 0);
         await ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, LedgerKinds.Verify, TaskId: taskId, TeamId: teamId,
@@ -96,7 +97,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         ProcessResult r;
         try
         {
-            r = await sandbox.RunAsync(run, workDir, timeout, env, ct);
+            r = await FactoryTelemetry.CheckAsync(suite ? "test" : "check", name, () => sandbox.RunAsync(run, workDir, timeout, env, ct));
             if (suite && !r.Succeeded && !r.TimedOut)
             {
                 // A failing test suite: sort the failures into flaky and real by re-running them alone.
@@ -133,11 +134,11 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         try
         {
             await using var sandbox = await sandboxes.ForTeamAsync("integration", worktree, ct);
-            var r = await sandbox.RunAsync(command, worktree, SuiteTimeout, new Dictionary<string, string>
+            var r = await FactoryTelemetry.CheckAsync("check", "acceptance", () => sandbox.RunAsync(command, worktree, SuiteTimeout, new Dictionary<string, string>
             {
                 ["FACTORY_RUN_ID"] = runId,
                 ["PLAYWRIGHT_JSON_OUTPUT_NAME"] = AcceptanceReportPath,
-            }, ct);
+            }, ct));
             var failures = new List<Factory.Harness.Verify.PlaywrightReport.Failure>();
             var unreadable = false;
             if (File.Exists(report))
@@ -176,11 +177,11 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         try
         {
             await using var sandbox = await sandboxes.ForTeamAsync("ux-review", worktree, ct);
-            var r = await sandbox.RunAsync(command, worktree, TimeSpan.FromMinutes(15), new Dictionary<string, string>
+            var r = await FactoryTelemetry.CheckAsync("check", "ux screenshots", () => sandbox.RunAsync(command, worktree, TimeSpan.FromMinutes(15), new Dictionary<string, string>
             {
                 ["FACTORY_RUN_ID"] = runId,
                 ["FACTORY_SCREENSHOT_DIR"] = ScreenshotDir,
-            }, ct);
+            }, ct));
             Directory.CreateDirectory(keepDir);
             var shots = new List<Factory.Core.UxShot>();
             foreach (var file in Directory.EnumerateFiles(dir, "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
@@ -208,11 +209,11 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         try
         {
             await using var sandbox = await sandboxes.ForTeamAsync("integration", worktree, ct);
-            var r = await sandbox.RunAsync(command, worktree, TimeSpan.FromMinutes(10), new Dictionary<string, string>
+            var r = await FactoryTelemetry.CheckAsync("check", "token lint", () => sandbox.RunAsync(command, worktree, TimeSpan.FromMinutes(10), new Dictionary<string, string>
             {
                 ["FACTORY_RUN_ID"] = runId,
                 ["FACTORY_LINT_REPORT"] = TokenLintReportPath,
-            }, ct);
+            }, ct));
             var violations = new List<Factory.Core.LintViolation>();
             var unreadable = false;
             if (File.Exists(report))
@@ -289,7 +290,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         {
             await using var sandbox = await sandboxes.ForTeamAsync(teamId, worktree, ct);
             var env = new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId, ["FACTORY_TEST_RESULTS"] = ResultsPath };
-            var r = await sandbox.RunAsync(command, worktree, SuiteTimeout, env, ct);
+            var r = await FactoryTelemetry.CheckAsync("test", "test suite", () => sandbox.RunAsync(command, worktree, SuiteTimeout, env, ct));
             var tests = File.Exists(results) ? JUnit.Parse(await File.ReadAllTextAsync(results, ct)) : null;
             return await ClassifyAsync(runId, teamId, sandbox, command, worktree, SuiteTimeout, env, r, tests, ct);
         }

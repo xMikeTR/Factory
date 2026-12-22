@@ -40,7 +40,7 @@ public static class SetupWizard
         if (section is not ("all" or "models" or "sandbox" or "contracts" or "pobserve" or "langfuse" or "npm" or "code-prs" or "commands"))
             throw new ArgumentException("--section must be models|sandbox|contracts|pobserve|langfuse|npm|code-prs|commands");
         var want = new Dictionary<string, string?>();
-        var secretHints = new List<(string Name, string Line)>();
+        var secretHints = new List<(string Name, string Value)>();
         var runModels = section is "all" or "models";
         var sandboxFailed = false;
 
@@ -74,7 +74,7 @@ public static class SetupWizard
             {
                 want["FACTORY_GATEWAY_URL"] = Answer("gateway-url", "Gateway URL", Cur("FACTORY_GATEWAY_URL") is { Length: > 0 } u ? u : "http://localhost:4000/v1",
                     v => Uri.TryCreate(v, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? null : "must be an http(s) URL");
-                secretHints.Add(("FACTORY_GATEWAY_KEY", "export FACTORY_GATEWAY_KEY=<your gateway key>"));
+                secretHints.Add(("FACTORY_GATEWAY_KEY", "<your gateway key>"));
                 // 100 s is the client default and is not pinned; raise it for slow local models (e.g. Ollama on CPU)
                 var timeout = Answer("gateway-timeout", "Seconds to wait for one model call (raise for slow local models)",
                     Cur("FACTORY_GATEWAY_TIMEOUT_SEC") is { Length: > 0 } ts ? ts : "100",
@@ -86,7 +86,7 @@ public static class SetupWizard
                 want["FACTORY_GATEWAY_TIMEOUT_SEC"] = null;
                 want["FACTORY_GATEWAY_URL"] = Cur("FACTORY_GATEWAY_URL") is { Length: > 0 } gu && provider == "anthropic" && file.Env.ContainsKey("FACTORY_GATEWAY_URL") ? gu : null;
             }
-            if (provider == "anthropic") secretHints.Add(("ANTHROPIC_API_KEY", "export ANTHROPIC_API_KEY=<your key>"));
+            if (provider == "anthropic") secretHints.Add(("ANTHROPIC_API_KEY", "<your key>"));
             if (provider == "claude-code") o.WriteLine("Claude subscription: run `claude login` once; no key is needed.");
 
             var builtin = Defaults.ModelsFor(provider);
@@ -197,8 +197,8 @@ public static class SetupWizard
             if (flags.ContainsKey("capture-content")) captured = true;
             else if (!yes) captured = ask.Confirm("Also put prompts and replies on spans (FACTORY_OTEL_CAPTURE_CONTENT)?", captured);
             want["FACTORY_OTEL_CAPTURE_CONTENT"] = captured ? "1" : null;
-            secretHints.Add(("LANGFUSE_PUBLIC_KEY", "export LANGFUSE_PUBLIC_KEY=<value>"));
-            secretHints.Add(("LANGFUSE_SECRET_KEY", "export LANGFUSE_SECRET_KEY=<value>"));
+            secretHints.Add(("LANGFUSE_PUBLIC_KEY", "<value>"));
+            secretHints.Add(("LANGFUSE_SECRET_KEY", "<value>"));
         }
 
         // The private npm feed is asked for only when named (--section npm or --npmrc): the path of the person's own npmrc, never its content.
@@ -213,7 +213,7 @@ public static class SetupWizard
         void PrintSecretHints()
         {
             foreach (var h in secretHints.Where(h => !ctx.Env.TryGetValue(h.Name, out var set) || set.Length == 0))
-                o.WriteLine($"Secrets are never stored. Add to ~/.profile: {h.Line}");
+                o.WriteLine(ctx.IsWindows ? $"Secrets are never stored. In PowerShell: {EnvHint.Set(h.Name, h.Value, true)}" : $"Secrets are never stored. Add to ~/.profile: {EnvHint.Set(h.Name, h.Value, false)}");
         }
 
         // the change, as a diff against the current file

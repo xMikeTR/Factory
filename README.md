@@ -78,7 +78,7 @@ Pick a provider:
 
 **Windows with podman.** Run `factory-s2 setup --section sandbox`: it finds podman, offers to start the podman machine, builds the runner image (about 5 GB) and tests it. This is supported in code, but it has not been tried on a real work machine yet. If it fails, the message names the cause and the fix. Details: [docs/sandbox.md](docs/sandbox.md#windows-with-podman).
 
-**Tracing (optional).** Langfuse or other OpenTelemetry tracing is off unless you configure it, and `doctor` only checks that the settings exist. See [docs/configuration.md](docs/configuration.md#traces).
+**Tracing (optional).** Langfuse or other OpenTelemetry tracing is off unless you configure it, and `doctor` says how to turn it on, or, once configured, tests the connection. See [docs/configuration.md](docs/configuration.md#traces).
 
 ## First run
 

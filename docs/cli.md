@@ -85,7 +85,7 @@ factory-s2 doctor
 
 Exit codes: 0 all fine, 1 problems found.
 
-Never makes a model call. For Langfuse it only checks that the settings are present (host plus both keys); it does not send a trace. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
+Never makes a model call. With tracing off it prints one note on how to turn it on. With Langfuse or another OTLP endpoint configured it tests the connection (a short, read-only request; no trace is sent) and reports ok, wrong keys or unreachable with the fix. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
 
 ### `check`
 

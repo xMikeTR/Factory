@@ -1,6 +1,7 @@
 using Factory.Core;
 using Factory.Harness;
 using Factory.Harness.Sandbox;
+using Factory.Harness.Telemetry;
 using Factory.S2.Verify;
 
 namespace Factory.S2.Setup;
@@ -134,13 +135,46 @@ public static class Doctor
         var pobserveLogs = Get("FACTORY_POBSERVE_LOGS") is { Length: > 0 } pl ? pl : PObserveRun.DefaultLogs;
         Note($"PObserve logs folder: {pobserveLogs} (inside each run's worktree, so it is checked at the run)");
 
-        if (Get("LANGFUSE_HOST").Length > 0 && Get("OTEL_EXPORTER_OTLP_ENDPOINT").Length == 0)
+        // Tracing: off is a normal state (one note, exit code unchanged); configured means it is tested with a short timeout.
+        var otlp = Get("OTEL_EXPORTER_OTLP_ENDPOINT").Trim();
+        var langfuseMissing = LangfuseTarget.MissingWhenPartial(env);
+        var probeTimeout = TimeSpan.FromSeconds(4);
+        if (otlp.Length == 0 && langfuseMissing.Length > 0)
         {
-            var missing = new[] { "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY" }.Where(n => Get(n).Length == 0).ToArray();
-            if (missing.Length == 0) Ok("Langfuse tracing is configured");
-            else Problem($"LANGFUSE_HOST is set but {string.Join(" and ", missing)} {(missing.Length == 1 ? "is" : "are")} not, so tracing stays off",
-                missing.Select(n => $"export {n}=<value>   (in ~/.profile; keys are never stored in the config file)").ToArray());
+            var isSet = LangfuseTarget.Variables.Except(langfuseMissing).ToArray();
+            string Are(string[] names) => names.Length == 1 ? "is" : "are";
+            Problem($"{string.Join(" and ", isSet)} {Are(isSet)} set but {string.Join(" and ", langfuseMissing)} {Are(langfuseMissing)} not, so tracing stays off",
+                [.. langfuseMissing.Select(n => n == "LANGFUSE_HOST" ? "factory-s2 config set LANGFUSE_HOST https://cloud.langfuse.com   (or factory-s2 setup --section langfuse)"
+                    : EnvHint.Set(n, "<value>", ctx.IsWindows) + "   (keys are never stored in the config file)")]);
         }
+        else if (LangfuseTarget.From(env) is { } langfuse)
+        {
+            var (probe, detail) = await langfuse.ProbeAsync(probeTimeout, ct);
+            switch (probe)
+            {
+                case LangfuseTarget.ProbeResult.Ok: Ok($"Langfuse tracing: {langfuse.Host} answered and accepted the keys"); break;
+                case LangfuseTarget.ProbeResult.WrongKeys:
+                    Problem($"Langfuse at {langfuse.Host} refused the keys ({detail}), so traces and the task_passed score will not arrive",
+                        "check LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are the pair of one project, and from the same Langfuse region or server as LANGFUSE_HOST");
+                    break;
+                case LangfuseTarget.ProbeResult.Unreachable:
+                    Problem($"Langfuse at {langfuse.Host} is unreachable ({detail}), so traces will not arrive",
+                        "check LANGFUSE_HOST (factory-s2 config set LANGFUSE_HOST <url>), your network or proxy, and that a self-hosted Langfuse is running");
+                    break;
+                default:
+                    Problem($"Langfuse at {langfuse.Host} answered {detail} to a read-only check",
+                        "check LANGFUSE_HOST is the Langfuse base URL (no /api path), and that a self-hosted Langfuse is version 3.22 or later");
+                    break;
+            }
+        }
+        else if (otlp.Length > 0)
+        {
+            var (reachable, detail) = await LangfuseTarget.ReachAsync(otlp, probeTimeout, ct);
+            if (reachable) Ok($"trace endpoint {detail} accepts connections (OTEL_EXPORTER_OTLP_ENDPOINT; keys and headers are not checked)");
+            else Problem($"trace endpoint {otlp} is unreachable ({detail}), so traces will not arrive",
+                "check OTEL_EXPORTER_OTLP_ENDPOINT is an http(s) URL of a running collector (factory-s2 config set OTEL_EXPORTER_OTLP_ENDPOINT <url>), or unset it to turn tracing off");
+        }
+        else Note("tracing is off (optional). To turn it on: factory-s2 setup --section langfuse, then set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in your shell; or set OTEL_EXPORTER_OTLP_ENDPOINT for another collector");
 
         // Azure DevOps origin: the Factory only trusts an approval the branch policy gives, so a missing policy is worth a warning (not a failure).
         var baseBranch = Get("FACTORY_BASE_BRANCH") is { Length: > 0 } bb ? bb : "main";
