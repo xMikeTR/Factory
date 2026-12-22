@@ -100,8 +100,7 @@ public sealed record FactorySettings(
         TaskLimits: new Limits(                                     // (MaxTurns, MaxVerifyAttempts)
             int.Parse(Env("FACTORY_MAX_TURNS", "8")),
             int.Parse(Env("FACTORY_MAX_VERIFY_ATTEMPTS", "3"))),
-        CommandAllowList: Env("FACTORY_COMMANDS", "dotnet build;dotnet test;dotnet format")
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        CommandAllowList: CommandList.Split(Env(CommandList.Name, CommandList.DotnetDefault)),
         IntegrationTestCommand: IntegrationPolicyFile.TestCommand(Path.GetFullPath(repo)) ?? Environment.GetEnvironmentVariable("FACTORY_INTEGRATION_TEST_CMD"),
         PObserveCommand: Environment.GetEnvironmentVariable("FACTORY_POBSERVE_CMD"),
         MergePolicy: MergePolicyFile.FromEnvironment(Path.GetFullPath(repo)),

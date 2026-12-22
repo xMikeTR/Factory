@@ -15,6 +15,9 @@ public sealed record SetupContext(
     Func<string, bool> OnPath,
     Func<IReadOnlyDictionary<string, string>, CancellationToken, Task<string>> TestConnection)
 {
+    /// The repo the commands step and doctor look at to judge FACTORY_COMMANDS; the current folder unless injected.
+    public string RepoDir { get; init; } = Environment.CurrentDirectory;
+
     /// Injectable so the Windows paths are testable anywhere.
     public bool IsWindows { get; init; } = OperatingSystem.IsWindows();
 

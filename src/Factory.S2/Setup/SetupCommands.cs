@@ -92,6 +92,7 @@ public static class Defaults
         {
             "FACTORY_PROVIDER" => "openai",
             "FACTORY_CODE_PRS" => "host",
+            "FACTORY_COMMANDS" => CommandList.DotnetDefault,
             "FACTORY_VERTEX_REGION" when provider == "vertex" => "global",
             "FACTORY_MODEL_FRONTIER" => ModelsFor(provider).Frontier,
             "FACTORY_MODEL_STANDARD" => ModelsFor(provider).Standard,

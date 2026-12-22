@@ -183,7 +183,11 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
 
     public AIAgent Create(AgentScope scope, ModelTier tier, string instructions, IList<AITool> tools, TurnBudget? budget = null, int keepRecentResults = KeepRecentToolResults)
     {
-        var chat = ClientFor(scope.Role, tier, scope.TaskId).AsBuilder()
+        var inner0 = ClientFor(scope.Role, tier, scope.TaskId);
+        var chatBuilder = inner0.AsBuilder();
+        if (inner0.GetService<ChatClientMetadata>()?.ProviderName == "claude-code")
+            chatBuilder = chatBuilder.Use(inner => new ReplyTextLedgerChatClient(inner, ledger, scope, tier));
+        var chat = chatBuilder
             .Use(inner => new TrimmingChatClient(inner, keepRecentResults, ElideBatch, HoldResultChars))
             .Use(inner => new PromptCacheKeyChatClient(inner, PromptCacheKey.For(scope)))
             .UseOpenTelemetry(sourceName: FactoryTelemetry.SourceName, configure: o => o.EnableSensitiveData = captureContent)

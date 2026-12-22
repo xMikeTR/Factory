@@ -17,7 +17,12 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
 {
     private const string ToolRules = "You can call these tools. To call one or more, reply with ONLY this JSON and nothing else: " +
         "{\"tool_calls\":[{\"name\":\"<tool>\",\"arguments\":{...}}]}. You will get the results in the next message. " +
-        "When you have what you need, answer in plain text. Never invent tool results.";
+        "Keep working through tool calls until the task is done: a reply without a tool call ends your turn, and nothing you say in prose does the work. " +
+        "If one of the tools is how you declare you are finished (declare_done, submit_plan, submit_approach and the like), finish by calling it, not by saying so. " +
+        "Answer in plain text only when no tools are offered or your instructions ask for a text answer. Never invent tool results.";
+
+    /// ChatResponse.AdditionalProperties key set on a reply that looks like a tool call cut off before its end (the output limit).
+    public const string TruncatedKey = "claude_code.truncated";
 
     private readonly Func<IReadOnlyList<string>, string, CancellationToken, Task<string>> _run = run ?? ((args, stdin, ct) => RunProcess(command, args, stdin, ct));
     private int _seq;
@@ -26,23 +31,35 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
     {
         var tools = (options?.Tools ?? []).OfType<AIFunctionDeclaration>().ToList();
         var (system, transcript) = ToPrompt(options?.Instructions, messages, tools);
-        var args = new List<string> { "-p", "--output-format", "json", "--tools", "", "--no-session-persistence" };
+        var args = new List<string> { "-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--safe-mode" };
         var m = options?.ModelId ?? model;
         if (!string.IsNullOrEmpty(m)) { args.Add("--model"); args.Add(m); }
         if (system.Length > 0) { args.Add("--system-prompt"); args.Add(system); }
 
-        var stdout = await _run(args, transcript, cancellationToken);
+        string stdout;
+        try { stdout = await _run(args, transcript, cancellationToken); }
+        catch (InvalidOperationException e) when (UnknownFlag(e.Message) is { } flag)
+        {
+            throw new InvalidOperationException($"this claude CLI does not know {flag}, which the Factory passes to keep your own MCP servers, plugins and CLAUDE.md out of every call; update Claude Code (`claude update`). Original error: {e.Message}", e);
+        }
         JsonNode? j;
         try { j = JsonNode.Parse(stdout); } catch (JsonException) { throw new InvalidOperationException("claude printed something that is not JSON: " + Trim(stdout)); }
         if (j?["is_error"]?.GetValue<bool>() == true) throw new InvalidOperationException("claude reported an error: " + Trim(j["result"]?.ToString() ?? stdout));
 
         var seq = Interlocked.Increment(ref _seq);
-        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, FromReply(j?["result"]?.ToString() ?? "", tools, seq))) { ModelId = m };
+        var reply = j?["result"]?.ToString() ?? "";
+        var contents = FromReply(reply, tools, seq);
+        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, contents)) { ModelId = m };
+        var stop = j?["stop_reason"]?.ToString();
+        if (tools.Count > 0 && !contents.OfType<FunctionCallContent>().Any() && (stop == "max_tokens" || LooksCutOff(reply)))
+            response.AdditionalProperties = new AdditionalPropertiesDictionary { [TruncatedKey] = true };
         if (j?["usage"] is JsonObject u)
         {
             long In(string k) => u[k]?.GetValue<long>() ?? 0;
             var input = In("input_tokens") + In("cache_creation_input_tokens") + In("cache_read_input_tokens");
-            response.Usage = new UsageDetails { InputTokenCount = input, OutputTokenCount = In("output_tokens"), TotalTokenCount = input + In("output_tokens") };
+            response.Usage = new UsageDetails { InputTokenCount = input, OutputTokenCount = In("output_tokens"), TotalTokenCount = input + In("output_tokens"),
+                CachedInputTokenCount = In("cache_read_input_tokens"),
+                AdditionalCounts = new AdditionalPropertiesDictionary<long> { [TurnUsage.CacheWriteCount] = In("cache_creation_input_tokens") } };
         }
         return response;
     }
@@ -111,24 +128,61 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
         return [new TextContent(text)];
     }
 
+    /// True when the text starts a tool_calls object that never closes: the reply was cut off, not prose.
+    public static bool LooksCutOff(string text)
+    {
+        var cut = false;
+        foreach (var i in CallStarts(text))
+        {
+            if (Close(text, i) >= 0) return false;
+            cut = true;
+        }
+        return cut;
+    }
+
+    /// The first {"tool_calls":[..]} object anywhere in the text (bare, after prose, or inside a ```json fence).
+    /// Only a '{' directly followed by the "tool_calls" key is tried, so prose braces and stray quotes before it
+    /// do not matter and the scan stays linear in the common case.
     private static JsonArray? FindToolCalls(string text)
     {
-        for (var i = text.IndexOf('{'); i >= 0; i = text.IndexOf('{', i + 1))
+        foreach (var i in CallStarts(text))
         {
-            int depth = 0, end = -1; var inStr = false;
-            for (var k = i; k < text.Length && end < 0; k++)
-            {
-                var ch = text[k];
-                if (inStr) { if (ch == '\\') k++; else if (ch == '"') inStr = false; }
-                else if (ch == '"') inStr = true;
-                else if (ch == '{') depth++;
-                else if (ch == '}' && --depth == 0) end = k;
-            }
-            if (end < 0) return null;
+            var end = Close(text, i);
+            if (end < 0) continue;
             try { if (JsonNode.Parse(text[i..(end + 1)]) is JsonObject o && o["tool_calls"] is JsonArray a) return a; } catch (JsonException) { /* not JSON, keep scanning */ }
         }
         return null;
     }
+
+    private static IEnumerable<int> CallStarts(string text)
+    {
+        for (var at = text.IndexOf("\"tool_calls\"", StringComparison.Ordinal); at >= 0; at = text.IndexOf("\"tool_calls\"", at + 1, StringComparison.Ordinal))
+        {
+            var k = at - 1;
+            while (k >= 0 && char.IsWhiteSpace(text[k])) k--;
+            if (k >= 0 && text[k] == '{') yield return k;
+        }
+    }
+
+    /// Index of the '}' that closes the object opened at `start`, or -1 when it never closes.
+    private static int Close(string text, int start)
+    {
+        int depth = 0; var inStr = false;
+        for (var k = start; k < text.Length; k++)
+        {
+            var ch = text[k];
+            if (inStr) { if (ch == '\\') k++; else if (ch == '"') inStr = false; }
+            else if (ch == '"') inStr = true;
+            else if (ch == '{') depth++;
+            else if (ch == '}' && --depth == 0) return k;
+        }
+        return -1;
+    }
+
+    /// The flag an "unknown option" error from the CLI names, when it is one of the isolation flags the Factory adds.
+    private static string? UnknownFlag(string message) =>
+        message.Contains("unknown option", StringComparison.OrdinalIgnoreCase) || message.Contains("unrecognized", StringComparison.OrdinalIgnoreCase)
+            ? new[] { "--safe-mode", "--strict-mcp-config" }.FirstOrDefault(message.Contains) : null;
 
     private static string Trim(string s) => s.Length > 400 ? s[..400] + "…" : s;
 
