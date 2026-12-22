@@ -173,7 +173,7 @@ dotnet run --project src/Factory.S2 -- run \
 
 <h3>Find out why a run stopped</h3>
 <ol>
-<li>A failed, parked or cancelled run prints <code>To see why: factory-s2 explain &lt;id&gt;</code>.</li>
+<li>A failed, parked or cancelled run prints <code>To see why: factory-s2 explain &lt;id&gt;</code> (with <code>--repo &lt;path&gt;</code> added when the repo is not the current directory).</li>
 <li><code>factory-s2 explain &lt;id&gt; --repo .</code> (or no id for the latest run) prints the outcome, the likely cause, what to do next, a short timeline and the raw file paths. It reads only local files: no model, network or docker.</li>
 <li><code>--save</code> writes <code>explain.md</code> into the run folder; <code>--json</code> prints the same result for tools and agents.</li>
 </ol>

@@ -83,6 +83,93 @@ public class RunExplainerTests
         Assert.Equal("reply_cut_off", e.Cause);
     }
 
+    private static LedgerEvent Unreadable(int s, bool recovered, string task = "T-001") =>
+        At(s, new(Run, "S2", "s2-implementer", LedgerKinds.ModelText, TaskId: task, TeamId: "team-" + task, Outcome: "unreadable",
+            Payload: JsonSerializer.Serialize(new { chars = Invoke.Length, reply = Invoke, truncated = false, retried = true, recovered })));
+    private static LedgerEvent FailedCheck(int s, string task = "T-001") =>
+        At(s, new(Run, "S2", "verify", LedgerKinds.Verify, TaskId: task, TeamId: "team-" + task, Outcome: "failed",
+            Payload: """{"attempt":3,"outcomes":[{"Name":"unit tests","ExitCode":1,"DurationMs":9}]}"""));
+
+    [Fact]
+    public void A_reply_the_retry_recovered_plus_a_real_failed_check_is_a_tests_failure_not_a_tool_format_problem()
+    {
+        var e = RunExplainer.Explain([Started(0), Unreadable(1, recovered: true), FailedCheck(2), Ended(3, "failed", "T-001 ran out of verify attempts")]);
+        Assert.Equal("tests_failed", e.Cause);
+        Assert.Equal("code", e.FixIn);
+    }
+
+    [Fact]
+    public void Unreadable_replies_in_a_task_that_was_abandoned_for_writing_outside_its_paths_are_a_scope_problem()
+    {
+        var rows = new List<LedgerEvent>
+        {
+            Started(0), Unreadable(1, recovered: false), Reply(2, "no_tool_calls", Invoke),
+            At(3, new(Run, "S2", "act", LedgerKinds.ScopeViolation, TaskId: "T-001", Outcome: "reverted", Payload: """{"paths":["dist/out.js"]}""")),
+            Abandon(4, "not making progress (2 turns with no change): the harness reverted changes outside its writes every turn (dist/out.js)"),
+            Ended(5, "checkpoint", "x"),
+        };
+        Assert.Equal("scope_reverted", RunExplainer.Explain(rows).Cause);
+    }
+
+    [Fact]
+    public void An_unreadable_reply_and_its_failed_retry_count_once_and_only_when_the_task_stalled_on_it()
+    {
+        var pair = new List<LedgerEvent> { Started(0), Unreadable(1, recovered: false), Reply(2, "no_tool_calls", Invoke), Abandon(3), Ended(4, "checkpoint", "x") };
+        var e = RunExplainer.Explain(pair);
+        Assert.Equal("tool_format", e.Cause);
+        Assert.Contains(e.Evidence, x => x.StartsWith("1 model reply on task T-001"));
+
+        // no abandon: the unreadable reply is not what ended the run
+        Assert.NotEqual("tool_format", RunExplainer.Explain([Started(0), Unreadable(1, recovered: false), Reply(2, "no_tool_calls", Invoke), Ended(3, "failed", "x")]).Cause);
+        // the task stalled later on plain prose: the old unreadable reply does not explain it
+        var later = new List<LedgerEvent> { Started(0), Unreadable(1, recovered: false), Reply(2, "no_tool_calls", Invoke), Reply(3, "no_tool_calls", "All done, I think."), Abandon(4), Ended(5, "checkpoint", "x") };
+        Assert.Equal("no_progress", RunExplainer.Explain(later).Cause);
+    }
+
+    [Fact]
+    public void A_cut_off_reply_without_a_stall_is_not_named()
+    {
+        Assert.NotEqual("reply_cut_off", RunExplainer.Explain([Started(0), Reply(1, "truncated", "<invoke name=\"write_file\">"), FailedCheck(2), Ended(3, "failed", "x")]).Cause);
+    }
+
+    [Fact]
+    public void Drift_means_registry_main_moved_and_the_steps_are_the_drift_flow()
+    {
+        var e = RunExplainer.Explain([Started(0), Ended(1, "checkpoint_drift", "registry main has moved since this design was approved; new on main: abc fix. Next: bring main into change/x")]);
+        Assert.Equal("drift", e.Cause);
+        Assert.Contains("main has moved", e.Summary);
+        Assert.DoesNotContain("fix the design", string.Join(" ", e.Next));
+        Assert.Contains("bring main into the change branch", e.Next[0]);
+        Assert.Contains("approve the new commit", e.Next[1]);
+        Assert.Contains("same --run-id " + Run, e.Next[2]);
+    }
+
+    [Fact]
+    public void A_review_that_was_blocked_and_later_passed_is_not_an_open_review()
+    {
+        LedgerEvent Rev(int s, string o) => At(s, new(Run, "S2", "review", LedgerKinds.Review, TaskId: "T-001", Outcome: o));
+        Assert.NotEqual("review_open", RunExplainer.Explain([Started(0), Rev(1, "blocked"), Rev(2, "passed"), Ended(3, "parked", "x")]).Cause);
+        Assert.Equal("review_open", RunExplainer.Explain([Started(0), Rev(1, "passed"), Rev(2, "blocked"), Ended(3, "parked", "x")]).Cause);
+    }
+
+    [Fact]
+    public void A_plan_preflight_is_a_design_problem_and_a_failed_codegen_is_not_guessed()
+    {
+        Assert.Equal(("plan_preflight", "design"), (RunExplainer.Explain([Started(0), Ended(1, "plan_preflight", "no element has a code area")]) is var p ? (p.Cause, p.FixIn) : default));
+        var c = RunExplainer.Explain([Started(0), Ended(1, "codegen_failed", "generator failed")]);
+        Assert.Equal(("codegen_failed", "unknown"), (c.Cause, c.FixIn));
+    }
+
+    [Fact]
+    public void The_explain_hint_carries_repo_only_when_the_repo_is_not_the_current_directory()
+    {
+        var here = Path.GetFullPath("/tmp/work");
+        Assert.Equal("To see why: factory-s2 explain tags2", ExplainCommand.Hint("tags2", "/tmp/work", here));
+        Assert.Equal("To see why: factory-s2 explain tags2", ExplainCommand.Hint("tags2", "/tmp/work/", here));
+        Assert.Equal("To see why: factory-s2 explain tags2 --repo " + Path.GetFullPath("/tmp/app"), ExplainCommand.Hint("tags2", "/tmp/app", here));
+        Assert.Equal("To see why: factory-s2 explain tags2 --repo \"" + Path.GetFullPath("/tmp/my app") + "\"", ExplainCommand.Hint("tags2", "/tmp/my app", here));
+    }
+
     [Fact]
     public void Writes_reverted_outside_scope_every_turn_are_named_with_the_paths()
     {

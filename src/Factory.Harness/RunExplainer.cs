@@ -81,42 +81,27 @@ public static class RunExplainer
         if (status is "merged" or "auto_merge_enabled" or "ready_for_review")
             return ("none", "unknown", $"The run ended well ({status}).", ev, []);
 
+        // The registry's main moved after approval: decided by the end status alone.
+        if (status == "checkpoint_drift")
+            return ("drift", "design", "Registry main has moved since this design was approved, so the run stopped before building on a design that may have changed.", Quote(ev, detail ?? CheckpointText(rows)),
+                ["in designc, bring main into the change branch and send it off again", "approve the new commit on the registry PR", "re-run with the same --run-id " + runId]);
+
         // Setup: the sandbox could not restore, or a stage could not run at all.
-        if (Setup(rows) is { } setup)
+        if (Setup(rows, task) is { } setup)
             return ("setup", "setup", $"The build environment could not be set up{who}: {setup.Summary}", setup.Evidence,
                 ["fix the environment problem in the evidence, then re-run with --run-id " + runId + " to resume"]);
-        if (status is "codegen_failed" or "integration_unrunnable" or "qa_unrunnable" or "plan_preflight")
+        if (status == "plan_preflight")
+            return ("plan_preflight", "design", "The design cannot be planned as it stands (checked before any model call).", Quote(ev, detail),
+                ["fix what the evidence names in the design, send it off again and approve it, then start a run on the new handover"]);
+        if (status == "codegen_failed")
+            return ("codegen_failed", "unknown", "Generating the test files did not finish.", Quote(ev, detail), ["read the evidence, then re-run with --run-id " + runId + " to resume"]);
+        if (status is "integration_unrunnable" or "qa_unrunnable")
             return ("setup", "setup", $"A stage could not run ({status}).", Quote(ev, detail), ["fix what the evidence names, then re-run with --run-id " + runId + " to resume"]);
 
         var abandon = failedTask is null ? null : Text(Doc(failedTask.Payload), "reason");
         var alsoStalled = rows.Where(r => r.Kind == LedgerKinds.TaskEvent && r.Outcome == "Failed" && r.TaskId is not null && r.TaskId != task && Text(Doc(r.Payload), "type") == "abandon")
             .Select(r => r.TaskId!).Distinct().ToList();
         void Also(List<string> list) { if (alsoStalled.Count > 0) list.Add("also stalled: " + string.Join(", ", alsoStalled)); }
-        var tagged = ModelTexts(rows, task, alsoStalled);
-
-        // Tool calls the harness could not read (the new outcome, or the old no_tool_calls row whose reply is XML).
-        var unreadable = tagged.Where(t => t.Outcome == "unreadable" || t.Outcome == "no_tool_calls" && LooksXml(t.Reply)).ToList();
-        if (unreadable.Count > 0 && (abandon is not null || status is "checkpoint" or "failed" or "error"))
-        {
-            ev.Add($"{unreadable.Count} model repl{(unreadable.Count == 1 ? "y" : "ies")}{who} held a tool call in a form Factory could not read");
-            ev.Add("last: " + Clean(unreadable[^1].Reply, 160));
-            if (abandon is not null) ev.Add("then the task was abandoned: " + Clean(abandon, 160));
-            Also(ev);
-            return ("tool_format", "factory", $"The model's tool calls{who} came back in a form Factory could not read, so nothing ran and the task stalled.", ev,
-                [$"this is a Factory problem, not the design: update Factory, then start again with a new run id (the same id, {runId}, does not retry an abandoned task)"]);
-        }
-
-        var cut = tagged.Where(t => t.Outcome == "truncated").ToList();
-        if (cut.Count > 0 && abandon is not null)
-        {
-            ev.Add($"{cut.Count} model repl{(cut.Count == 1 ? "y" : "ies")}{who} ended mid-call (cut off)");
-            ev.Add("last: " + Clean(cut[^1].Reply, 160));
-            ev.Add(Clean(abandon, 160));
-            Also(ev);
-            return ("reply_cut_off", "factory", $"The model's reply{who} was cut off before its tool call finished, so nothing ran and the task stalled.", ev,
-                [$"start again with a new run id (the same id, {runId}, does not retry an abandoned task); if it repeats, the model's output limit is too small for this task"]);
-        }
-
         if (abandon is not null && abandon.Contains("outside its writes", StringComparison.Ordinal))
         {
             var paths = Reverted(rows, task);
@@ -124,6 +109,32 @@ public static class RunExplainer
             if (paths.Count > 0) ev.Add("reverted: " + string.Join(", ", paths.Take(4).Select(x => Clean(x, 80))));
             return ("scope_reverted", "code", $"The task{(task is null ? "" : " " + task)} stalled because Factory reverted writes outside its allowed paths every turn.", ev,
                 ["look at what the build or tests write outside the task's paths (the evidence names some), then start again with a new run id"]);
+        }
+
+        // A stall is the only thing that makes a reply problem the cause: the task was abandoned for "not making progress"
+        // and its last model reply was one of these. A reply that was read after the retry, or one in a task that went on, explains nothing.
+        var stalled = abandon is not null && abandon.Contains("not making progress", StringComparison.Ordinal);
+        var texts = stalled ? ModelTexts(rows, task, alsoStalled) : [];
+        var unreadable = texts.Where(t => t.Counts).ToList();
+        if (stalled && texts.Count > 0 && texts[^1].Unread && unreadable.Count > 0)
+        {
+            ev.Add($"{unreadable.Count} model repl{(unreadable.Count == 1 ? "y" : "ies")}{who} held a tool call in a form Factory could not read");
+            ev.Add("last: " + Clean(unreadable[^1].Reply, 160));
+            ev.Add("then the task was abandoned: " + Clean(abandon!, 160));
+            Also(ev);
+            return ("tool_format", "factory", $"The model's tool calls{who} came back in a form Factory could not read, so nothing ran and the task stalled.", ev,
+                [$"this is a Factory problem, not the design: update Factory, then start again with a new run id (the same id, {runId}, does not retry an abandoned task)"]);
+        }
+
+        var cut = texts.Where(t => t.Outcome == "truncated").ToList();
+        if (stalled && texts.Count > 0 && texts[^1].Outcome == "truncated")
+        {
+            ev.Add($"{cut.Count} model repl{(cut.Count == 1 ? "y" : "ies")}{who} ended mid-call (cut off)");
+            ev.Add("last: " + Clean(cut[^1].Reply, 160));
+            ev.Add(Clean(abandon!, 160));
+            Also(ev);
+            return ("reply_cut_off", "factory", $"The model's reply{who} was cut off before its tool call finished, so nothing ran and the task stalled.", ev,
+                [$"start again with a new run id (the same id, {runId}, does not retry an abandoned task); if it repeats, the model's output limit is too small for this task"]);
         }
 
         if (abandon is not null && abandon.Contains("not making progress", StringComparison.Ordinal))
@@ -142,10 +153,6 @@ public static class RunExplainer
             return ("tests_failed", "code", $"A check failed{who}: {failed[0].Name}.", failed.SelectMany(f => f.Lines).ToList(),
                 ["fix the failing check in the code (or the design when the check itself is wrong), then re-run with --run-id " + runId]);
 
-        if (status == "checkpoint_drift")
-            return ("drift", "design", "The code and the approved design no longer agree.", Quote(ev, detail ?? CheckpointText(rows)),
-                ["fix the design, re-send it, approve the new head, then re-run with --run-id " + runId]);
-
         var raised = Raised(rows);
         if (status is "parked" && raised.Count > 0)
         {
@@ -153,7 +160,8 @@ public static class RunExplainer
             return ("needs_decision", "design", $"The run is parked: {raised.Count} question{(raised.Count == 1 ? "" : "s")} need{(raised.Count == 1 ? "s" : "")} a person's answer.", ev,
                 ["answer the question(s) in designc, then re-run with --run-id " + runId + " to resume"]);
         }
-        var open = rows.LastOrDefault(r => r.Kind == LedgerKinds.Review && r.Outcome == "blocked");
+        // Open means: the task's last review row is still blocked.
+        var open = rows.Where(r => r.Kind == LedgerKinds.Review && r.TaskId is not null).GroupBy(r => r.TaskId!).Select(g => g.Last()).LastOrDefault(r => r.Outcome == "blocked");
         if (status is "parked" && open is not null)
         {
             ev.Add($"review blocked task {open.TaskId}: findings left open");
@@ -197,11 +205,27 @@ public static class RunExplainer
         return null;
     }
 
-    private sealed record Tagged(string Outcome, string Reply);
+    /// One model reply row. Counts: it left a tool call Factory could not read and no retry recovered it.
+    /// A `no_tool_calls` row right after an unreadable row for the same task is the retry of that same reply, so it is not counted again.
+    private sealed record Tagged(string Outcome, string Reply, bool Counts, bool Unread);
 
-    private static List<Tagged> ModelTexts(IReadOnlyList<LedgerEvent> rows, string? task, IReadOnlyList<string> alsoTasks) =>
-        rows.Where(r => r.Kind == LedgerKinds.ModelText && r.Outcome is { } && (task is null || r.TaskId == task || r.TaskId is null || alsoTasks.Contains(r.TaskId)))
-            .Select(r => new Tagged(r.Outcome!, Text(Doc(r.Payload), "reply") ?? "")).ToList();
+    private static List<Tagged> ModelTexts(IReadOnlyList<LedgerEvent> rows, string? task, IReadOnlyList<string> alsoTasks)
+    {
+        var list = new List<Tagged>();
+        Tagged? prev = null; string? prevTask = null;
+        foreach (var r in rows.Where(r => r.Kind == LedgerKinds.ModelText && r.Outcome is { } && (task is null || r.TaskId == task || r.TaskId is null || alsoTasks.Contains(r.TaskId))))
+        {
+            var p = Doc(r.Payload);
+            var reply = Text(p, "reply") ?? "";
+            var recovered = p is not null && Prop(p, "recovered") is { ValueKind: JsonValueKind.True };
+            // The retry of an unreadable reply that did not recover logs its own row: the same bad reply, so it is not counted again.
+            var retryOfPrev = prev is { Outcome: "unreadable", Counts: true } && prevTask == r.TaskId && r.Outcome == "no_tool_calls";
+            var counts = r.Outcome == "unreadable" ? !recovered : r.Outcome == "no_tool_calls" && !retryOfPrev && LooksXml(reply);
+            prev = new Tagged(r.Outcome!, reply, counts, counts || retryOfPrev); prevTask = r.TaskId;
+            list.Add(prev);
+        }
+        return list;
+    }
 
     private static bool LooksXml(string reply) =>
         reply.Contains("<invoke", StringComparison.Ordinal) || reply.Contains("<function_calls", StringComparison.Ordinal) || reply.Contains("<parameter", StringComparison.Ordinal);
@@ -269,9 +293,11 @@ public static class RunExplainer
     private sealed record SetupFault(string Summary, List<string> Evidence);
 
     /// A restore the sandbox refused or failed, with no later restore of the same team that passed.
-    private static SetupFault? Setup(IReadOnlyList<LedgerEvent> rows)
+    private static SetupFault? Setup(IReadOnlyList<LedgerEvent> rows, string? task)
     {
-        foreach (var r in rows.Where(r => r.Kind == LedgerKinds.Verify && r.Stage == "restore" && r.Outcome is "refused" or "failed").Reverse())
+        // When a task is the one that failed, only its own team's restore counts; a restore trouble in another team does not explain it.
+        var team = task is null ? null : rows.FirstOrDefault(r => r.TaskId == task && r.TeamId is not null)?.TeamId;
+        foreach (var r in rows.Where(r => r.Kind == LedgerKinds.Verify && r.Stage == "restore" && r.Outcome is "refused" or "failed" && (task is null || r.TeamId is null || r.TeamId == team)).Reverse())
         {
             if (rows.Any(x => x.Kind == LedgerKinds.Verify && x.Stage == "restore" && x.Outcome == "passed" && x.TeamId == r.TeamId && x.Ts > r.Ts)) continue;
             var p = Doc(r.Payload);

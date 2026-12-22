@@ -140,7 +140,7 @@ try
             async Task Ended(RunOutcome o)
             {
                 await Factory.Harness.Registry.RunAttempt.EndAsync(ProgressLedger(settings), runId, o.Status, o.Reason, CancellationToken.None);
-                if (RunOutcome.NeedsExplaining(o.Status)) Console.WriteLine($"To see why: factory-s2 explain {runId}");
+                if (RunOutcome.NeedsExplaining(o.Status)) Console.WriteLine(ExplainCommand.Hint(runId, Required(opts, "repo")));
             }
             return await RunOutcomeFile.RecordAsync(settings.RunDir(runId), runId, async () =>
             {

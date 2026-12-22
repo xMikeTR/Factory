@@ -74,12 +74,23 @@ public static class ExplainCommand
 
     public sealed record RawPaths(string Ledger, string RunFolder, string Worktrees);
 
+    /// The line printed when a run ends badly. It must work as printed: --repo is added when the run's repo is not the current directory.
+    public static string Hint(string runId, string repo, string? cwd = null)
+    {
+        var full = Path.GetFullPath(repo);
+        var here = Path.GetFullPath(cwd ?? Directory.GetCurrentDirectory());
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var same = string.Equals(full.TrimEnd('/', '\\'), here.TrimEnd('/', '\\'), cmp);
+        var quoted = full.Any(c => char.IsWhiteSpace(c) || c is '"' or '\'' or '$' or '&' or ';' or '(' or ')') ? "\"" + full.Replace("\"", "\\\"") + "\"" : full;
+        return $"To see why: factory-s2 explain {runId}" + (same ? "" : $" --repo {quoted}");
+    }
+
     private static string Outcome(RunExplanation e) => e.Status switch
     {
         "in_progress" => "not ended yet (still running, or the process stopped without recording an end)",
         "merged" or "auto_merge_enabled" or "ready_for_review" => "succeeded (" + e.Status + ")",
-        "checkpoint" => "parked at a checkpoint: the run stopped for a person to fix the design or the build",
-        "checkpoint_drift" => "parked at a checkpoint: the code and the approved design drifted apart",
+        "checkpoint" => "parked at a checkpoint: the run stopped for a person to look at it",
+        "checkpoint_drift" => "parked at a checkpoint: registry main has moved since the design was approved",
         "parked" => "parked: it waits for a person",
         "cancelled" => "cancelled",
         _ => "failed (" + e.Status + ")",
