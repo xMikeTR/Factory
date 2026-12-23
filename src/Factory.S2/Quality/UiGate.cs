@@ -6,7 +6,7 @@ using FsCore = Factory.Core.Core;
 
 namespace Factory.S2.Quality;
 
-/// The UI regression guard over a task's worktree: what the UI offered on the integration branch (before this task) and what
+/// The UI regression guard over a task's worktree: what the UI offered where this task started (its branch point on the integration branch, not a sibling's later merge) and what
 /// the human-owned contract lists, against what the worktree offers now. Names only (see UiInventory); no build, so it is cheap.
 public static class UiGate
 {
@@ -19,7 +19,7 @@ public static class UiGate
         GitWorkspace git, string worktree, string runId, UiPolicy policy, IReadOnlyList<UiItem> contract, IReadOnlyList<UiItem> authorised, CancellationToken ct)
     {
         var (globs, testGlobs) = Globs(policy);
-        await using var checkout = await git.BaselineCheckoutAsync(runId, ct);
+        await using var checkout = await git.BaselineCheckoutAsync(runId, ct, await git.TaskBaseAsync(runId, worktree, ct));
         var baseline = UiInventory.Scan(checkout.Path, globs, testGlobs);
         var violations = UiGuard.check(FsCore.ToList(contract), FsCore.ToList(authorised), FsCore.ToList(baseline), FsCore.ToList(UiInventory.Scan(worktree, globs, testGlobs))).ToList();
         return (violations, baseline.ToHashSet());

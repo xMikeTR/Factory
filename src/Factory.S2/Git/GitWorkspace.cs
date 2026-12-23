@@ -87,6 +87,16 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return path;
     }
 
+    /// Where a team's work started: the newest commit its branch shares with the integration branch. Teams of one wave are cut from the same
+    /// point and merge as they finish, so the integration tip moves under a team that is still working; a check of "what did this task take away"
+    /// measured against the tip would read a sibling's merged files as this task deleting them. Falls back to the integration branch.
+    public async Task<string> TaskBaseAsync(string runId, string worktree, CancellationToken ct)
+    {
+        var integration = IntegrationBranch(runId);
+        var r = await RawGitAsync(worktree, ct, check: false, "merge-base", integration, "HEAD");
+        return r.ExitCode == 0 && r.Output.Trim() is { Length: > 0 } sha ? sha : integration;
+    }
+
     /// A throwaway checkout of the integration branch (or of `branch`, e.g. the base branch for QA), apart from every team worktree, to measure the code as it was
     /// before the run's tasks (the mutation baseline). Removed when disposed.
     public async Task<BaselineCheckout> BaselineCheckoutAsync(string runId, CancellationToken ct, string? branch = null)

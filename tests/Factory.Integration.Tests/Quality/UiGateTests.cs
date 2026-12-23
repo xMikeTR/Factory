@@ -58,4 +58,20 @@ public class UiGateTests
         Assert.Equal([UiViolation.NewContractMissing(reports)], v);
         Assert.Equal("- route \"/reports\" is in .factory/ui-contract.yaml and is missing", UiGate.Line(v[0]));
     }
+
+    [Fact]
+    public async Task A_sibling_task_merging_first_is_not_this_task_deleting_its_files()
+    {
+        using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(3, 2));
+        var git = h.Services.Git;
+        var first = await git.EnsureTeamAsync(TeamHarness.RunId, "team-first", CancellationToken.None);
+        var second = await git.EnsureTeamAsync(TeamHarness.RunId, "team-second", CancellationToken.None); // cut from the same point
+        Directory.CreateDirectory(Path.Combine(first, "web"));
+        await File.WriteAllTextAsync(Path.Combine(first, "web/Page.tsx"), "export const P = () => <button data-testid=\"export-btn\" />;\n");
+        await git.CommitAllAsync(first, "page", CancellationToken.None);
+        await h.GitIn(git.IntegrationPath(TeamHarness.RunId), "merge", "--ff-only", Factory.S2.Git.GitWorkspace.TeamBranch(TeamHarness.RunId, "team-first"));
+
+        // The second team never touched the page, and the integration branch now has it: nothing was removed.
+        Assert.Empty(await UiGate.CheckAsync(git, second, TeamHarness.RunId, Defaults, [], [], CancellationToken.None));
+    }
 }
