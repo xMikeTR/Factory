@@ -122,6 +122,7 @@ It prints the outcome, where it stopped, the cause, what to do next, a short tim
 |---|---|
 | `setup` | The sandbox or a stage could not run. Fix what the evidence names (`factory-s2 doctor` helps), then re-run with the same `--run-id` |
 | `plan_preflight` | The design cannot be planned as it stands. Fix it in designc, send it, approve it, then start a run on the new handover |
+| `checks_unrunnable` | The frozen acceptance checks cannot start in the target repo (a file, config or package is missing; the message names it and the install command). Nothing was installed. Fix it on the base branch, then start a **new** run |
 | `needs_decision` | The run is parked on a question. Answer it in designc, then re-run with the same `--run-id` |
 | `tests_failed`, `review_open`, `codegen_failed`, `cancelled` | Fix the failing check or the open review finding, then re-run with the same `--run-id` |
 | `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress` | A task stalled and was abandoned. The design does not need to change. Start again with a **new** `--run-id` |

@@ -34,6 +34,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         var handover = svc.LoadHandover(msg.RunId); // fail fast on a malformed package
         HandoverInput.CopyUiPreviewsToRun(handover, msg.HandoverPath, runDir);
         HandoverInput.CopyReferenceMapsToRun(handover, msg.HandoverPath, runDir);
+        HandoverInput.CopyAcceptanceSpecsToRun(handover, msg.HandoverPath, runDir);
         // A resume is a new attempt, and names the procedures it runs with: each trace says which prompts and policies ran it.
         await svc.LogAsync(msg.RunId, "start", LedgerKinds.RunStarted,
             payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath), msg.ResumeArgs), ct: cancellationToken);
@@ -51,6 +52,18 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         {
             await context.SendMessageAsync(new RunFinished(msg.RunId, "plan_preflight", string.Join("\n", blocked)), cancellationToken: cancellationToken);
             return;
+        }
+
+        // Also zero model calls: frozen acceptance checks that cannot start (a runner, config or package missing) stop the run here with the cause.
+        if (!File.Exists(svc.Settings.PlanPath(msg.RunId)) && !handover.AcceptanceSpecs.IsEmpty)
+        {
+            var uiRepo = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } uiWs ? uiWs : svc.Git;
+            if (await RunnableChecksPreflight.RefusalAsync(uiRepo.RepoPath, svc.Settings.BaseBranch, svc.Settings.AcceptanceCommand,
+                    HandoverInput.RunSpecsFolder(runDir), handover, cancellationToken) is { } unrunnable)
+            {
+                await context.SendMessageAsync(new RunFinished(msg.RunId, "checks_unrunnable", unrunnable), cancellationToken: cancellationToken);
+                return;
+            }
         }
 
         await svc.StageAsync(msg.RunId, "planning", "planning the tasks", ct: cancellationToken);
@@ -225,6 +238,12 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         {
             var uiGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
             await UiContractSeed.SeedAsync(uiGit, msg.RunId, uiGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
+        }
+        // The frozen acceptance specs (and fixtures), in the repo that holds the UI: the gate's own files, never the agents'.
+        if (!uiHandover.AcceptanceSpecs.IsEmpty)
+        {
+            var specGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
+            await AcceptanceSeed.SeedAsync(specGit, msg.RunId, specGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
         }
         await NextAsync(msg.RunId, 0, dispatch, context, cancellationToken);
     }

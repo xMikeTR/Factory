@@ -33,6 +33,7 @@
     <Compile Include="TestPlanTests.fs" />
     <Compile Include="ProbeTests.fs" />
     <Compile Include="PlanPreflightTests.fs" />
+    <Compile Include="RunnableChecksTests.fs" />
     <Compile Include="RouterTests.fs" />
     <Compile Include="LearningTests.fs" />
     <Compile Include="SplitRepoTests.fs" />

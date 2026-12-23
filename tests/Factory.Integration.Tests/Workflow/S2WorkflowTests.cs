@@ -86,7 +86,7 @@ public class S2WorkflowTests
     }
 
     [Fact]
-    public async Task A_frozen_acceptance_spec_missing_from_the_worktree_fails_the_run_before_any_check_runs()
+    public async Task A_handover_listing_acceptance_specs_without_their_files_is_refused_before_planning()
     {
         var model = new ScriptedChatClient();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3));
@@ -109,10 +109,9 @@ public class S2WorkflowTests
         var result = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services),
             new StartRun(TeamHarness.RunId, path), new ApprovingHuman(), default);
 
-        Assert.Equal("integration_failed", result!.Status);
-        Assert.Contains("tests/acceptance/bookings-db/AC-1.spec.ts is frozen in the handover but missing", result.Detail);
-        Assert.Single(h.Rows(LedgerKinds.Verify), e => e.Outcome == "acceptance_specs_modified");
-        Assert.DoesNotContain(h.Rows(LedgerKinds.Verify), e => e.Stage == "integration_verify" && e.Outcome is "passed" or "failed");
+        Assert.Equal("error", result!.Status);
+        Assert.Contains("the handover lists acceptance specs but their files are not beside it", result.Detail);
+        Assert.DoesNotContain(h.Rows(LedgerKinds.Verify), e => e.Stage == "integration_verify");
     }
 
     [Fact]

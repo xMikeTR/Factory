@@ -135,6 +135,82 @@ module UiBaseline =
           for KeyValue(p, _) in current do
               if guarded p && not (baseline.ContainsKey p) then yield $"added: {p}" ]
 
+/// A state that only a user-triggered request failing can reach (`failed` after a save: pending write, then the request fails). A page that is faithful to the
+/// machine shows such a state only after that request failed, so mounting it with a failing GET (as the kit's `handlersFor` does for a load
+/// failure) shows the load-failure state instead and no faithful page can pass. This module decides, from the spec and the machine's paths, how a
+/// generated test reaches a state: by mounting it (today's way, every state reached by a load), by driving the real steps and making the write
+/// fail, or not at all (a step that is not a control and not a request outcome: it cannot be driven, and the test says so as `could_not_run`).
+[<RequireQualifiedAccess>]
+module UiDrive =
+    type Reach =
+        /// Serve the state's data and mount the page in it.
+        | Mount
+        /// Mount in `MountState` (the loaded page), act `Steps` (clicks, fills, selects) and let the write they send fail.
+        | Drive of MountState: string * Steps: UiPathStep list
+        /// The state cannot be reached from what the handover says: the message is the whole `could_not_run` reason.
+        | CannotRun of string
+
+    let private kindOf (on: string) =
+        try
+            use d = JsonDocument.Parse on
+            match d.RootElement.EnumerateObject() |> Seq.tryHead with
+            | Some p -> p.Name
+            | None -> ""
+        with :? JsonException -> ""
+
+    let isEvent (st: UiPathStep) = kindOf st.On = "event"
+    let private isClick (st: UiPathStep) = kindOf st.On = "click"
+
+    let private listed (specJson: string) (state: string) (key: string) =
+        try
+            use d = JsonDocument.Parse specJson
+            match d.RootElement.TryGetProperty "states" with
+            | true, sts ->
+                match sts.TryGetProperty state with
+                | true, st ->
+                    match st.TryGetProperty key with
+                    | true, a when a.ValueKind = JsonValueKind.Array -> a.GetArrayLength() > 0
+                    | _ -> false
+                | _ -> false
+            | _ -> false
+        with :? JsonException -> false
+
+    let private pending specJson state = listed specJson state "pending"
+    let isFault specJson state = listed specJson state "failed"
+
+    /// The steps up to and including the first one that arrives at `state`.
+    let private prefix (paths: UiPath list) (state: string) : UiPathStep list option =
+        paths |> List.tryPick (fun p ->
+            p.Steps |> List.tryFindIndex (fun st -> st.To = state) |> Option.map (fun i -> List.take (i + 1) p.Steps))
+
+    let private cannot (state: string) (st: UiPathStep) =
+        CannotRun(
+            $"could_not_run: state '{state}' is reached by a failing write, but the path to it passes through event '{st.Event}' ({st.From} -> {st.To}), "
+            + "which has no control and is not a request outcome, so the Factory cannot drive the page there. "
+            + "In designc give that step a click, fill or select trigger (a locator the page can be driven by), freeze again.")
+
+    /// How a test reaches `state`. Only a state with failed data, whose path commits a write (a click into a state waiting on a request), is driven.
+    let reach (specJson: string) (paths: UiPath list) (state: string) : Reach =
+        if not (isFault specJson state) then Mount
+        else
+            match prefix paths state with
+            | None -> Mount
+            | Some steps ->
+                if not (steps |> List.exists (fun st -> isClick st && pending specJson st.To)) then Mount
+                else
+                    // The first event out of a waiting initial state is the load: the page is mounted loaded instead.
+                    let mountState, rest =
+                        match steps with
+                        | first :: tail when isEvent first && pending specJson first.From -> first.To, tail
+                        | first :: _ -> first.From, steps
+                        | [] -> state, []
+                    let lastIdx = rest.Length - 1
+                    match rest |> List.indexed |> List.tryFind (fun (i, st) -> isEvent st && not (i = lastIdx && pending specJson st.From)) with
+                    | Some(_, st) -> cannot state st
+                    | None ->
+                        let acts = rest |> List.filter (isEvent >> not)
+                        if acts.IsEmpty then Mount else Drive(mountState, acts)
+
 /// The Vitest file the Factory writes into `ui-contract/tests/`: the kit's pageTests, unrolled so each
 /// (state, kind) is its own literal-titled test. The report then says which kind failed in which state.
 [<RequireQualifiedAccess>]
@@ -192,6 +268,63 @@ describe("@SCREEN@ page", () => {
     let text (screen: string) (component': string) (file: string) (states: string list) : string =
         let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen)
         head + String.Join("", states |> List.map (fun s -> perState.Replace("@S@", s))) + "});\n"
+
+    // Only written into a file that reaches a state by driving it (see UiDrive); every other file is exactly what `text` writes.
+    let private driver = """
+  type On = { event: string } | { click: { role: string; name: string } } | { fill: { role: string; name: string } } | { select: { role: string; name: string } };
+
+  const act = async (on: On) => {
+    const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
+    const { role, name } = (on as any)[verb] as { role: string; name: string };
+    const target = page.getByRole(role as any, { name });
+    if (verb === "click") { await target.click(); return; }
+    // A list control takes its last option; anything else is typed into.
+    if (role === "combobox" || role === "listbox" || verb === "select") {
+      const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
+      await target.selectOptions(options[options.length - 1]);
+    } else await target.fill("x");
+  };
+
+  // A state only a failing write reaches: mount the loaded page, do what the user does, and make the write request fail with the state's error.
+  const drive = async (state: string, mountState: string, steps: { on: On }[]) => {
+    current = state;
+    let answered!: () => void;
+    const written = new Promise<void>((r) => { answered = r; });
+    worker.use(
+      ...handlersFor(spec as any, mountState),
+      http.all("*", ({ request }) => {
+        if (request.method === "GET" || request.method === "HEAD") return undefined;
+        answered();
+        return HttpResponse.json({ error: (spec as any).states[state].error ?? "failed" }, { status: 500 });
+      }),
+    );
+    await render(<div data-testid="ui-root"><Page /></div>);
+    await expect.element(page.getByTestId("ui-root")).toBeInTheDocument();
+    for (const step of steps) await act(step.on);
+    await Promise.race([written, new Promise<void>((_, no) => setTimeout(() => no(new Error("could_not_run: the steps sent no write request, so there was nothing to fail")), 5000))]);
+  };
+"""
+
+    /// The page test of a screen that has a state machine: `text`, except that a state only a failing write reaches is reached by driving the
+    /// real steps (UiDrive) and a state that cannot be reached that way fails as `could_not_run`. Every assertion is the same. Without such a state
+    /// the file is `text`'s, byte for byte.
+    let textFor (screen: string) (component': string) (file: string) (states: string list) (specJson: string) (paths: UiPath list) : string =
+        let reaches = states |> List.map (fun s -> s, UiDrive.reach specJson paths s)
+        if reaches |> List.forall (fun (_, r) -> r = UiDrive.Mount) then text screen component' file states
+        else
+            let head =
+                (header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen)
+                    .Replace("""import { render } from "vitest-browser-react";""", "import { render } from \"vitest-browser-react\";\nimport { http, HttpResponse } from \"msw\";")) + driver
+            let one (state: string) (reach: UiDrive.Reach) =
+                let go =
+                    match reach with
+                    | UiDrive.Mount -> $"await open(\"{state}\");"
+                    | UiDrive.Drive(mountState, steps) ->
+                        let acts = String.Join(", ", steps |> List.map (fun st -> $"{{ on: {st.On} }}"))
+                        $"await drive(\"{state}\", \"{mountState}\", [{acts}]);"
+                    | UiDrive.CannotRun why -> "throw new Error(" + JsonSerializer.Serialize(why, JsonSerializerOptions(Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)) + ");"
+                perState.Replace("await open(\"@S@\");", go).Replace("@S@", state)
+            head + String.Join("", reaches |> List.map (fun (s, r) -> one s r)) + "});\n"
 
 /// The generated path test of a screen with a state machine (docs/ui-state-graph.md, "How the Factory can use them"): one test per
 /// `paths` entry, written by the Factory beside the page test and never by an agent. It runs in the same Vitest `ui-page` project
@@ -275,6 +408,57 @@ describe("@SCREEN@ paths", () => {
         let literal = "[\n" + String.Join("", paths |> List.map (fun p -> "  " + one p + ",\n")) + "]"
         let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial).Replace("@PATHS@", literal)
         head + String.Join("", paths |> List.mapi (fun i p -> $"  test({js (title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n")) + "});\n"
+
+    let private failing = """  // A path that ends in a state only a failing write reaches: the load is served, the user's steps are acted, and the write they send fails
+  // with the state's error. The step that is the write's outcome is the failure itself, not a remount.
+  const walkFailing = async (steps: Step[]) => {
+    let answered!: () => void;
+    let release!: () => void;
+    const written = new Promise<void>((r) => { answered = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const last = steps[steps.length - 1].to;
+    worker.use(http.all("*", async ({ request }) => {
+      if (request.method === "GET" || request.method === "HEAD") return undefined;
+      answered();
+      await gate; // the write stays pending (the saving state) until the path reaches its outcome
+      return HttpResponse.json({ error: (spec as any).states[last].error ?? "failed" }, { status: 500 });
+    }));
+    let view = await mount(initial);
+    await checkAria(spec as any, initial, "../previews", approvedAria);
+    for (const [i, step] of steps.entries()) {
+      if ("event" in step.on) {
+        if (i === 0) { await view.unmount(); view = await mount(step.to); }
+        else { release(); await Promise.race([written, new Promise<void>((_, no) => setTimeout(() => no(new Error("could_not_run: the steps sent no write request, so there was nothing to fail")), 5000))]); }
+      } else await act(step.on);
+      await checkAria(spec as any, step.to, "../previews", approvedAria);
+    }
+  };
+
+"""
+
+    /// The path test of a screen with a state machine: `text`, except that a path ending in a state only a failing write reaches (UiDrive) is walked
+    /// by driving it, and one that cannot be driven fails as `could_not_run`. Every other path and every assertion is unchanged; without such a path
+    /// the file is `text`'s, byte for byte.
+    let textFor (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) (specJson: string) : string =
+        let reaches = paths |> List.map (fun p -> p, UiDrive.reach specJson paths p.Target)
+        if reaches |> List.forall (fun (_, r) -> r = UiDrive.Mount) then text screen component' file initial paths
+        else
+            let plain = text screen component' file initial paths
+            let imported = plain.Replace("""import { render } from "vitest-browser-react";""", "import { render } from \"vitest-browser-react\";\nimport { http, HttpResponse } from \"msw\";")
+            let anchor = "  const walk = async (steps: Step[]) => {"
+            let withDriver = imported.Replace(anchor, failing + anchor)
+            // The path's own prefix is what is driven: a path that reaches the target through the same steps as the first one found.
+            let body (i: int) (p: UiPath) (r: UiDrive.Reach) =
+                let call =
+                    match r with
+                    | UiDrive.Mount -> $"await walk(paths[{i}].steps);"
+                    | UiDrive.Drive _ -> $"await walkFailing(paths[{i}].steps);"
+                    | UiDrive.CannotRun why -> "throw new Error(" + js why + ");"
+                $"  test({js (title (i + 1) p)}, async () => {{ {call} }});\n"
+            let tests = String.Join("", reaches |> List.mapi (fun i (p, r) -> body i p r))
+            let cut = withDriver.IndexOf("  test(\"path 1")
+            let cut = if cut < 0 then withDriver.LastIndexOf "});\n" else cut
+            withDriver.Substring(0, cut) + tests + "});\n"
 
 /// The generated path test of a page that hosts new-style overlays (designc docs/ui-state-graph.md "Overlays"). The machine is the combined
 /// page + overlay machine, so path states are pairs `page|overlay` (`overlay` is `closed` or `<overlay screen>/<state>`). Steps act on the
