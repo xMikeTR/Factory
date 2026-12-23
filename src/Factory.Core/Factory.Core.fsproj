@@ -24,6 +24,7 @@
     <Compile Include="Regression.fs" />
     <Compile Include="Suite.fs" />
     <Compile Include="Quality.fs" />
+    <Compile Include="FileSize.fs" />
     <Compile Include="Fitness.fs" />
     <Compile Include="AllowedEdges.fs" />
     <Compile Include="UiGuard.fs" />

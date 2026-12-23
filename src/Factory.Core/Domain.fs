@@ -133,7 +133,7 @@ type UiScreen =
       /// For such a page `Machine` is the combined page + overlay machine and path steps carry `page|overlay` pair states.
       Overlays: string list }
 
-/// Screens that are new-style overlays are built inside their host page, never as pages of their own.
+/// Screens that are new-style overlays are rendered by their host page (as components, ideally their own files beside it), never as pages of their own.
 [<RequireQualifiedAccess>]
 module UiOverlay =
     let names (screens: UiScreen list) : Set<string> = screens |> List.collect (fun s -> s.Overlays) |> Set.ofList

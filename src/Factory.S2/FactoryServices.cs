@@ -81,11 +81,16 @@ public sealed record FactorySettings(
     IReadOnlyList<string>? CodegenTypescript = null,
     /// `codegen: { handWritten: off|report|block }`: how the `generated_boundary` stage treats hand-written clients and DTOs. Default report.
     QualityMode CodegenHandWritten = QualityMode.Report,
+    /// The file-size ratchet (block, 1000 lines unless set); see FileSizePolicy.
+    FileSizePolicy? FileSize = null,
     /// A change run's registry checked out (detached) at the approved commit, under the run folder; null for a single-item handover.
     /// Frozen inputs (P models, UI specs) are read from it; the registry's ledger and decisions stay in RegistryPath.
     string? ApprovedRegistry = null)
 {
     /// Where frozen design files are read from: the approved commit's worktree for a change run, else the registry folder.
+    /// The file-size ratchet in force (the default when none was resolved, as in tests that build settings by hand).
+    public FileSizePolicy FileSizeRule => FileSize ?? FileSizePolicy.Default;
+
     public string RegistryRead => ApprovedRegistry ?? RegistryPath;
 
     /// The names the plan validator checks task repos against; empty means unchecked (single repo).
@@ -119,6 +124,7 @@ public sealed record FactorySettings(
         CodegenCsharp: CodegenPolicyFile.Load(Path.GetFullPath(repo)).Csharp,
         CodegenTypescript: CodegenPolicyFile.Load(Path.GetFullPath(repo)).Typescript,
         CodegenHandWritten: CodegenPolicyFile.Load(Path.GetFullPath(repo)).HandWritten,
+        FileSize: FileSizePolicy.Resolve(QualityPolicyFile.Load(Path.GetFullPath(repo)), Environment.GetEnvironmentVariable(FileSizePolicy.ModeVariable), Environment.GetEnvironmentVariable(FileSizePolicy.LinesVariable)),
         TokenLintCommand: Environment.GetEnvironmentVariable("FACTORY_TOKEN_LINT_CMD"),
         PlaywrightCli: Environment.GetEnvironmentVariable("FACTORY_PLAYWRIGHT_CLI") != "0",
         ScreenshotCommand: Environment.GetEnvironmentVariable("FACTORY_SCREENSHOT_CMD"),

@@ -23,7 +23,8 @@ public sealed record AllowListPolicy(QualityMode Default, IReadOnlyDictionary<st
 
 public sealed record QualityPolicy(QualityMode Mode, QualityThresholds Thresholds, MutationPolicy? Mutation = null, bool Coverage = false,
     IReadOnlyList<ForbiddenDependency>? ForbidRules = null, IReadOnlyList<string>? FlakyCommands = null,
-    IReadOnlyList<ForbiddenDependency>? ForbidNamespaceRules = null, UiPolicy? Ui = null, AllowListPolicy? AllowList = null)
+    IReadOnlyList<ForbiddenDependency>? ForbidNamespaceRules = null, UiPolicy? Ui = null, AllowListPolicy? AllowList = null,
+    QualityMode? FileSize = null, int? MaxFileLines = null)
 {
     /// Namespace dependencies this repo forbids, read from the compiled assemblies (ArchUnitNET). Patterns are namespace paths: Fares/Domain/**.
     public IReadOnlyList<ForbiddenDependency> ForbidNamespaces => ForbidNamespaceRules ?? [];
@@ -52,6 +53,8 @@ public sealed record QualityPolicy(QualityMode Mode, QualityThresholds Threshold
 ///     allowList: report | block       # the design's allow list (dependencies.json): one word for every repo, or { <repo>: report|block } ("." in a single-repo run); unset inherits `mode`
 ///     ui: { globs: [...], testGlobs: [...] }  # UI regression guard (on when present; {} = default globs); the contract is .factory/ui-contract.yaml
 ///     flaky: ["dotnet test --filter Slow"]  # commands (substrings) whose failure is re-run once alone
+///     fileSize: off | report | block  # the file-size ratchet; unset takes FACTORY_FILE_SIZE_MODE, else block
+///     maxFileLines: 1000              # the file-size limit; unset takes FACTORY_MAX_FILE_LINES, else 1000
 ///     mutationMinScore: 0.8           # share of mutants on changed lines the tests must kill
 public static class QualityPolicyFile
 {
@@ -73,6 +76,8 @@ public static class QualityPolicyFile
         public List<string>? Flaky { get; set; }
         public UiSection? Ui { get; set; }
         public object? AllowList { get; set; }
+        public string? FileSize { get; set; }
+        public int? MaxFileLines { get; set; }
     }
 
     private sealed class UiSection { public List<string>? Globs { get; set; } public List<string>? TestGlobs { get; set; } }
@@ -95,6 +100,8 @@ public static class QualityPolicyFile
         if (q.MaxCyclomatic is <= 0) errors.Add("quality.maxCyclomatic: must be > 0");
         if (q.MaxCrap is <= 0) errors.Add("quality.maxCrap: must be > 0");
         if (q.MaxLines is <= 0) errors.Add("quality.maxLines: must be > 0");
+        var fileSize = q.FileSize is null ? null : Mode("fileSize", q.FileSize, QualityMode.Block, errors);
+        if (q.MaxFileLines is <= 0) errors.Add("quality.maxFileLines: must be > 0");
         if (q.MutationMinScore is <= 0 or > 1) errors.Add("quality.mutationMinScore: must be in (0, 1]");
 
         var forbid = Rules("forbid", q.Forbid, namespaces: false, errors);
@@ -105,7 +112,7 @@ public static class QualityPolicyFile
         if (errors.Count > 0) throw new FactoryRejectedException($"{path} is invalid", errors.ToArray());
         var d = Default.Thresholds;
         return new QualityPolicy(mode!.Value, new QualityThresholds(q.MaxCyclomatic ?? d.MaxCyclomatic, q.MaxCrap ?? d.MaxCrap, q.MaxLines ?? d.MaxLines),
-            new MutationPolicy(mutation!.Value, new MutationThresholds(q.MutationMinScore ?? 0.8)), q.Coverage ?? false, forbid, (q.Flaky ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList(), forbidNamespaces, ui, allowList);
+            new MutationPolicy(mutation!.Value, new MutationThresholds(q.MutationMinScore ?? 0.8)), q.Coverage ?? false, forbid, (q.Flaky ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList(), forbidNamespaces, ui, allowList, fileSize, q.MaxFileLines);
     }
 
     /// `allowList`: absent inherits the global mode; a word applies to every repo; a map names repos (the others inherit). `off` is not offered.

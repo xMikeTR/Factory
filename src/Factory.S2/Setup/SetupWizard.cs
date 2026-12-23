@@ -1,10 +1,11 @@
+using Factory.Harness.Policy;
 using Factory.Harness.Sandbox;
 using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
 
 namespace Factory.S2.Setup;
 
-/// `factory-s2 setup [--section models|sandbox|contracts|pobserve|langfuse|npm|code-prs|commands] [--code-prs host|local --commands "<prefixes;...>" --repo <folder to suggest commands from> --sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --pobserve-logs <folder> --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
+/// `factory-s2 setup [--section models|sandbox|contracts|pobserve|file-size|langfuse|npm|code-prs|commands] [--code-prs host|local --commands "<prefixes;...>" --repo <folder to suggest commands from> --sandbox s --designc-dir <designc app folder> (sandbox section) --contracts c --pobserve-logs <folder> --file-size-mode off|report|block --max-file-lines <n> --langfuse-host u --capture-content --npmrc <path>] [--provider p --project x --region r --gateway-url u --gateway-timeout s --model-frontier m --model-standard m --model-small m --reviewer-model m --reviewer-same-family --yes]`.
 /// One question at a time, each with a detected default (Enter accepts it); a flag answers its question. It shows the change as a diff against the
 /// current file and asks before writing. It writes only FACTORY_* values that are not secrets, and makes no model call unless asked to test.
 /// `setup profile <name>` saves a run profile for `features` (SetupProfile).
@@ -37,8 +38,8 @@ public static class SetupWizard
 
         o.WriteLine($"factory-s2 setup: writes {ctx.ConfigPath} (no secrets, no model call). Enter accepts the [default].");
         var section = flags.GetValueOrDefault("section") ?? "all";
-        if (section is not ("all" or "models" or "sandbox" or "contracts" or "pobserve" or "langfuse" or "npm" or "code-prs" or "commands"))
-            throw new ArgumentException("--section must be models|sandbox|contracts|pobserve|langfuse|npm|code-prs|commands");
+        if (section is not ("all" or "models" or "sandbox" or "contracts" or "pobserve" or "file-size" or "langfuse" or "npm" or "code-prs" or "commands"))
+            throw new ArgumentException("--section must be models|sandbox|contracts|pobserve|langfuse|npm|code-prs|commands|file-size");
         var want = new Dictionary<string, string?>();
         var secretHints = new List<(string Name, string Value)>();
         var runModels = section is "all" or "models";
@@ -188,6 +189,17 @@ public static class SetupWizard
             var logs = Answer("pobserve-logs", "Folder of the PObserve event logs, in the worktree", Cur("FACTORY_POBSERVE_LOGS") is { Length: > 0 } pl ? pl : PObserveRun.DefaultLogs,
                 v => v.Trim().Length > 0 ? null : "a folder is required");
             want["FACTORY_POBSERVE_LOGS"] = logs == PObserveRun.DefaultLogs ? null : logs;
+        }
+        // asked for only when named (--section file-size, --file-size-mode or --max-file-lines), like pobserve. A value equal to the default is not pinned.
+        if (section == "file-size" || flags.ContainsKey("file-size-mode") || flags.ContainsKey("max-file-lines"))
+        {
+            o.WriteLine("The file-size ratchet: a source or test file over the limit may not grow, and no file may cross it. A repo's .factory/policy.yaml (quality.fileSize, quality.maxFileLines) overrides these.");
+            var mode = Answer("file-size-mode", "File-size rule (block | report | off)", Cur(FileSizePolicy.ModeVariable) is { Length: > 0 } fm ? fm : "block",
+                v => FileSizePolicy.ParseMode(v) is not null && v == v.Trim().ToLowerInvariant() ? null : "answer block, report or off");
+            want[FileSizePolicy.ModeVariable] = mode == "block" ? null : mode;
+            var lines = Answer("max-file-lines", "Most lines a source file may have", Cur(FileSizePolicy.LinesVariable) is { Length: > 0 } fl ? fl : FileSizePolicy.Default.MaxLines.ToString(),
+                v => SettingsCatalog.Refusal(FileSizePolicy.LinesVariable, v));
+            want[FileSizePolicy.LinesVariable] = lines == FileSizePolicy.Default.MaxLines.ToString() ? null : lines;
         }
         if (Wants("langfuse", "Langfuse tracing", "langfuse-host", "capture-content"))
         {

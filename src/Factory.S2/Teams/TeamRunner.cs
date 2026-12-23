@@ -64,12 +64,16 @@ public sealed class TeamRunner(FactoryServices svc, Handover handover, string ru
 
 /// One task from its current state to Passed, Blocked or Failed.
 /// `baseline` is the team's P2P baseline (null: the suite writes no results, so no P2P check).
-internal sealed class TaskLoop(
+internal sealed partial class TaskLoop(
     FactoryServices svc, Handover handover, string runId, Team team, PlannedTask task, string worktree, IReadOnlyList<TestResult>? baseline)
 {
     private readonly string _teamId = team.Id.Value;
     private readonly string _taskId = task.Id.Value;
     private readonly Limits _limits = svc.Settings.TaskLimits;
+    // What the other part of this class (TaskLoop.Quality.cs) reads: a primary constructor's parameters are not visible outside this part.
+    private FactoryServices Svc => svc;
+    private string RunId => runId;
+    private string Worktree => worktree;
 
     private string? _stage; // the last stage this loop reported, so a stage is reported once per change
     private string? _approachNote;
@@ -234,6 +238,8 @@ internal sealed class TaskLoop(
         await using var reads = NewReads(ct);
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await QualityOutcomeAsync(attempt, reads, ct) is { } quality)
             green.Add(quality); // block mode: a ratchet violation is not green
+        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await FileSizeOutcomeAsync(attempt, task.Writes.Concat(task.TestWrites).ToList(), ct) is { } fileSize)
+            green.Add(fileSize); // block mode: a source file over the size limit that was not already, or that grew, is not green
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await AllowListOutcomeAsync(attempt, reads, ct) is { } allowList)
             green.Add(allowList); // block mode: an edge the design does not allow is not green
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await BoundaryOutcomeAsync(attempt, ct) is { } boundary)
@@ -441,6 +447,7 @@ internal sealed class TaskLoop(
         Selection Select(IReadOnlyList<Nomination> nominations) => SelectContext(defaults, nominations);
         var agent = svc.Agents.Create(new AgentScope(runId, Roles.TaskPlanner, _teamId, _taskId), tier,
             Briefs.Prompt("task-planner"), Workspace(signals, sandbox: null, []).TaskPlannerTools(Select), TurnBudget.ForPlanning("submit_approach"));
+        await RefreshNearLimitAsync(task.Writes.Concat(task.TestWrites), ct);
         var response = await agent.RunAsync(Brief(task.Writes.Concat(task.TestWrites), null).Messages, cancellationToken: ct);
 
         if (signals.NeedsDecision is { } raised)
@@ -525,6 +532,7 @@ internal sealed class TaskLoop(
         var budget = new TurnBudget(exempt: ExemptFromCap, idleLimit: IdleLimit);
         var agent = svc.Agents.Create(new AgentScope(runId, role, _teamId, _taskId), tier,
             Briefs.Prompt(prompt), role == Roles.Implementer ? workspace.ImplementerTools(svc.Settings.PlaywrightCli) : role == Roles.TestAuthor ? workspace.TestAuthorTools() : workspace.ExecutorTools(), budget);
+        await RefreshNearLimitAsync(writable, ct);
         var brief = Brief(writable, await ContextPackAsync(ct));
         _handoff = null; // the brief above carried it
         var response = await agent.RunAsync(brief.Messages, cancellationToken: ct);
@@ -669,71 +677,11 @@ internal sealed class TaskLoop(
                 + UiLines(violations) + (answer.OptionId == "C" ? $"\nGuidance: {answer.Note}" : "");
     }
 
-    /// The quality ratchet over the task's diff. Block mode returns a failing outcome that joins the
-    /// green ones (so it is refused and reaches the next brief); report mode only writes the ledger row.
-    private async Task<VerifyOutcome?> QualityOutcomeAsync(int attempt, EdgeReads reads, CancellationToken ct)
-    {
-        if (svc.Settings.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
-        var started = DateTime.UtcNow;
-        var lines = await QualityLinesAsync(policy, reads, ct);
-        if (lines.Count == 0)
-        {
-            if (policy.Mode == QualityMode.Report) await svc.LogAsync(runId, "quality", LedgerKinds.Verify, "clean", JsonSerializer.Serialize(new { attempt }), _teamId, _taskId, ct);
-            return null;
-        }
-        var block = policy.Mode == QualityMode.Block;
-        await svc.LogAsync(runId, "quality", LedgerKinds.Verify, block ? "blocked" : "reported",
-            JsonSerializer.Serialize(new { attempt, violations = lines }), _teamId, _taskId, ct);
-        return block ? new VerifyOutcome("quality", 1, (long)(DateTime.UtcNow - started).TotalMilliseconds,
-            "The change leaves code harder to maintain than the policy allows. Simplify it (extract, flatten, remove branches):\n" + string.Join("\n", lines)) : null;
-    }
-
     private string? Repo => AllowedEdges.taskRepo(handover.Elements, task) is { } r ? r.Value : null;
 
     private readonly HashSet<(ElementId, ElementId)> _debtLogged = [];
 
     private EdgeReads NewReads(CancellationToken ct) => new(svc.Sandboxes, svc.Git, worktree, runId, ct);
-
-    /// The design's allow list over the task's diff (project references, cross-assembly type use, TS imports). The mode is the task's
-    /// repo's `quality.allowList`, else the global `quality.mode`. Report logs and lets the task through; block fails verify. Either way
-    /// the line names the missing relationship. Pairs the baseline already crossed are debt: ledgered once as `asbuilt_edge`.
-    private async Task<VerifyOutcome?> AllowListOutcomeAsync(int attempt, EdgeReads reads, CancellationToken ct)
-    {
-        if (svc.Settings.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
-        var started = DateTime.UtcNow;
-        var repo = Repo;
-        var found = await AllowedAsync(reads, repo, ct);
-        foreach (var (from, to) in found.Debt)
-            if (_debtLogged.Add((from, to)))
-                await svc.LogAsync(runId, "quality", LedgerKinds.AsBuiltEdge, "debt",
-                    JsonSerializer.Serialize(new { from = from.Value, to = to.Value }), _teamId, _taskId, ct);
-        var mode = policy.AllowList?.ModeFor(repo) ?? policy.Mode;
-        if (mode == QualityMode.Off) return null;
-        var block = mode == QualityMode.Block;
-        if (found.New.Count == 0)
-        {
-            if (mode == QualityMode.Report) await svc.LogAsync(runId, "allow_list", LedgerKinds.Verify, "clean", JsonSerializer.Serialize(new { attempt }), _teamId, _taskId, ct);
-            return null;
-        }
-        var kind = (EdgeKind k) => k.IsProjectReference ? "project" : k.IsAssemblyUse ? "assembly" : "import";
-        await svc.LogAsync(runId, "allow_list", LedgerKinds.Verify, block ? "blocked" : "reported",
-            JsonSerializer.Serialize(new
-            {
-                attempt, repo = repo ?? ".", mode = block ? "block" : "report",
-                violations = found.New.Select(v => new { kind = kind(v.Kind), source = v.Edge.Source, target = v.Edge.Target, from = v.FromElement.Value, to = v.ToElement.Value, origin = "translation_error" })
-            }), _teamId, _taskId, ct);
-        if (!block)
-        {
-            foreach (var (from, to) in found.New.Select(v => (v.FromElement, v.ToElement)).Distinct())
-                if (_debtLogged.Add((from, to)))
-                    await svc.LogAsync(runId, "quality", LedgerKinds.AsBuiltEdge, "reported",
-                        JsonSerializer.Serialize(new { from = from.Value, to = to.Value }), _teamId, _taskId, ct);
-            return null;
-        }
-        return new VerifyOutcome("allow_list", 1, (long)(DateTime.UtcNow - started).TotalMilliseconds,
-            "The change adds dependencies the design does not allow (translation_error: the code must follow the design). Remove each one, or depend only on elements the design allows:\n"
-            + string.Join("\n", found.New.Select(AllowedEdges.line)));
-    }
 
     /// Hand-written clients and DTOs for what the Factory generated from the pinned contracts, in what the task wrote (not its tests: they may
     /// call endpoints raw). Mode is `codegen.handWritten`. Report logs and lets the task through; block fails verify and names the generated code to use.
@@ -958,7 +906,7 @@ internal sealed class TaskLoop(
         if (_repair is not null) failures = $"{_repair}\n\n{failures}".TrimEnd();
         if (_handoff is not null) failures = $"{_handoff}\n\n{failures}".TrimEnd();
         return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId)),
-            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks()) with { Images = _repairImages };
+            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks(), FileLimit, _nearLimit) with { Images = _repairImages };
     }
 
     private bool InScope(string path, IEnumerable<PathPattern> writable) =>
@@ -1010,7 +958,7 @@ internal sealed class TaskLoop(
 
     private ScopedWorkspace Workspace(TurnSignals signals, Factory.Harness.Sandbox.ICommandSandbox? sandbox, IReadOnlyList<PathPattern> writable) =>
         new(worktree, writable.ToList(), handover.ProtectedPaths.ToList(), svc.Settings.CommandAllowList, signals, sandbox,
-            svc.Settings.QualityPolicy is { Mode: not QualityMode.Off } or { Ui: not null } ? ct => FastFindingsAsync(writable, ct) : null,
+            svc.Settings.QualityPolicy is { Mode: not QualityMode.Off } or { Ui: not null } || svc.Settings.FileSizeRule.Mode != QualityMode.Off ? ct => FastFindingsAsync(writable, ct) : null,
             svc.Settings.References, referenceMaps: new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList()));
 
     /// What `check_quality` shows the Implementer: the same ratchet verify applies (and the UI guard's findings), so nothing surprises it there,
@@ -1018,41 +966,26 @@ internal sealed class TaskLoop(
     /// that does not finish is named as not run and left to verify, so a slow check never holds the turn (and the prompt cache).
     private async Task<string> FastFindingsAsync(IReadOnlyList<PathPattern> writable, CancellationToken ct)
     {
-        var policy = svc.Settings.QualityPolicy!;
+        var policy = svc.Settings.QualityPolicy;
         var parts = new List<FastCheck.Part>
         {
             new("scope", async c => (await svc.Git.ChangedPathsAsync(worktree, c)).Where(p => !InScope(p, writable)).Select(p => $"- {p} is outside your write paths; verify reverts it").ToList()),
             new("ui", async c => (await UiViolationsAsync(c)).Select(UiLine).ToList()),
         };
         await using var reads = NewReads(ct);
-        if (policy.Mode != QualityMode.Off)
+        if (policy is { Mode: not QualityMode.Off })
         {
             parts.Add(new("quality", async c => await QualityLinesAsync(policy, reads, c)));
             parts.Add(new("allow_list", async c => (await AllowedAsync(reads, Repo, c)).New.Select(AllowedEdges.line).ToList()));
         }
+        if (svc.Settings.FileSizeRule.Mode != QualityMode.Off)
+            parts.Add(new("file_size", async c => await FileSizeLinesAsync(writable, c)));
         if (svc.Settings.CodegenHandWritten != QualityMode.Off)
             parts.Add(new("generated_boundary", async c => (await BoundaryFindingsAsync(c) ?? []).Select(f => GeneratedBoundary.line(f)).ToList()));
         // awaited, not ContinueWith(OnlyOnRanToCompletion): that turned a fault in a part into a bare TaskCanceledException.
         var found = await FastCheck.RunAsync(parts, FastCheck.DefaultBudget, ct);
         return found == "no findings" ? "" : found;
     }
-
-    private async Task<List<string>> QualityLinesAsync(QualityPolicy policy, EdgeReads reads, CancellationToken ct) =>
-    [
-        .. (await QualityGate.EvaluateAsync(svc.Git, worktree, runId, policy.Thresholds, ct, svc.Sandboxes, policy.Coverage)).Select(QualityLine),
-        .. (await QualityGate.ForbiddenAsync(svc.Git, worktree, runId, policy.Forbid, ct)).Select(RuleLine),
-        .. (await TsGate.CheckAsync(reads, svc.Git, worktree, runId, policy.Forbid, ct)).Select(RuleLine),
-        .. (await NamespaceGate.CheckAsync(reads, policy.ForbidNamespaces)).Select(RuleLine),
-        .. (await QualityGate.AssertionsAsync(svc.Git, worktree, runId, ct)).Select(AssertionLine),
-    ];
-
-    private static string AssertionLine(AssertionDrop d) =>
-        $"- {d.File}: {d.After} assertions, {d.Before} on the integration branch; tests must not get weaker (restore them, or add ones that check the new behaviour)";
-
-    private static string RuleLine(RuleViolation v) => $"- {v.Edge.Source} references {v.Edge.Target}: forbidden by the repo's rules ({v.Rule.Why})";
-
-    private static string QualityLine(QualityViolation v) => $"- {v.Function.File}:{v.Function.Line} {v.Function.Name}: {v.Measure} {v.Value:0.#} "
-        + (v.Baseline is { } b ? $"(was {b:0.#}; touched code must not get worse)" : $"(limit {v.Limit:0.#} for new code)");
 
     private async Task<TaskState> ApplyAsync(TaskState state, TaskEvent ev, CancellationToken ct)
     {

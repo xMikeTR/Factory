@@ -59,6 +59,8 @@ sql/ledger.sql           Postgres ledger + System 3 starter views
 examples/fares-v3/     Booking lost-update handover and a valid plan
 ```
 
+**`quality.fileSize`** (`off`, `report` or `block`, default `block`) and **`quality.maxFileLines`** (default 1000) set the file-size ratchet. A source or test file (.cs .fs .ts .tsx .js and the like) a task changes may not cross the limit when it was at or under it at the integration branch, and a file already over it may not grow; a new file over it fails. A rename keeps the old file's size as its baseline. Generated files (the generated list and marker), lock files, `node_modules`, `vendor`, build output and fixtures are not measured. The task brief tells the agent the limit and lists in-scope files near or over it; a block message names the file, its lines, the limit and its size at base and says to move a cohesive part into its own file beside it. The keys override the `FACTORY_FILE_SIZE_MODE` and `FACTORY_MAX_FILE_LINES` settings (`factory-s2 setup --section file-size`, `config show`, `config set`, `doctor`). A split needs a write path that covers a sibling file: give a task a folder or stem glob rather than one exact file.
+
 **`quality.allowList`** (in the quality policy file) sets the mode of the design allow-list check
 (an added project reference, cross-assembly type use or TS import between two design elements the
 model does not allow). It is `report` or `block`, applying to every repo, or a map of repo name to

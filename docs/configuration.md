@@ -92,3 +92,12 @@ Langfuse's `langfuse.trace.tags=[designc]` and `langfuse.session.id=<run id>`. E
 Prompts and replies stay off spans unless `FACTORY_OTEL_CAPTURE_CONTENT=1`.
 Opt-in check against langfuse-local (v4; read back through `/api/public/v2/observations`):
 `. ~/Desktop/Coding/langfuse-local/env.sh; FACTORY_LIVE_LANGFUSE=1 dotnet test tests/Factory.Integration.Tests --filter LiveLangfuse`.
+
+## File size
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `FACTORY_FILE_SIZE_MODE` | `block` | `off`, `report` or `block`. Whether a task's source or test file over the limit (new, crossing it, or growing past a size already over it) fails the quality gate. |
+| `FACTORY_MAX_FILE_LINES` | `1000` | Lines per source file. |
+
+Set with `factory-s2 setup --section file-size`, `config set`, shown by `config show` and `doctor`. `quality.fileSize` and `quality.maxFileLines` in the policy file override both. See `docs/reference.md`.

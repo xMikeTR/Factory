@@ -1,5 +1,6 @@
 using Factory.Core;
 using Factory.Harness;
+using Factory.Harness.Policy;
 using static Factory.S2.CliOptions;
 
 namespace Factory.S2.Setup;
@@ -93,6 +94,8 @@ public static class Defaults
             "FACTORY_PROVIDER" => "openai",
             "FACTORY_CODE_PRS" => "host",
             "FACTORY_COMMANDS" => CommandList.DotnetDefault,
+            "FACTORY_FILE_SIZE_MODE" => "block",
+            "FACTORY_MAX_FILE_LINES" => FileSizePolicy.Default.MaxLines.ToString(),
             "FACTORY_VERTEX_REGION" when provider == "vertex" => "global",
             "FACTORY_MODEL_FRONTIER" => ModelsFor(provider).Frontier,
             "FACTORY_MODEL_STANDARD" => ModelsFor(provider).Standard,

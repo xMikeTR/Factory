@@ -45,6 +45,7 @@
     <Compile Include="PropertyTestsTests.fs" />
     <Compile Include="UnitsTests.fs" />
     <Compile Include="GeneratedBoundaryTests.fs" />
+    <Compile Include="FileSizeTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 

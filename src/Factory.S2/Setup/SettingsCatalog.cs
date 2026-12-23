@@ -15,6 +15,7 @@ public static class SettingsCatalog
         ["FACTORY_REVIEWER_SAME_FAMILY"] = ["allow"],
         ["FACTORY_CODE_PRS"] = ["host", "local"],
         ["FACTORY_CONTRACTS"] = ["off", "warn", "require"],
+        ["FACTORY_FILE_SIZE_MODE"] = ["off", "report", "block"],
     };
 
     /// Every name `config set` accepts or `config show` lists, sorted. Secrets are in it (shown only as set/unset), not settable.
@@ -25,9 +26,9 @@ public static class SettingsCatalog
             "ANTHROPIC_API_KEY", "LANGFUSE_HOST", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "OTEL_EXPORTER_OTLP_ENDPOINT",
             "FACTORY_ACCEPTANCE_CMD", "FACTORY_BASE_BRANCH", "FACTORY_BROWSER_TOOL", "FACTORY_CATALOG", "FACTORY_CODEGEN", "FACTORY_CODE_PRS", "FACTORY_COMMANDS",
             "FACTORY_CONTAINER_ENGINE", "FACTORY_CONTAINER_USER", "FACTORY_CONTEXT_DIR", "FACTORY_CONTEXT_INJECT", "FACTORY_CONTEXT_SOURCE", "FACTORY_CONTRACTS",
-            "FACTORY_DESIGNC_CORE", "FACTORY_DESIGNC_DIR", "FACTORY_FEATURES_TOKEN", "FACTORY_GATEWAY_CACHE_CONTROL", "FACTORY_GATEWAY_KEY", "FACTORY_GATEWAY_TIMEOUT_SEC",
+            "FACTORY_DESIGNC_CORE", "FACTORY_DESIGNC_DIR", "FACTORY_FEATURES_TOKEN", "FACTORY_FILE_SIZE_MODE", "FACTORY_GATEWAY_CACHE_CONTROL", "FACTORY_GATEWAY_KEY", "FACTORY_GATEWAY_TIMEOUT_SEC",
             "FACTORY_GATEWAY_URL", "FACTORY_HEAVY_SLOTS", "FACTORY_HOLDOUT_RETRIES", "FACTORY_IDLE_HANDOFF_SECONDS", "FACTORY_INTEGRATION_TEST_CMD",
-            "FACTORY_LINT_REPORT", "FACTORY_MAX_FIX_ROUNDS", "FACTORY_MAX_PLANNER_ATTEMPTS", "FACTORY_MAX_TURNS", "FACTORY_MAX_VERIFY_ATTEMPTS",
+            "FACTORY_LINT_REPORT", "FACTORY_MAX_FILE_LINES", "FACTORY_MAX_FIX_ROUNDS", "FACTORY_MAX_PLANNER_ATTEMPTS", "FACTORY_MAX_TURNS", "FACTORY_MAX_VERIFY_ATTEMPTS",
             "FACTORY_MERGE_APPROVERS", "FACTORY_MERGE_ENFORCEMENT", "FACTORY_MODEL_FAMILY", "FACTORY_MODEL_FRONTIER", "FACTORY_MODEL_SMALL",
             "FACTORY_MODEL_STANDARD", "FACTORY_MUTATION_FULL_TIMEOUT_MIN", "FACTORY_NPMRC", "FACTORY_OTEL_CAPTURE_CONTENT", "FACTORY_P2P_AFFECTED", "FACTORY_PLAYWRIGHT_CLI",
             "FACTORY_POBSERVE_CMD", "FACTORY_POBSERVE_LOGS", "FACTORY_POLICY_DIR", "FACTORY_PROBE", "FACTORY_PROBE_TIMEOUT_MIN", "FACTORY_PROVIDER", "FACTORY_REGISTRY",
@@ -65,6 +66,8 @@ public static class SettingsCatalog
             return $"{name} must be {string.Join("|", allowed)}, not '{value}'";
         if (name is "FACTORY_GATEWAY_TIMEOUT_SEC" or "FACTORY_REVIEWER_GATEWAY_TIMEOUT_SEC" && !(int.TryParse(value, out var secs) && secs > 0))
             return $"{name} must be a whole number of seconds above 0, not '{value}'";
+        if (name == "FACTORY_MAX_FILE_LINES" && !(int.TryParse(value, out var fileLines) && fileLines > 0))
+            return $"{name} must be a whole number of lines above 0, not '{value}'";
         if (name == "FACTORY_CONTAINER_ENGINE" && value is not ("podman" or "docker")) return "must be podman or docker";
         if (name == "FACTORY_CONTAINER_USER" && Factory.Harness.Sandbox.ContainerUsers.Problem(value) is { } userProblem) return userProblem;
         if (name == "FACTORY_SANDBOX" && SandboxProblem(value) is { } sandbox) return sandbox;
