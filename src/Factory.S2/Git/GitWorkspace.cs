@@ -67,6 +67,8 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     {
         var path = IntegrationPath(runId);
         if (Directory.Exists(path)) return path;
+        await using var _ = await WorktreeGate.EnterAsync(repoPath, ct);
+        if (Directory.Exists(path)) return path; // another caller made it while this one waited
         var branch = IntegrationBranch(runId);
         if (await BranchExistsAsync(branch, ct))
             await GitAsync(repoPath, ct, "worktree", "add", path, branch);
@@ -79,6 +81,8 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     {
         var path = TeamPath(runId, teamId);
         if (Directory.Exists(path)) return path;
+        await using var _ = await WorktreeGate.EnterAsync(repoPath, ct);
+        if (Directory.Exists(path)) return path; // another caller made it while this one waited
         var branch = TeamBranch(runId, teamId);
         if (await BranchExistsAsync(branch, ct))
             await GitAsync(repoPath, ct, "worktree", "add", path, branch);
@@ -102,10 +106,12 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     public async Task<BaselineCheckout> BaselineCheckoutAsync(string runId, CancellationToken ct, string? branch = null)
     {
         var path = Path.Combine(RunRoot(runId), $"baseline-{Guid.NewGuid():N}");
-        await GitAsync(repoPath, ct, "worktree", "add", "--detach", path, branch ?? IntegrationBranch(runId));
+        await using (await WorktreeGate.EnterAsync(repoPath, ct))
+            await GitAsync(repoPath, ct, "worktree", "add", "--detach", path, branch ?? IntegrationBranch(runId));
         return new BaselineCheckout(path, async () =>
         {
-            await GitAsync(repoPath, CancellationToken.None, check: false, "worktree", "remove", "--force", path);
+            await using (await WorktreeGate.EnterAsync(repoPath, CancellationToken.None))
+                await GitAsync(repoPath, CancellationToken.None, check: false, "worktree", "remove", "--force", path);
             if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         });
     }
@@ -115,6 +121,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     public async Task RemoveRunAsync(string runId, CancellationToken ct)
     {
         var root = RunRoot(runId);
+        await using var _ = await WorktreeGate.EnterAsync(repoPath, ct); // remove, prune and the branch deletes all read every worktree entry
         if (Directory.Exists(root))
         {
             foreach (var dir in Directory.GetDirectories(root))

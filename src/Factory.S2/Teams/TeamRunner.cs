@@ -14,7 +14,7 @@ namespace Factory.S2.Teams;
 
 using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.Core from inside Factory.*
 
-public enum TeamStatus { Passed, Blocked, Failed }
+public enum TeamStatus { Passed, Blocked, Failed, UsageLimit /* model usage ran out: neither passed nor failed; the run stops to be resumed */ }
 
 public sealed record TeamResult(string TeamId, TeamStatus Status, BlockedTask? Blocked = null, string? Failure = null);
 
@@ -421,7 +421,7 @@ internal sealed class TaskLoop(
         var request = new BundleRequest(handover.Id, null, _taskId, role, task.Elements.Select(e => e.Value).ToList());
         var fetch = await svc.Context.FetchAsync(request, ct);
         if (fetch is BundleFetch.Fetched fetched) FactoryTelemetry.RecordBundle(_span, fetched.Bundle.BundleId);
-        _bundle = svc.InjectContext && fetch is BundleFetch.Fetched f ? f.Bundle : null;
+        _bundle = svc.InjectContext && fetch is BundleFetch.Fetched f ? f.Bundle : null; if (fetch is BundleFetch.Missed { Source: "none" }) return; // no source set up: no row (a missing row reads as bundle none)
         await svc.LogAsync(runId, "context", LedgerKinds.Context, fetch is BundleFetch.Fetched ? "fetched" : "missed",
             ContextRecording.Payload(role, fetch), _teamId, _taskId, ct);
     }

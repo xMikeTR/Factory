@@ -71,7 +71,13 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
         }
         JsonNode? j;
         try { j = JsonNode.Parse(stdout); } catch (JsonException) { throw new InvalidOperationException("claude printed something that is not JSON: " + Trim(stdout)); }
-        if (j?["is_error"]?.GetValue<bool>() == true) throw new InvalidOperationException("claude reported an error: " + Trim(j["result"]?.ToString() ?? stdout));
+        if (j?["is_error"]?.GetValue<bool>() == true)
+        {
+            var result = j["result"]?.ToString();
+            var said = "claude reported an error: " + Trim(result ?? stdout);
+            if (ModelUsageLimitException.TryRead(result, out var resets)) throw new ModelUsageLimitException(said, resets);
+            throw new InvalidOperationException(said);
+        }
 
         var seq = Interlocked.Increment(ref _seq);
         var reply = j?["result"]?.ToString() ?? "";

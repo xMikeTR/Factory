@@ -90,7 +90,7 @@ public class TeamRunnerTests
     }
 
     [Fact]
-    public async Task With_no_context_source_the_run_asks_for_nothing_but_records_the_miss()
+    public async Task With_no_context_source_the_run_asks_for_nothing_and_writes_no_context_rows()
     {
         var model = new ScriptedChatClient(
             Call("list_files", new { directory = "src/Fares.Data" }), Say("Approach: add BookingStatus.cs"),
@@ -101,7 +101,7 @@ public class TeamRunnerTests
 
         await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
 
-        Assert.All(h.Rows(LedgerKinds.Context), r => Assert.Contains("\"source\":\"none\"", r.Payload));
+        Assert.Empty(h.Rows(LedgerKinds.Context)); // a run with no source set up has no per-phase "missed" rows to read past
     }
 
     /// A check that generates files (p compile, test logs) under testWrites: they are output,

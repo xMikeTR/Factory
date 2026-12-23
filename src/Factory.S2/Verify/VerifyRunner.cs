@@ -75,10 +75,14 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
             {
                 attempt,
                 sandbox = sandbox.Kind,
-                outcomes = outcomes.Select(o => new { o.Name, o.ExitCode, o.DurationMs }),
+                // A failing check keeps the end of its output (so `explain` can show why without the run folder); a passing one keeps none.
+                outcomes = outcomes.Select(o => new { o.Name, o.ExitCode, o.DurationMs, Tail = o.ExitCode == 0 || o.OutputTail.Length == 0 ? null : TailOf(o.OutputTail) }),
             })), ct);
         return outcomes;
     }
+
+    private const int TailChars = 2000;
+    private static string TailOf(string output) => output.Length <= TailChars ? output : output[^TailChars..];
 
     /// Commands that are not tied to one task: decision checks from the registry, the full
     /// test suite on the integration branch, PObserve over the resulting logs.

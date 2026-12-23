@@ -47,6 +47,14 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         await svc.LogAsync(runId, "wave", LedgerKinds.Dispatch, outcome: $"wave {index}",
             payload: JsonSerializer.Serialize(results.Select(r => new { r.TeamId, Status = r.Status.ToString(), r.Failure })), ct: ct);
 
+        // The model account's usage limit is nobody's failure: no unit gate, no design checkpoint, no blame. The run parks to be resumed as it is.
+        if (results.FirstOrDefault(r => r.Status == TeamStatus.UsageLimit) is { } limited)
+        {
+            var stop = await UsageLimitStop.LogAsync(svc, runId, string.IsNullOrEmpty(limited.Failure) ? null : limited.Failure, ct);
+            await context.SendMessageAsync(new RunFinished(runId, "parked", stop), cancellationToken: ct);
+            return;
+        }
+
         var failed = results.Where(r => r.Status == TeamStatus.Failed).ToList();
         var blocked = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
         var failedUnits = blocked.Length == 0
@@ -182,6 +190,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         try { return await runner.RunAsync(team, answers, ct); }
         catch (Exception e) when (e is not OperationCanceledException)
         {
+            if (ModelUsageLimitException.In(e) is { } limit) return new TeamResult(team.Id.Value, TeamStatus.UsageLimit, Failure: limit.Resets ?? "");
             return new TeamResult(team.Id.Value, TeamStatus.Failed, Failure: e.Message);
         }
     }

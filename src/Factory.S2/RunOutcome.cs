@@ -28,6 +28,16 @@ public static class RunOutcomeFile
     {
         RunOutcome outcome;
         try { outcome = await body(); }
+        catch (Exception e) when (Factory.Harness.ModelUsageLimitException.In(e) is { } limit)
+        {
+            // Outside a team (the planner, a reviewer, the merge): the same clean stop as in a wave, not a crash.
+            var reason = UsageLimitStop.Message(limit.Resets, $"re-run with --run-id {runId}");
+            Console.Error.WriteLine("usage limit reached: " + reason);
+            Write(runDir, runId, "parked", reason, 3);
+            var stopped = new RunOutcome("parked", reason, 3);
+            await Report(ended, stopped);
+            return stopped.ExitCode;
+        }
         catch (Exception e)
         {
             var status = e switch

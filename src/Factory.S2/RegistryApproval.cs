@@ -164,10 +164,12 @@ public static class RegistryApproval
         {
             var there = await GitAsync(dest, ct, "rev-parse", "HEAD");
             if (there.Succeeded && there.Output.Trim() == full) return (dest, null);
+            await using var removing = await Factory.S2.Git.WorktreeGate.EnterAsync(registryPath, ct);
             await GitAsync(registryPath, ct, "worktree", "remove", "--force", dest);
             if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true);
         }
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        await using var adding = await Factory.S2.Git.WorktreeGate.EnterAsync(registryPath, ct);
         await GitAsync(registryPath, ct, "worktree", "prune"); // a deleted run folder leaves the worktree registered
         var add = await GitAsync(registryPath, ct, "worktree", "add", "--detach", dest, full);
         return add.Succeeded ? (dest, null) : (null, new("registry_not_pushed", $"could not check out {commit}: {add.Tail()}"));
