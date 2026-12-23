@@ -182,7 +182,7 @@ let tests : (string * (unit -> unit)) list =
               equal want (Shape.sameShape a b) (a + " ~ " + b)
       "compare: an endpoint outside the spec fails and is named with its method", fun () ->
           let r = RequestParity.compare [ log "GET" "/api/bordereaux" None; log "GET" "/api/unlisted" None ] [ "GET /api/bordereaux" ] None
-          equal [ "unlisted request: GET /api/unlisted is not in the spec's data sources" ] r.Failures "failures"
+          equal [ "unlisted request: GET /api/unlisted is not in the spec's data sources or the approved scenarios for this screen" ] r.Failures "failures"
       "compare: a listed endpoint no state called fails; :param matches any segment and numeric ids template to :id", fun () ->
           let r = RequestParity.compare [ log "GET" "/api/bordereaux/B-2" None; log "GET" "/api/bordereaux/17" None ] [ "GET /api/bordereaux/:id"; "GET /api/bordereaux/summary" ] None
           equal [ "never called: GET /api/bordereaux/summary is in the spec's data sources but no state requested it" ] r.Failures "failures"
@@ -197,6 +197,38 @@ let tests : (string * (unit -> unit)) list =
           let r = RequestParity.compare [ log "GET" "/api/a" None ] [ "GET /api/a" ] (Some [ { Method = "GET"; Path = "/api/old"; Request = None } ])
           check r.Failures.IsEmpty "no failure"
           equal [ "dropped: legacy called GET /api/old and the spec does not list it" ] r.Notes "notes"
+      "compareWith: a POST the approved scenarios declare for the screen is listed; it is not owed a call", fun () ->
+          let scen = [ "POST /orders/tags" ]
+          let r = RequestParity.compareWith scen [ log "GET" "/api/orders" None; log "POST" "/orders/tags" None ] [ "GET /api/orders" ] None
+          equal [] r.Failures "listed"
+          let r2 = RequestParity.compareWith scen [ log "GET" "/api/orders" None ] [ "GET /api/orders" ] None
+          equal [] r2.Failures "a declared operation nobody called is not a 'never called'"
+      "compareWith: a POST nobody declared still fails, worded for both places", fun () ->
+          let r = RequestParity.compareWith [ "POST /orders/tags" ] [ log "GET" "/api/orders" None; log "POST" "/orders/other" None ] [ "GET /api/orders" ] None
+          equal [ "unlisted request: POST /orders/other is not in the spec's data sources or the approved scenarios for this screen" ] r.Failures "failures"
+      "compareWith: the same path with a different method fails (method AND path)", fun () ->
+          let r = RequestParity.compareWith [ "POST /orders/tags" ] [ log "GET" "/api/orders" None; log "PUT" "/orders/tags" None; log "GET" "/orders/tags" None ] [ "GET /api/orders" ] None
+          equal 2 r.Failures.Length "PUT and GET both fail"
+      "compareWith: no declared operations behaves as compare", fun () ->
+          let logs = [ log "GET" "/api/a" None; log "POST" "/api/b" None ]
+          let a = RequestParity.compare logs [ "GET /api/a"; "GET /api/never" ] None
+          let b = RequestParity.compareWith [] logs [ "GET /api/a"; "GET /api/never" ] None
+          equal a.Failures b.Failures "same failures"
+          equal a.Notes b.Notes "same notes"
+      "compareWith: a spec source keeps its never-called rule", fun () ->
+          let r = RequestParity.compareWith [ "POST /orders/tags" ] [ log "POST" "/orders/tags" None ] [ "GET /api/orders" ] None
+          equal [ "never called: GET /api/orders is in the spec's data sources but no state requested it" ] r.Failures "failures"
+      "compareWith: the legacy dropped note counts a declared operation as listed; the body shape comparison still applies to it", fun () ->
+          let mine = Some(Obj(Map [ "match", Leaf "text:aa" ]))
+          let theirs = Some(Obj(Map [ "match", Leaf "text:aa"; "tag", Leaf "text:Aa" ]))
+          let leg = Some [ { Method = "POST"; Path = "/orders/tags"; Request = theirs } ]
+          let r = RequestParity.compareWith [ "POST /orders/tags" ] [ log "POST" "/orders/tags" mine ] [] leg
+          equal [] r.Notes "not dropped"
+          equal 1 r.Failures.Length "shape still compared"
+          check (r.Failures.Head.StartsWith "request shape: POST /orders/tags") "shape failure"
+      "compare: {id} in a spec source or a declared path is a wildcard like :id", fun () ->
+          let r = RequestParity.compareWith [ "PUT /orders/{ref}/tag" ] [ log "GET" "/api/orders/17" None; log "PUT" "/orders/A-1/tag" None ] [ "GET /api/orders/{id}" ] None
+          equal [] r.Failures "both braces forms match"
       "har: entries become groups by method and templated path, in recorded order, the more specific path first, headers not needed", fun () ->
           let har (m: string, u: string, mime: string, body: string) =
               $"""{{"request":{{"method":"{m}","url":"{u}"}},"response":{{"status":200,"content":{{"mimeType":"{mime}","text":"{body}"}}}}}}"""

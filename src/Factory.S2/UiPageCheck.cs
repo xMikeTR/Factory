@@ -101,7 +101,7 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
             if (ranOk && report is not null && !failures.Any(f => f.Kind == "code"))
                 try
                 {
-                    var found = UiRequestCheck.Check(integration, screen.Screen, screen.Spec.Text, registry);
+                    var found = UiRequestCheck.Check(integration, screen.Screen, screen.Spec.Text, registry, UiRequestCheck.Declared(handover, screen));
                     if (found is null) { ranOk = false; notRun = $"the page tests wrote no request log for '{screen.Screen}' (the vitest config needs api.allowWrite)"; }
                     else foreach (var f in found.Failures) failures.Add((null, null, "request", f, null, null));
                 }

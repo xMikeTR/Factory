@@ -207,6 +207,34 @@ public class RunExplainerTests
     }
 
     [Fact]
+    public void A_ui_check_that_failed_on_a_request_says_the_page_or_the_design_may_be_at_fault()
+    {
+        var rows = new List<LedgerEvent>
+        {
+            Started(0),
+            At(1, new(Run, "S2", "ui", LedgerKinds.Verify, Outcome: "failed", Payload: """{"name":"ui:orders-grid","ExitCode":1,"kinds":["request"]}""")),
+            Ended(2, "integration_failed", "x"),
+        };
+        var e = RunExplainer.Explain(rows);
+        Assert.Equal("tests_failed", e.Cause);
+        Assert.Equal("code or design", e.FixIn);
+        Assert.Contains(e.Next, n => n.Contains("fix the page") && n.Contains("declare it"));
+        Assert.Contains(e.Evidence, l => l.Contains("neither the spec's data sources nor the approved scenarios"));
+    }
+
+    [Fact]
+    public void A_ui_check_that_failed_on_something_else_is_still_to_fix_in_code()
+    {
+        var rows = new List<LedgerEvent>
+        {
+            Started(0),
+            At(1, new(Run, "S2", "ui", LedgerKinds.Verify, Outcome: "failed", Payload: """{"name":"ui:orders-grid","ExitCode":1,"kinds":["aria"]}""")),
+            Ended(2, "integration_failed", "x"),
+        };
+        Assert.Equal("code", RunExplainer.Explain(rows).FixIn);
+    }
+
+    [Fact]
     public void An_integration_failure_shows_the_output_tail_but_never_holdout_content()
     {
         var rows = new List<LedgerEvent>
