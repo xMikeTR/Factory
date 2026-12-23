@@ -225,7 +225,10 @@ let tests : (string * (unit -> unit)) list =
           equal plain (UiBrief.withDismiss plain) "plain machine"
           equal "{" (UiBrief.withDismiss "{") "bad json"
       "ui overlays: the generated test walks pairs and adds a check per overlay state and per unsaved state", fun () ->
-          let text = UiOverlayPathTest.text "orders-grid" "OrdersGrid" "src/OrdersGrid.tsx" combined combinedPaths
+          let text = UiOverlayPathTest.textWith [ "b"; "m" ] "orders-grid" "OrdersGrid" "src/OrdersGrid.tsx" combined combinedPaths
+          // a popup without a spec in the handover imports and serves nothing
+          let bare = UiOverlayPathTest.text "orders-grid" "OrdersGrid" "src/OrdersGrid.tsx" combined combinedPaths
+          check (not (bare.Contains "overlaySpec")) "no popup spec, no popup handlers"
           has "const initial = \"viewing|closed\";" text "initial pair"
           has "test(\"path 1: viewing|closed > viewing|m/open\"" text "path title with pairs"
           has "test(\"path 3: viewing|closed > viewing|m/open > staging|closed\"" text "path 3"
@@ -245,8 +248,12 @@ let tests : (string * (unit -> unit)) list =
           has "a write request was sent by a step that does not commit" text "writes"
           has "../../src/OrdersGrid" text "page import"
           has "const holdWrites = () => worker.use(http.all(" text "a write is held until its outcome step"
+          has "afterEach(() => { held?.(new HttpResponse(null, { status: 204 })); held = null; });" text "a write still held at the end of a test is answered"
           has "held!(outcome(to.page))" text "a request outcome answers the held write"
           has "could_not_run: step '${step.event}'" text "a control-less step that opens an overlay is could_not_run"
+          // a popup reads its own data: its spec is imported and served after the page's handlers (the first to match wins)
+          has "import overlaySpec0 from \"../specs/b.json\";\nimport overlaySpec1 from \"../specs/m.json\";" text "overlay specs imported"
+          has "worker.use(...handlersFor(spec as any, state), ...handlersFor({ ...overlaySpec0, data: overlaySpec0.data ?? {} } as any, \"editing\"), ...handlersFor({ ...overlaySpec1, data: overlaySpec1.data ?? {} } as any, \"open\"));" text "overlay handlers come last"
           // one test per path, plus 4 modal + 1 anchored + 1 unsaved declared as helper calls
           equal 3 (System.Text.RegularExpressions.Regex.Matches(text, "\n  test\\(\"path ").Count) "three path tests"
           equal (Some "viewing|closed") (UiOverlayPathTest.initialOf combined) "initial"

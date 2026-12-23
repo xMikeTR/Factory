@@ -46,7 +46,7 @@ public static class UiContractSeed
 
             // A screen with a state machine and test paths gets one generated test per path (docs/ui-state-graph.md); none without them.
             if (!screen.Paths.IsEmpty && screen.Machine is { Value: var combined } && UiOverlayPathTest.isCombined(combined))
-                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiOverlayPathTest.text(screen.Screen, screen.Component, screen.File, combined, screen.Paths));
+                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiOverlayPathTest.textWith(ListModule.OfSeq(handover.Ui.Select(u => u.Screen)), screen.Screen, screen.Component, screen.File, combined, screen.Paths));
             else if (!screen.Paths.IsEmpty && screen.Machine is { Value: var machine } && UiPathTest.initialOf(machine) is { Value: var initial })
                 await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiPathTest.textFor(screen.Screen, screen.Component, screen.File, initial, screen.Paths, screen.Spec.Text));
 

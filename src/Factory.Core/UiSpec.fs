@@ -556,11 +556,11 @@ module UiOverlayPathTest =
         pageStatesWhere machineJson (fun m -> match m.TryGetProperty "pending" with | true, u -> u.ValueKind = JsonValueKind.Array && u.GetArrayLength() > 0 | _ -> false)
 
     let private header = """import React from "react";
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, afterEach } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { http, HttpResponse } from "msw";
-import spec from "../specs/@SCREEN@.json";
+import spec from "../specs/@SCREEN@.json";@OVERLAYIMPORTS@
 import { ariaFiles, checkAria, handlersFor, useWorker } from "../preview/vitest-ui";
 @PAGE@
 
@@ -591,7 +591,7 @@ describe("@SCREEN@ paths", () => {
   const popup = () => document.querySelector(popupSelector) as HTMLElement | null;
 
   const mount = async (state: string) => {
-    worker.use(...handlersFor(spec as any, state));
+    worker.use(...handlersFor(spec as any, state)@OVERLAYHANDLERS@);
     const view = await render(<div data-testid="ui-root"><Page /></div>);
     await expect.element(page.getByTestId("ui-root")).toBeInTheDocument();
     return view;
@@ -630,6 +630,8 @@ describe("@SCREEN@ paths", () => {
   // A write the page sends is held (the page shows its pending state) until the path reaches the step that is its outcome: success or the
   // failure the page state names. A request outcome is not a user action, so it is not a remount; the step before it must have sent the write.
   let held: ((r: Response) => void) | null = null;
+  // A write still held when a test ends (a path that stops at a pending state) is answered, or the worker cannot stop.
+  afterEach(() => { held?.(new HttpResponse(null, { status: 204 })); held = null; });
   const holdWrites = () => worker.use(http.all("*", ({ request }) => {
     if (request.method === "GET" || request.method === "HEAD") return undefined;
     return new Promise<Response>((res) => { held = res; });
@@ -730,7 +732,8 @@ describe("@SCREEN@ paths", () => {
         "[" + String.Join(", ", steps |> List.map step) + "]"
 
     /// The test file for a combined machine. Paths are the combined paths of the handover.
-    let text (screen: string) (component': string) (file: string) (machineJson: string) (paths: UiPath list) : string =
+    /// `specScreens` are the screens whose spec the handover carries (seeded to `../specs/<screen>.json`): a popup's data is served only for those.
+    let textWith (specScreens: string list) (screen: string) (component': string) (file: string) (machineJson: string) (paths: UiPath list) : string =
         let initial = initialOf machineJson |> Option.defaultValue "|closed"
         let ovs = overlays machineJson
         let unsaved = unsavedStates machineJson
@@ -740,9 +743,17 @@ describe("@SCREEN@ paths", () => {
             "{\n" + String.Join("", ovs |> List.map (fun o ->
                 let controls = String.Join(", ", o.Controls |> List.map (fun (r, n) -> $"{{ role: {js r}, name: {js n} }}"))
                 $"  {js o.State}: {{ mode: {js o.Mode}, controls: [{controls}] }},\n")) + "}"
+        // A popup the page opens reads its own data (its own spec's routes): serve them too, after the page's handlers (the first to match wins), or a step
+        // that depends on that data (an Apply that waits for the tag list) can never act.
+        let overlayScreens =
+            ovs |> List.choose (fun o -> match o.State.IndexOf '/' with | i when i > 0 -> Some(o.State.Substring(0, i), o.State.Substring(i + 1)) | _ -> None)
+            |> List.filter (fun (s, _) -> s <> screen && List.contains s specScreens) |> List.distinctBy fst |> List.sortBy fst
+        let overlayImports = String.Join("", overlayScreens |> List.mapi (fun i (s, _) -> $"\nimport overlaySpec{i} from \"../specs/{s}.json\";"))
+        let overlayHandlers =
+            String.Join("", overlayScreens |> List.mapi (fun i (_, st) -> $", ...handlersFor({{ ...overlaySpec{i}, data: overlaySpec{i}.data ?? {{}} }} as any, {js st})"))
         let unsavedLiteral = "[" + String.Join(", ", unsaved |> List.map js) + "]"
         let head =
-            header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial)
+            header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@OVERLAYIMPORTS@", overlayImports).Replace("@OVERLAYHANDLERS@", overlayHandlers).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial)
                 .Replace("@PATHS@", literal).Replace("@OVERLAYS@", ovLiteral).Replace("@UNSAVED@", unsavedLiteral).Replace("@PENDING@", "[" + String.Join(", ", pendingStates machineJson |> List.map js) + "]")
         let pathTests = String.Join("", paths |> List.mapi (fun i p -> $"  test({js (UiPathTest.title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n"))
         let overlayTests =
@@ -758,6 +769,10 @@ describe("@SCREEN@ paths", () => {
                     else reach paths (fun pair -> pageOf pair = u && overlayOf pair = "closed") |> Option.orElse (reach paths (fun pair -> pageOf pair = u))
                 steps |> Option.map (fun st -> $"  unsavedCheck({js u}, {stepsLiteral st});\n")))
         head + "\n" + pathTests + overlayTests + unsavedTests + "});\n"
+
+    /// `textWith` for a handover that carries no popup specs: nothing of a popup is served.
+    let text (screen: string) (component': string) (file: string) (machineJson: string) (paths: UiPath list) : string =
+        textWith [] screen component' file machineJson paths
 
 type UiFailure = { State: string; Kind: string; Placement: string option; Detail: string }
 
