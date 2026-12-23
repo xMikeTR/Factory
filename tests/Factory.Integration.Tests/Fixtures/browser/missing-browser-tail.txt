@@ -1,0 +1,65 @@
+…             ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+    at /work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js:1219:55
+    at async PlaywrightBrowserProvider.createContext (/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js:1392:19)
+    at async PlaywrightBrowserProvider.openBrowserPage (/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js:1466:19)
+    at async PlaywrightBrowserProvider.openPage (/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js:1487:23)
+    at async TestProject._openBrowserPage (/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js:6748:3)
+    at async BrowserWorker.openPage (/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js:4679:3)
+    at async BrowserWorker.openPages (/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js:4659:3)
+    at async BrowserWorker.runTests (/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js:4603:3) {
+  log: [],
+  name: 'Error',
+  type: 'Unhandled Error',
+  stacks: [
+    {
+      method: '',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js',
+      line: 1219,
+      column: 55
+    },
+    {
+      method: 'PlaywrightBrowserProvider.createContext',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js',
+      line: 1392,
+      column: 19
+    },
+    {
+      method: 'PlaywrightBrowserProvider.openBrowserPage',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js',
+      line: 1466,
+      column: 19
+    },
+    {
+      method: 'PlaywrightBrowserProvider.openPage',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/@vitest/browser-playwright/dist/index.js',
+      line: 1487,
+      column: 23
+    },
+    {
+      method: 'TestProject._openBrowserPage',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js',
+      line: 6748,
+      column: 3
+    },
+    {
+      method: 'BrowserWorker.openPage',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js',
+      line: 4679,
+      column: 3
+    },
+    {
+      method: 'BrowserWorker.openPages',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js',
+      line: 4659,
+      column: 3
+    },
+    {
+      method: 'BrowserWorker.runTests',
+      file: '/work/app/.factory/worktrees/20261223-133239/team-T-002/node_modules/vitest/dist/chunks/index.Di8au7q4.js',
+      line: 4603,
+      column: 3
+    }
+  ]
+}

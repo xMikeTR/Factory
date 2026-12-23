@@ -115,11 +115,11 @@ type RedReading =
     | Refused of reasons: string
 
 /// A browser the sandbox does not have, told apart from a test that fails. Playwright says it as one line, "Executable doesn't exist at <path>",
-/// which is the line a cut-down output tail loses first; what stays is the stack of the browser provider failing to open a context.
+/// which is the line a cut-down output tail loses first. `keep` puts it back from the full output, so the classifier needs only the line:
+/// the provider's stack alone is what a browser that exists but crashes or times out prints too, and is not taken for a missing one.
 [<RequireQualifiedAccess>]
 module MissingBrowser =
     let private line = System.Text.RegularExpressions.Regex(@"Executable doesn't exist at [^\r\n║]*", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-    let private provider = System.Text.RegularExpressions.Regex(@"PlaywrightBrowserProvider\.(createContext|openBrowserPage|openPage)")
 
     /// The significant line of the full output, when it has one. Taken before the output is cut to a tail.
     let significantLine (fullOutput: string) : string option =
@@ -132,9 +132,8 @@ module MissingBrowser =
         | Some l when not (tail.Contains l) -> l + "\n" + tail
         | _ -> tail
 
-    /// What reaches the classifier: the line itself, or (when it was cut) the browser provider failing in an unhandled error.
-    let isIn (output: string) : bool =
-        line.IsMatch output || (output.Contains "Unhandled Error" && provider.IsMatch output)
+    /// What reaches the classifier: the line itself (every outcome's tail passes through `keep` first).
+    let isIn (output: string) : bool = line.IsMatch output
 
 [<RequireQualifiedAccess>]
 module private Outcome =

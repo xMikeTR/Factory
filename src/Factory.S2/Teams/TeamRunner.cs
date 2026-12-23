@@ -257,7 +257,7 @@ internal sealed class TaskLoop(
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await UiViolationsAsync(ct) is { Count: > 0 } uiViolations)
         {
             await svc.LogAsync(runId, "ui", LedgerKinds.Verify, "parked",
-                JsonSerializer.Serialize(new { attempt, violations = uiViolations.Select(UiGate.Line) }), _teamId, _taskId, ct);
+                JsonSerializer.Serialize(new { attempt, violations = uiViolations.Select(UiLine) }), _teamId, _taskId, ct);
             state = await ApplyAsync(state, TaskEvent.NewNeedsDecisionRaised(UiDecision(uiViolations)), ct);
             return state;
         }
@@ -598,16 +598,36 @@ internal sealed class TaskLoop(
         new DecisionOption("C", "Send it back with guidance", "The note is given to the agent together with the list."),
     });
 
-    /// Only items the design requires and that never existed (ContractMissing) are "not there yet"; anything that was taken away keeps the removal wording.
+    private static readonly FSharpList<DecisionOption> UiMixedOptions = Core.ToList(new[]
+    {
+        new DecisionOption("A", "Accept them as gone or not there", "The listed UI items are authorised as absent for this task (ledgered) and the task goes on."),
+        new DecisionOption("B", "Restore or add them", "The agent is told to put back or add the listed UI items."),
+        new DecisionOption("C", "Send it back with guidance", "The note is given to the agent together with the list."),
+    });
+
+    /// What the baseline (the integration branch before this task) offered, from the last UI check; a resume re-reads it.
+    private IReadOnlySet<UiItem> _uiBaseline = new HashSet<UiItem>();
+
+    /// A contract item the baseline never had is "not there yet"; one it had and the task took away is a removal, even when the contract lists it too.
+    private bool NotThereYet(UiViolation v) => v is UiViolation.ContractMissing c && !_uiBaseline.Contains(c.Item);
+
     private NeedsDecision UiDecision(IEnumerable<UiViolation> violations)
     {
         var list = violations.ToList();
-        return list.All(v => v is UiViolation.ContractMissing)
-            ? new($"Task {_taskId} leaves out UI features the design requires; they are not there yet:\n{UiLines(list)}\nAccept that they are not there, or have them added?", task.Elements, "ui", UiMissingOptions, null)
-            : new($"Task {_taskId} takes UI features away:\n{UiLines(list)}\nAccept the removal, or have it restored?", task.Elements, "ui", UiOptions, null);
+        var notYet = list.Where(NotThereYet).ToList();
+        var taken = list.Where(v => !NotThereYet(v)).ToList();
+        if (taken.Count == 0)
+            return new($"Task {_taskId} leaves out UI features the design requires; they are not there yet:\n{UiLines(notYet)}\nAccept that they are not there, or have them added?", task.Elements, "ui", UiMissingOptions, null);
+        if (notYet.Count == 0)
+            return new($"Task {_taskId} takes UI features away:\n{UiLines(taken)}\nAccept the removal, or have it restored?", task.Elements, "ui", UiOptions, null);
+        return new($"Task {_taskId} takes UI features away and leaves out others the design requires.\nTaken away:\n{UiLines(taken)}\nNot there yet:\n{UiLines(notYet)}\nAccept them as gone or not there, or have them restored and added?",
+            task.Elements, "ui", UiMixedOptions, null);
     }
 
-    private static string UiLines(IEnumerable<UiViolation> violations) => string.Join("\n", violations.Select(UiGate.Line));
+    /// The line of one violation. A contract item the baseline had reads as the removal it is.
+    private string UiLine(UiViolation v) => v is UiViolation.ContractMissing c && !NotThereYet(v) ? UiGate.Line(UiViolation.NewRemoved(c.Item)) : UiGate.Line(v);
+
+    private string UiLines(IEnumerable<UiViolation> violations) => string.Join("\n", violations.Select(UiLine));
 
     /// The UI items a designer accepted the removal of for this task (answer A), from the ledger so a resume keeps them.
     private async Task<List<UiItem>> UiAcceptedAsync(CancellationToken ct)
@@ -626,7 +646,9 @@ internal sealed class TaskLoop(
         var ui = svc.Settings.QualityPolicy?.Ui ?? (handover.Ui.IsEmpty ? null : new UiPolicy([], []));
         if (ui is null) return [];
         var contract = (svc.Settings.UiContract ?? []).Concat(OwnedPlacements()).ToList();
-        return (await UiGate.CheckAsync(svc.Git, worktree, runId, ui, contract, await UiAcceptedAsync(ct), ct)).ToList();
+        var (violations, baseline) = await UiGate.CheckWithBaselineAsync(svc.Git, worktree, runId, ui, contract, await UiAcceptedAsync(ct), ct);
+        _uiBaseline = baseline;
+        return violations.ToList();
     }
 
     /// The placement ids of the approved specs this task answers for: it writes the spec's page file and no later task that
@@ -1000,7 +1022,7 @@ internal sealed class TaskLoop(
         var parts = new List<FastCheck.Part>
         {
             new("scope", async c => (await svc.Git.ChangedPathsAsync(worktree, c)).Where(p => !InScope(p, writable)).Select(p => $"- {p} is outside your write paths; verify reverts it").ToList()),
-            new("ui", async c => (await UiViolationsAsync(c)).Select(UiGate.Line).ToList()),
+            new("ui", async c => (await UiViolationsAsync(c)).Select(UiLine).ToList()),
         };
         await using var reads = NewReads(ct);
         if (policy.Mode != QualityMode.Off)

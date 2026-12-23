@@ -393,7 +393,10 @@ let tests: (string * (unit -> unit)) list =
               + "    at async PlaywrightBrowserProvider.createContext (/work/app/node_modules/@vitest/browser-playwright/dist/index.js:1392:19)\n"
               + "    at async PlaywrightBrowserProvider.openBrowserPage (/work/app/node_modules/@vitest/browser-playwright/dist/index.js:1466:19)\n"
               + "  log: [],\n  name: 'Error',\n  type: 'Unhandled Error',\n"
-          equal (Unrunnable [ "overlay component tests" ]) (RedRun.classify [ failing "overlay component tests" 1 cutTail ]) "browser provider stack only"
+          // The provider's stack alone is also what a browser that exists but crashes or times out prints, so it proves nothing; the line is kept from the full output (below).
+          equal (Red AssertionFailure) (RedRun.classify [ failing "overlay component tests" 1 cutTail ]) "browser provider stack only is not the environment's"
+          let crash = cutTail + "browserContext.newPage: Target page, context or browser has been closed\n"
+          equal (Red AssertionFailure) (RedRun.classify [ failing "c" 1 crash ]) "a crashing browser is the code's to look at"
           let line = "browserType.launch: Executable doesn't exist at /opt/pw/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell"
           equal (Unrunnable [ "c" ]) (RedRun.classify [ failing "c" 1 line ]) "playwright's own line"
           let full = line + "\n" + String.replicate 400 "padding line of output\n" + cutTail

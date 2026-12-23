@@ -141,6 +141,41 @@ public class UiGuardLoopTests
         Call("write_file", new { path = SpecPage, content = PageWith(ids) }),
         Call("declare_done", new { summary = "added" }), Say("done")]);
 
+    private static async Task<TeamHarness> ContractHarnessAsync(ScriptedChatClient model, params UiItem[] contract)
+    {
+        var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: UiOn, shapeSettings: st => st with { UiContract = contract });
+        var wt = await h.Services.Git.EnsureTeamAsync(TeamHarness.RunId, "team-T-001", CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(wt, Page), WithButton);
+        await h.Services.Git.CommitAllAsync(wt, "page", CancellationToken.None);
+        await h.GitIn(h.Services.Git.IntegrationPath(TeamHarness.RunId), "merge", "--ff-only", GitWorkspace.TeamBranch(TeamHarness.RunId, "team-T-001"));
+        return h;
+    }
+
+    [Fact]
+    public async Task A_contract_item_the_baseline_had_and_the_task_removed_is_worded_as_a_removal()
+    {
+        using var h = await ContractHarnessAsync(Model(), new UiItem(UiItemKind.TestId, "export-btn"));
+
+        var result = await RunAsync(h);
+
+        Assert.Equal("ui", result.Blocked!.Source);
+        Assert.Contains("takes UI features away", result.Blocked.Question);
+        Assert.DoesNotContain("not there yet", result.Blocked.Question);
+        Assert.Equal("Accept the removal", result.Blocked.Options.First().Summary);
+    }
+
+    [Fact]
+    public async Task A_list_with_a_removed_item_and_a_missing_one_says_which_is_which()
+    {
+        using var h = await ContractHarnessAsync(Model(), new UiItem(UiItemKind.TestId, "export-btn"), new UiItem(UiItemKind.TestId, "never-built"));
+
+        var result = await RunAsync(h);
+
+        var q = result.Blocked!.Question;
+        Assert.Contains("Taken away:\n- data-testid \"export-btn\" existed and is gone", q);
+        Assert.Contains("Not there yet:\n- data-testid \"never-built\" is in .factory/ui-contract.yaml and is missing", q);
+    }
+
     [Fact]
     public async Task A_page_that_drops_a_spec_placement_parks_even_with_no_ui_policy_section()
     {
