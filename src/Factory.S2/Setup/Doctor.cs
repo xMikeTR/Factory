@@ -19,6 +19,9 @@ public static class Doctor
         var problems = 0;
         void Ok(string what) => o.WriteLine($"ok       {what}");
         void Note(string what) => o.WriteLine($"note     {what}");
+        // The browser is needed only by runs that bind UI pages, which doctor cannot know: say so as a note, never as a failure.
+        static string UiOnly(Factory.Harness.Sandbox.SandboxProblem p) =>
+            $"{p.What} (only runs that bind UI pages need it, so this does not fail doctor; fix: {string.Join("; ", p.Fixes)})";
         void Problem(string what, params string[] fixes)
         {
             problems++;
@@ -101,9 +104,9 @@ public static class Doctor
             if (await SandboxPreflight.ProblemAsync(names, localFallbackOk: false, ctx.IsWindows, ctx.OnPath, engine, ctx.Engine(engine),
                     ContainerEngine.Image(Get), ct) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
             else if (await SandboxPreflight.StaleImageProblemAsync(names, engine, ctx.Engine(engine), ContainerEngine.Image(Get), ct) is { } stale)
-                Problem(stale.What, [.. stale.Fixes]);
+                Note(UiOnly(stale));
             else if (names.Contains("docker") && ctx.BrowserProbe is { } browser && await browser(engine, ContainerEngine.Image(Get), ct) is { } noBrowser)
-                Problem(noBrowser.What, [.. noBrowser.Fixes]);
+                Note(UiOnly(noBrowser));
             else if (names.Contains("docker"))
                 Ok(ctx.IsWindows ? $"container engine {engine} is running, has the runner image and enough memory" : $"container engine {engine} is on the PATH");
             if (names.Contains("local"))

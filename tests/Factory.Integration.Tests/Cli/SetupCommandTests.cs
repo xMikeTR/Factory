@@ -718,12 +718,14 @@ public class DockerSandboxPreflightTests : SetupTestBase
     }
 
     [Fact]
-    public async Task Doctor_says_the_sandbox_could_not_run_when_the_browser_does_not_start_in_the_image()
+    public async Task Doctor_warns_but_does_not_fail_when_the_browser_does_not_start_in_the_image()
     {
+        // Doctor does not know whether the next handover binds UI pages; only a UI run needs the browser, so this is a note, not a problem.
         var (exit, o) = await DoctorWithBrowser((_, image, _) => Task.FromResult<Factory.Harness.Sandbox.SandboxProblem?>(SandboxProbe.BrowserFailure(image, "")));
-        Assert.NotEqual(0, exit);
-        Assert.Contains("the sandbox could not run: the browser does not start in the runner image", o);
-        Assert.Contains("fix: rebuild the image", o);
+        _ = exit;
+        Assert.DoesNotContain("PROBLEM  the sandbox could not run", o);
+        Assert.Contains("note     the sandbox could not run: the browser does not start in the runner image", o);
+        Assert.Contains("only runs that bind UI pages need it", o);
     }
 
     [Fact]

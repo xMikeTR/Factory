@@ -79,6 +79,8 @@ public static class Checkpoint
         var from = plan["handover"]?["digest"]?.ToString();
         plan["handover"] = new JsonObject { ["id"] = handover.Id, ["digest"] = handover.Digest };
         var json = plan.ToJsonString();
+        // No page rule here (PageNotWritten): it is a planning-time check against the base branch. A resumed run keeps its plan, and the
+        // task gate and the page check still hold the page to its placements.
         var validation = Core.Core.ValidatePlan(handover, json, svc.Settings.RepoNames);
         if (!validation.IsValid) return ($"the stored plan no longer fits it ({string.Join("; ", validation.Errors)})", from, handover.Digest);
         await File.WriteAllTextAsync(path, json, ct);

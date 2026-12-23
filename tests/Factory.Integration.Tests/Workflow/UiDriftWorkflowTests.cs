@@ -39,6 +39,9 @@ public sealed class UiDriftWorkflowTests
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file, string.Concat(UiCodeCheck.placementIds(page.Spec.Text).Select(id => $"<div data-ui-id=\"{id}\" />\n")));
         }
+        // The plan check reads the committed base branch, as the gate does.
+        await h.GitIn(h.Repo, "add", "-A");
+        await h.GitIn(h.Repo, "commit", "-q", "-m", "pages");
         var json = Path.Combine(h.StateDir, "handovers", "ui-drift.json");
         Directory.CreateDirectory(Path.GetDirectoryName(json)!);
         await File.WriteAllTextAsync(json, Core.HandoverJson(handover));
