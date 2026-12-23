@@ -47,6 +47,20 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         await svc.LogAsync(runId, "wave", LedgerKinds.Dispatch, outcome: $"wave {index}",
             payload: JsonSerializer.Serialize(results.Select(r => new { r.TeamId, Status = r.Status.ToString(), r.Failure })), ct: ct);
 
+        // The model account's usage limit is nobody's failure: no unit gate, no design checkpoint, no blame. The run parks to be resumed as it is.
+        if (results.FirstOrDefault(r => r.Status == TeamStatus.UsageLimit) is { } limited)
+        {
+            // What else happened in the wave is not lost: a failed team is said now (the resume replays it as failed), and a blocked task gets
+            // its needs-decision raised now (the id is reused on resume), so designc can answer while the limit resets.
+            var open = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
+            var ids = await NeedsDecisionIdsAsync(runId, open, ct);
+            var also = string.Join("; ", results.Where(r => r.Status == TeamStatus.Failed).Select(f => $"{f.TeamId} failed ({f.Failure})")
+                .Concat(open.Select(b => $"{b.TaskId} needs a decision ({ids[b.TaskId]})")));
+            var stop = await UsageLimitStop.LogAsync(svc.Ledger, runId, string.IsNullOrEmpty(limited.Failure) ? null : limited.Failure, ct, also);
+            await context.SendMessageAsync(new RunFinished(runId, "parked", stop), cancellationToken: ct);
+            return;
+        }
+
         var failed = results.Where(r => r.Status == TeamStatus.Failed).ToList();
         var blocked = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
         var failedUnits = blocked.Length == 0
@@ -182,6 +196,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         try { return await runner.RunAsync(team, answers, ct); }
         catch (Exception e) when (e is not OperationCanceledException)
         {
+            if (ModelUsageLimitException.In(e) is { } limit) return new TeamResult(team.Id.Value, TeamStatus.UsageLimit, Failure: limit.Resets ?? "");
             return new TeamResult(team.Id.Value, TeamStatus.Failed, Failure: e.Message);
         }
     }

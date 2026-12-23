@@ -66,6 +66,9 @@ public static class WorkflowHost
         // An executor that throws may end the stream with a workflow error or with nothing at all: either
         // way its exception is the reason, so result.json and the registry say why, not only stderr.
         string? failure = null;
+        // The model account's usage limit, hit in an executor outside a team (the planner, a reviewer, the merge), is not a workflow error:
+        // it is thrown on as itself, so the caller ends the run as parked with its resume command (RunOutcomeFile).
+        Factory.Harness.ModelUsageLimitException? limit = null;
         await foreach (WorkflowEvent evt in run.WatchStreamAsync(ct))
         {
             switch (evt)
@@ -81,13 +84,16 @@ public static class WorkflowHost
                 case ExecutorFailedEvent failed:
                     Console.Error.WriteLine($"[{failed.ExecutorId}] failed: {failed.Data}");
                     failure ??= $"{failed.ExecutorId} failed: {Describe(failed.Data)}";
+                    limit ??= Factory.Harness.ModelUsageLimitException.In(failed.Data as Exception);
                     break;
 
                 case WorkflowErrorEvent error:
                     Console.Error.WriteLine($"workflow error: {error.Data}");
+                    if (limit is not null) throw limit;
                     return new RunFinished(start.RunId, "error", failure ?? Describe(error.Data));
             }
         }
+        if (limit is not null) throw limit;
         return failure is null ? null : new RunFinished(start.RunId, "error", failure);
     }
 

@@ -49,15 +49,20 @@ public sealed class UiPreviewRunner(ISandboxFactory sandboxes, Func<DateTimeOffs
             return new(2, $"designc check refuses '{r.Screen}':\n" + string.Join("\n", refusals.Select(c => "  - " + c)));
 
         var scratch = Path.Combine(Path.GetTempPath(), "s2-preview-" + Guid.NewGuid().ToString("N"));
-        var add = await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "add", "--detach", scratch, "HEAD"], repo, GitTimeout, ct: ct);
+        ProcessResult add;
+        await using (await WorktreeGate.EnterAsync(repo, ct))
+            add = await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "add", "--detach", scratch, "HEAD"], repo, GitTimeout, ct: ct);
         if (!add.Succeeded) return new(2, "could not create the scratch worktree: " + add.Tail(1000));
         try { return await RenderAsync(r, registry, scratch, specPath, specBytes, ct); }
         finally
         {
             // Even on failure or cancel: the scratch copy never outlives the run.
-            await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "remove", "--force", scratch], repo, GitTimeout);
-            if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
-            await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "prune"], repo, GitTimeout);
+            await using (await WorktreeGate.EnterAsync(repo, CancellationToken.None))
+            {
+                await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "remove", "--force", scratch], repo, GitTimeout);
+                if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
+                await ProcessRunner.RunAsync("git", [.. GitWorkspace.WorktreeFlags, "-C", repo, "worktree", "prune"], repo, GitTimeout);
+            }
         }
     }
 

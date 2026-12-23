@@ -213,7 +213,8 @@ public class RunExplainerTests
         {
             Started(0),
             At(1, new(Run, "S2", "ui", LedgerKinds.Verify, Outcome: "failed", Payload: """{"name":"ui:orders-grid","ExitCode":1,"kinds":["request"]}""")),
-            Ended(2, "integration_failed", "x"),
+            At(2, new(Run, "S2", "integration_verify", LedgerKinds.UiCheckFailed, TaskId: "T-001", Outcome: "failed", Payload: """{"screen":"orders-grid","kind":"request","detail":"unlisted request: GET /api/extra"}""")),
+            Ended(3, "integration_failed", "x"),
         };
         var e = RunExplainer.Explain(rows);
         Assert.Equal("tests_failed", e.Cause);

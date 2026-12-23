@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Factory.Harness.Registry;
 
 namespace Factory.Harness;
 
@@ -81,6 +82,23 @@ public static class RunExplainer
         if (status is "merged" or "auto_merge_enabled" or "ready_for_review")
             return ("none", "unknown", $"The run ended well ({status}).", ev, []);
 
+        // The model account's usage limit ended this attempt: nobody's failure. Only the last attempt's row counts; an earlier stop that was resumed explains nothing.
+        if (status == "parked" && LastUsageLimit(rows) is { } limit)
+        {
+            ev.Add("the model CLI reported its usage limit" + (limit.Resets is null ? "" : $" ({limit.Resets})"));
+            ev.Add("no task, unit or gate failed because of it; finished work is kept");
+            return ("usage_limit", "setup", $"The run stopped because the model account's usage limit was reached{(limit.Resets is null ? "" : $" ({limit.Resets})")}. Nothing is lost.", ev,
+                [$"after the limit resets, resume the same run: {ResumeCommand.Line(rows, runId)}"]);
+        }
+
+        // Git's own message when two worktrees were added at once in one repository (Factory now serialises them; a run from an older build can still end this way).
+        if (detail is not null && detail.Contains("failed to read", StringComparison.Ordinal) && detail.Contains("worktrees/", StringComparison.Ordinal))
+        {
+            ev.Add(Clean(detail, 300));
+            return ("worktree_race", "factory", "Two worktrees were created at the same moment in one repository and git failed to read the other's half-written entry. Nothing was built wrong.", ev,
+                [$"update Factory (it now creates worktrees one at a time), then re-run with --run-id {runId} to resume"]);
+        }
+
         // The registry's main moved after approval: decided by the end status alone.
         if (status == "checkpoint_drift")
             return ("drift", "design", "Registry main has moved since this design was approved, so the run stopped before building on a design that may have changed.", Quote(ev, detail ?? CheckpointText(rows)),
@@ -154,13 +172,26 @@ public static class RunExplainer
         var failed = FailedChecks(rows, task, status);
         if (failed.Count > 0 && status is not ("parked" or "cancelled"))
         {
-            // A ui check that failed on a request neither listed in the spec's data sources nor in the approved scenarios: the page may make a
-            // request the design does not want, or the design may have forgotten to declare one it needs. Both are real, so both are said.
-            var unlisted = rows.Any(r => r.Kind == LedgerKinds.Verify && r.Outcome == "failed" && Text(Doc(r.Payload), "name") is { } n && n.StartsWith("ui:", StringComparison.Ordinal)
+            // A ui check can fail on a request three ways (RequestParity): one the spec does not list ("unlisted request"), one the page
+            // never made ("never called"), or one with the wrong shape ("request shape"). Only the first is "neither listed nor in a scenario",
+            // so the claim rests on the per-failure rows (ui_check_failed), not on the verify row's bare "request" kind.
+            var requestDetails = rows.Where(r => r.Kind == LedgerKinds.UiCheckFailed && Text(Doc(r.Payload), "kind") == "request")
+                .Select(r => Text(Doc(r.Payload), "detail") ?? "").Where(d => d.Length > 0).Distinct().Take(6).ToList();
+            var requestKind = rows.Any(r => r.Kind == LedgerKinds.Verify && r.Outcome == "failed" && Text(Doc(r.Payload), "name") is { } n && n.StartsWith("ui:", StringComparison.Ordinal)
                 && Prop(Doc(r.Payload), "kinds") is { ValueKind: JsonValueKind.Array } ks && ks.EnumerateArray().Any(k => k.ValueKind == JsonValueKind.String && k.GetString() == "request"));
-            if (unlisted)
-                return ("tests_failed", "code or design", $"A check failed{who}: {failed[0].Name}.", failed.SelectMany(f => f.Lines).Append("a request the page made is in neither the spec's data sources nor the approved scenarios for this screen").ToList(),
-                    ["if the page should not make that request, fix the page; if the design needs it, declare it in the screen spec's data or in a scenario of that screen in designc and freeze again", "then re-run with --run-id " + runId]);
+            if (requestKind || requestDetails.Count > 0)
+            {
+                var lines = failed.SelectMany(f => f.Lines).Concat(requestDetails.Select(d => "request: " + Clean(d, 200))).ToList();
+                var unlisted = requestDetails.Any(d => d.StartsWith("unlisted request", StringComparison.Ordinal));
+                if (unlisted)
+                    return ("tests_failed", "code or design", $"A check failed{who}: {failed[0].Name}.", lines.Append("a request the page made is in neither the spec's data sources nor the approved scenarios for this screen").ToList(),
+                        ["if the page should not make that request, fix the page; if the design needs it, declare it in the screen spec's data or in a scenario of that screen in designc and freeze again", "then re-run with --run-id " + runId]);
+                if (requestDetails.Count > 0)
+                    return ("tests_failed", "code", $"A check failed{who}: {failed[0].Name}.", lines,
+                        ["the page's requests do not match what the design declares (a request it never made, or one with a different shape): fix the page, or the declared data if the design is wrong", "then re-run with --run-id " + runId]);
+                return ("tests_failed", "code or design", $"A check failed{who}: {failed[0].Name}.", lines,
+                    ["a request check failed but the ledger holds no per-request detail: look at the ui_check_failed rows or the evidence of this run; fix the page, or declare the request in the design and freeze again", "then re-run with --run-id " + runId]);
+            }
             return ("tests_failed", "code", $"A check failed{who}: {failed[0].Name}.", failed.SelectMany(f => f.Lines).ToList(),
                 ["fix the failing check in the code (or the design when the check itself is wrong), then re-run with --run-id " + runId]);
         }
@@ -188,6 +219,13 @@ public static class RunExplainer
         if (rows.LastOrDefault(r => r.Kind == LedgerKinds.UnitGate && r.Outcome == "failed") is { } gate && Text(Doc(gate.Payload), "failure") is { } failure) ev.Add("unit gate: " + Clean(failure, 300));
         ev.AddRange(LastRows(rows));
         return ("unknown", "unknown", $"Cause not recognised (the run ended {status}).", ev, ["read the evidence and the raw ledger rows for this run"]);
+    }
+
+    private static (string? Resets, string Next)? LastUsageLimit(IReadOnlyList<LedgerEvent> rows)
+    {
+        var start = rows.ToList().FindLastIndex(r => r.Kind == LedgerKinds.RunStarted);
+        var row = rows.Skip(start + 1).LastOrDefault(r => r.Kind == LedgerKinds.UsageLimit);
+        return row is null ? null : (Text(Doc(row.Payload), "resets"), Text(Doc(row.Payload), "next") ?? "");
     }
 
     private static List<string> Quote(List<string> ev, string? text) { if (!string.IsNullOrWhiteSpace(text)) ev.Add(Clean(text, 300)); return ev; }
@@ -243,7 +281,8 @@ public static class RunExplainer
         reply.Contains("<invoke", StringComparison.Ordinal) || reply.Contains("<function_calls", StringComparison.Ordinal) || reply.Contains("<parameter", StringComparison.Ordinal);
 
     private static string? LastReply(IReadOnlyList<LedgerEvent> rows, string? task) =>
-        rows.LastOrDefault(r => r.Kind == LedgerKinds.ModelText && r.Outcome is "no_tool_calls" or "truncated" or "unreadable" && (task is null || r.TaskId == task))
+        rows.LastOrDefault(r => r.Kind == LedgerKinds.ModelText && r.Outcome is "no_tool_calls" or "truncated" or "unreadable" && (task is null || r.TaskId == task)
+            && !(r.Outcome == "unreadable" && Doc(r.Payload) is { } d && Prop(d, "recovered") is { ValueKind: JsonValueKind.True }))
             is { } m ? Text(Doc(m.Payload), "reply") : null;
 
     private static List<string> Reverted(IReadOnlyList<LedgerEvent> rows, string? task)
@@ -272,7 +311,12 @@ public static class RunExplainer
         if (task is not null && rows.LastOrDefault(r => r.Kind == LedgerKinds.Verify && r.TaskId == task && r.Stage == "verify") is { Outcome: "failed" } v)
         {
             foreach (var o in Outcomes(v))
-                found.Add(new FailedCheck(o.Name, [Holdout(o.Name) || Holdout(v.Stage) ? $"holdout check {o.Name} failed" : $"check {o.Name} failed (exit {o.Exit})"]));
+            {
+                var holdout = Holdout(o.Name) || Holdout(v.Stage);
+                var lines = new List<string> { holdout ? $"holdout check {o.Name} failed" : $"check {o.Name} failed (exit {o.Exit})" };
+                if (!holdout) lines.AddRange(TailLines(o.Tail));
+                found.Add(new FailedCheck(o.Name, lines));
+            }
             return found;
         }
         foreach (var r in gate.Where(r => r.TaskId is null && !rows.Any(x => x.Kind == LedgerKinds.Verify && x.Outcome == "passed" && x.Stage == r.Stage && x.Ts > r.Ts && Text(Doc(x.Payload), "name") == Text(Doc(r.Payload), "name"))).TakeLast(2))
@@ -284,8 +328,7 @@ public static class RunExplainer
             else
             {
                 lines.Add($"check {name} failed" + (p is not null && Prop(p, "ExitCode") is { ValueKind: JsonValueKind.Number } n ? $" (exit {n.GetInt32()})" : ""));
-                if (Text(p, "tail") is { Length: > 0 } tail)
-                    lines.AddRange(tail.Split('\n').Select(l => l.TrimEnd('\r').Trim()).Where(l => l.Length > 0).TakeLast(5).Select(l => "  " + Clean(l, 160)));
+                lines.AddRange(TailLines(Text(p, "tail")));
             }
             found.Add(new FailedCheck(name, lines));
         }
@@ -294,12 +337,15 @@ public static class RunExplainer
 
     private static bool Holdout(string s) => s.Contains("holdout", StringComparison.OrdinalIgnoreCase);
 
-    private static IEnumerable<(string Name, int Exit)> Outcomes(LedgerEvent verify)
+    private static IEnumerable<string> TailLines(string? tail) =>
+        (tail ?? "").Split('\n').Select(l => l.TrimEnd('\r').Trim()).Where(l => l.Length > 0).TakeLast(5).Select(l => "  " + Clean(l, 160));
+
+    private static IEnumerable<(string Name, int Exit, string? Tail)> Outcomes(LedgerEvent verify)
     {
         if (Doc(verify.Payload) is not { } d || Prop(d, "outcomes") is not { ValueKind: JsonValueKind.Array } a) yield break;
         foreach (var o in a.EnumerateArray())
             if (Prop(o, "ExitCode") is { ValueKind: JsonValueKind.Number } n && n.GetInt32() != 0)
-                yield return (Text(o, "Name") ?? "check", n.GetInt32());
+                yield return (Text(o, "Name") ?? "check", n.GetInt32(), Text(o, "Tail"));
     }
 
     private sealed record SetupFault(string Summary, List<string> Evidence);
@@ -364,7 +410,8 @@ public static class RunExplainer
             }
             case LedgerKinds.ModelText:
             {
-                var how = r.Outcome switch { "unreadable" => "tool call not readable", "truncated" => "reply cut off", "no_tool_calls" when LooksXml(Text(p, "reply") ?? "") => "tool call not readable (old log shape)", _ => "reply with no tool call" };
+                var recoveredRow = p is not null && Prop(p, "recovered") is { ValueKind: JsonValueKind.True };
+                var how = r.Outcome switch { "unreadable" when recoveredRow => "tool call not readable on the first try, recovered on retry", "unreadable" => "tool call not readable", "truncated" => "reply cut off", "no_tool_calls" when LooksXml(Text(p, "reply") ?? "") => "tool call not readable (old log shape)", _ => "reply with no tool call" };
                 return $"{how}: {Clean(Text(p, "reply") ?? "", 120)}";
             }
             case LedgerKinds.Configurator when r.Outcome == "Escalate": return $"configurator escalated: {Clean(Text(p, "reason") ?? "", 120)}";
@@ -381,6 +428,7 @@ public static class RunExplainer
             case LedgerKinds.HoldoutFailed: return "a holdout check failed";
             case LedgerKinds.UnitGate: return $"unit {Text(p, "unit")} {r.Outcome}";
             case LedgerKinds.Checkpoint: return $"checkpoint {r.Outcome}";
+            case LedgerKinds.UsageLimit: return "model usage limit reached" + (Text(p, "resets") is { } at ? $" ({at})" : "");
             case LedgerKinds.Run when r.TaskId is null: return $"run ended: {r.Outcome}";
             case LedgerKinds.RunAborted: return $"run aborted: {r.Outcome}";
             default: return null;

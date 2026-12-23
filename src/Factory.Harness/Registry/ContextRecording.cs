@@ -22,6 +22,9 @@ public static class ContextRecording
         _ => throw new ArgumentOutOfRangeException(nameof(fetch)),
     };
 
+    /// The `context` row's outcome for a fetch: "fetched", "missed", or null when no source is set up (no row, so a missing row reads as bundle none).
+    public static string? Outcome(BundleFetch fetch) => fetch is BundleFetch.Missed { Source: "none" } ? null : fetch is BundleFetch.Fetched ? "fetched" : "missed";
+
     /// FACTORY_CONTEXT_INJECT=1 puts a fetched bundle into the agent's brief; off by default, so a bundle can be recorded
     /// on the trace for a while before it changes what the agent reads.
     public static bool Inject(string? setting) => setting == "1";

@@ -287,7 +287,7 @@ try
             return result is null
                 ? new RunOutcome("no_result", "run ended without a result", 1)
                 : new RunOutcome(result.Status, result.Detail, RunOutcome.ExitCodeOf(result.Status));
-            }, Ended);
+            }, Ended, resets => UsageLimitStop.LogAsync(ServiceWiring.ProgressLedger(settings), runId, resets, CancellationToken.None));
         }
 
         case "digest":

@@ -92,6 +92,8 @@ public sealed class DockerSandbox : ICommandSandbox
         {
             if (o.RestoreOnStart)
             {
+                // Two sandboxes on one worktree must not restore at once (node_modules is rewritten in place); the second waits, then finds it current.
+                using var _ = await WorktreeLocks.EnterAsync(worktree, ct);
                 var plan = await RestoreGate.PlanAsync(worktree, ct, o.NpmFeed);
                 if (plan.Refusals.Count > 0) sandbox.RestoreRefusal = plan.Refusals;
                 else if (plan.Projects.Count > 0 || plan.NpmDirs.Count > 0)
