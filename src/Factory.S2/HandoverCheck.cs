@@ -209,6 +209,8 @@ public static class HandoverCheck
             var (contract, contractIsError) = HandoverChecks.Contracts(handover, env.GetValueOrDefault("FACTORY_CONTRACTS"));
             if (contract is not null) (contractIsError ? errors : warnings).Add(contract);
             if (HandoverChecks.UiContract(handover) is var (uiIssue, uiIsError)) (uiIsError ? errors : warnings).Add(uiIssue);
+            errors.AddRange(UiRouteCheck.Errors(handover));
+            warnings.AddRange(UiRouteCheck.Advisories(handover));
 
             if (input.Repo is { } npmrcRepo && Directory.Exists(npmrcRepo) && await HandoverChecks.RepoNpmrcAsync(npmrcRepo, env, ct) is { } npmrcIssue) warnings.Add(npmrcIssue);
 

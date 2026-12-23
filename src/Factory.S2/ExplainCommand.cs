@@ -45,6 +45,7 @@ public static class ExplainCommand
         }
 
         var explanation = RunExplainer.Explain(rows);
+        var notes = UiRouteCheck.NotesOf(rows);
         if (opts.ContainsKey("json"))
         {
             output.WriteLine(RunExplainer.ToJson(explanation));
@@ -55,11 +56,11 @@ public static class ExplainCommand
         {
             Directory.CreateDirectory(settings.RunDir(runId));
             var file = Path.Combine(settings.RunDir(runId), "explain.md");
-            await File.WriteAllTextAsync(file, Render(explanation, raw, latest, markdown: true), ct);
+            await File.WriteAllTextAsync(file, Render(explanation, raw, latest, markdown: true, notes), ct);
             output.WriteLine(file);
             return 0;
         }
-        output.Write(Render(explanation, raw, latest, markdown: false));
+        output.Write(Render(explanation, raw, latest, markdown: false, notes));
         return 0;
     }
 
@@ -96,7 +97,7 @@ public static class ExplainCommand
         _ => "failed (" + e.Status + ")",
     };
 
-    public static string Render(RunExplanation e, RawPaths raw, bool latest, bool markdown)
+    public static string Render(RunExplanation e, RawPaths raw, bool latest, bool markdown, IReadOnlyList<string>? notes = null)
     {
         var sb = new StringBuilder();
         string H(string t) => markdown ? $"\n## {t}\n" : $"\n{t}:";
@@ -129,6 +130,12 @@ public static class ExplainCommand
         {
             sb.AppendLine(H("Last model reply that held no tool call"));
             sb.AppendLine(markdown ? "```\n" + reply + "\n```" : "  " + reply);
+        }
+
+        if (notes is { Count: > 0 })
+        {
+            sb.AppendLine(H("Notes on the UI tests"));
+            foreach (var n in notes) sb.AppendLine(B(n));
         }
 
         sb.AppendLine(H("Raw files"));

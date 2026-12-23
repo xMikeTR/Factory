@@ -181,10 +181,8 @@ module UiDrive =
     let private pending specJson state = listed specJson state "pending"
     let isFault specJson state = listed specJson state "failed"
 
-    /// The steps up to and including the first one that arrives at `state`.
-    let private prefix (paths: UiPath list) (state: string) : UiPathStep list option =
-        paths |> List.tryPick (fun p ->
-            p.Steps |> List.tryFindIndex (fun st -> pageOf st.To = state) |> Option.map (fun i -> List.take (i + 1) p.Steps))
+    /// The steps up to and including the first one that arrives at `state`; where that goes through a control with no data, a route that has some (UiRoutes).
+    let private prefix (ctx: RouteCtx) (paths: UiPath list) (state: string) : UiPathStep list option = UiRoutes.routeTo ctx paths state
 
     let private cannot (state: string) (st: UiPathStep) =
         CannotRun(
@@ -193,10 +191,10 @@ module UiDrive =
             + "In designc give that step a click, fill or select trigger (a locator the page can be driven by), freeze again.")
 
     /// How a test reaches `state`. Only a state with failed data, whose path commits a write (a click into a state waiting on a request), is driven.
-    let reach (specJson: string) (paths: UiPath list) (state: string) : Reach =
+    let reachWith (ctx: RouteCtx) (specJson: string) (paths: UiPath list) (state: string) : Reach =
         if not (isFault specJson state) then Mount
         else
-            match prefix paths state with
+            match prefix ctx paths state with
             | None -> Mount
             | Some steps ->
                 if not (steps |> List.exists (fun st -> isClick st && pending specJson (pageOf st.To))) then Mount
@@ -213,6 +211,8 @@ module UiDrive =
                     | None ->
                         let acts = rest |> List.filter (isEvent >> not)
                         if acts.IsEmpty then Mount else Drive(mountState, acts)
+
+    let reach (specJson: string) (paths: UiPath list) (state: string) : Reach = reachWith UiRoutes.empty specJson paths state
 
 /// The Vitest file the Factory writes into `ui-contract/tests/`: the kit's pageTests, unrolled so each
 /// (state, kind) is its own literal-titled test. The report then says which kind failed in which state.
@@ -311,8 +311,8 @@ describe("@SCREEN@ page", () => {
     /// The page test of a screen that has a state machine: `text`, except that a state only a failing write reaches is reached by driving the
     /// real steps (UiDrive) and a state that cannot be reached that way fails as `could_not_run`. Every assertion is the same. Without such a state
     /// the file is `text`'s, byte for byte.
-    let textFor (screen: string) (component': string) (file: string) (states: string list) (specJson: string) (paths: UiPath list) : string =
-        let reaches = states |> List.map (fun s -> s, UiDrive.reach specJson paths s)
+    let textForWith (ctx: RouteCtx) (screen: string) (component': string) (file: string) (states: string list) (specJson: string) (paths: UiPath list) : string =
+        let reaches = states |> List.map (fun s -> s, UiDrive.reachWith ctx specJson paths s)
         if reaches |> List.forall (fun (_, r) -> r = UiDrive.Mount) then text screen component' file states
         else
             let head =
@@ -328,6 +328,9 @@ describe("@SCREEN@ page", () => {
                     | UiDrive.CannotRun why -> "throw new Error(" + JsonSerializer.Serialize(why, JsonSerializerOptions(Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)) + ");"
                 perState.Replace("await open(\"@S@\");", go).Replace("@S@", state)
             head + String.Join("", reaches |> List.map (fun (s, r) -> one s r)) + "});\n"
+
+    let textFor (screen: string) (component': string) (file: string) (states: string list) (specJson: string) (paths: UiPath list) : string =
+        textForWith UiRoutes.empty screen component' file states specJson paths
 
 /// The generated path test of a screen with a state machine (docs/ui-state-graph.md, "How the Factory can use them"): one test per
 /// `paths` entry, written by the Factory beside the page test and never by an agent. It runs in the same Vitest `ui-page` project
@@ -403,14 +406,18 @@ describe("@SCREEN@ paths", () => {
             | _ -> None
         with :? JsonException -> None
 
-    let text (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) : string =
+    /// `text` where the steps walked are `walked` and the titles are those of `paths` (a path rerouted by UiRoutes keeps its name).
+    let private textOf (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) (walked: UiPath list) : string =
+        let paths, titled = walked, paths
         let step (st: UiPathStep) = $"{{ from: {js st.From}, event: {js st.Event}, on: {st.On}, to: {js st.To} }}"
         let one (p: UiPath) =
             let steps = String.Join(", ", p.Steps |> List.map step)
             $"{{ target: {js p.Target}, steps: [{steps}] }}"
         let literal = "[\n" + String.Join("", paths |> List.map (fun p -> "  " + one p + ",\n")) + "]"
         let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial).Replace("@PATHS@", literal)
-        head + String.Join("", paths |> List.mapi (fun i p -> $"  test({js (title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n")) + "});\n"
+        head + String.Join("", titled |> List.mapi (fun i p -> $"  test({js (title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n")) + "});\n"
+
+    let text (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) : string = textOf screen component' file initial paths paths
 
     let private failing = """  // A path that ends in a state only a failing write reaches: the load is served, the user's steps are acted, and the write they send fails
   // with the state's error. The step that is the write's outcome is the failure itself, not a remount.
@@ -442,11 +449,11 @@ describe("@SCREEN@ paths", () => {
     /// The path test of a screen with a state machine: `text`, except that a path ending in a state only a failing write reaches (UiDrive) is walked
     /// by driving it, and one that cannot be driven fails as `could_not_run`. Every other path and every assertion is unchanged; without such a path
     /// the file is `text`'s, byte for byte.
-    let textFor (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) (specJson: string) : string =
-        let reaches = paths |> List.map (fun p -> p, UiDrive.reach specJson paths p.Target)
-        if reaches |> List.forall (fun (_, r) -> r = UiDrive.Mount) then text screen component' file initial paths
+    let textForWith (ctx: RouteCtx) (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) (specJson: string) : string =
+        let reaches = paths |> List.map (fun p -> p, UiDrive.reachWith ctx specJson paths p.Target)
+        let plain = textOf screen component' file initial paths (UiRoutes.routed ctx paths)
+        if reaches |> List.forall (fun (_, r) -> r = UiDrive.Mount) then plain
         else
-            let plain = text screen component' file initial paths
             let imported = plain.Replace("""import { render } from "vitest-browser-react";""", "import { render } from \"vitest-browser-react\";\nimport { http, HttpResponse } from \"msw\";")
             let anchor = "  const walk = async (steps: Step[]) => {"
             let withDriver = imported.Replace(anchor, failing + anchor)
@@ -462,6 +469,9 @@ describe("@SCREEN@ paths", () => {
             let cut = withDriver.IndexOf("  test(\"path 1")
             let cut = if cut < 0 then withDriver.LastIndexOf "});\n" else cut
             withDriver.Substring(0, cut) + tests + "});\n"
+
+    let textFor (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) (specJson: string) : string =
+        textForWith UiRoutes.empty screen component' file initial paths specJson
 
 /// The generated path test of a page that hosts new-style overlays (designc docs/ui-state-graph.md "Overlays"). The machine is the combined
 /// page + overlay machine, so path states are pairs `page|overlay` (`overlay` is `closed` or `<overlay screen>/<state>`). Steps act on the
@@ -733,7 +743,9 @@ describe("@SCREEN@ paths", () => {
 
     /// The test file for a combined machine. Paths are the combined paths of the handover.
     /// `specScreens` are the screens whose spec the handover carries (seeded to `../specs/<screen>.json`): a popup's data is served only for those.
-    let textWith (specScreens: string list) (screen: string) (component': string) (file: string) (machineJson: string) (paths: UiPath list) : string =
+    let textWithRoutes (ctx: RouteCtx) (specScreens: string list) (screen: string) (component': string) (file: string) (machineJson: string) (originals: UiPath list) : string =
+        // A path that commits a write through a control with no data walks a route that has some (UiRoutes); its title stays the path's own.
+        let paths = UiRoutes.routed ctx originals
         let initial = initialOf machineJson |> Option.defaultValue "|closed"
         let ovs = overlays machineJson
         let unsaved = unsavedStates machineJson
@@ -755,7 +767,7 @@ describe("@SCREEN@ paths", () => {
         let head =
             header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@OVERLAYIMPORTS@", overlayImports).Replace("@OVERLAYHANDLERS@", overlayHandlers).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial)
                 .Replace("@PATHS@", literal).Replace("@OVERLAYS@", ovLiteral).Replace("@UNSAVED@", unsavedLiteral).Replace("@PENDING@", "[" + String.Join(", ", pendingStates machineJson |> List.map js) + "]")
-        let pathTests = String.Join("", paths |> List.mapi (fun i p -> $"  test({js (UiPathTest.title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n"))
+        let pathTests = String.Join("", originals |> List.mapi (fun i p -> $"  test({js (UiPathTest.title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n"))
         let overlayTests =
             String.Join("", ovs |> List.choose (fun o ->
                 reach paths (fun pair -> overlayOf pair = o.State)
@@ -769,6 +781,9 @@ describe("@SCREEN@ paths", () => {
                     else reach paths (fun pair -> pageOf pair = u && overlayOf pair = "closed") |> Option.orElse (reach paths (fun pair -> pageOf pair = u))
                 steps |> Option.map (fun st -> $"  unsavedCheck({js u}, {stepsLiteral st});\n")))
         head + "\n" + pathTests + overlayTests + unsavedTests + "});\n"
+
+    let textWith (specScreens: string list) (screen: string) (component': string) (file: string) (machineJson: string) (paths: UiPath list) : string =
+        textWithRoutes UiRoutes.empty specScreens screen component' file machineJson paths
 
     /// `textWith` for a handover that carries no popup specs: nothing of a popup is served.
     let text (screen: string) (component': string) (file: string) (machineJson: string) (paths: UiPath list) : string =
@@ -1022,9 +1037,9 @@ describe(`${spec.screen} holdout`, () => {
 
     /// `textFrom`, except that a state only a failing write reaches (UiDrive) is reached by driving the real steps, and one that cannot be reached
     /// that way is a `could_not_run` test. Without such a state the file is `textFrom`'s, byte for byte.
-    let textFor (registryModule: string) (screen: string) (component': string) (file: string) (specJson: string) (paths: UiPath list) : string =
+    let textForWith (ctx: RouteCtx) (registryModule: string) (screen: string) (component': string) (file: string) (specJson: string) (paths: UiPath list) : string =
         let states = UiSpecStates.ofSpec specJson
-        let reaches = states |> List.map (fun st -> st, UiDrive.reach specJson paths st)
+        let reaches = states |> List.map (fun st -> st, UiDrive.reachWith ctx specJson paths st)
         let plain = textFrom registryModule screen component' file
         if reaches |> List.forall (fun (_, r) -> r = UiDrive.Mount) then plain
         else
@@ -1043,6 +1058,9 @@ describe(`${spec.screen} holdout`, () => {
                 .Replace("holdoutTests(spec as any, Page,",
                          $"const drivenStates: string[] = {only};\nconst mountable = {{ ...spec, states: Object.fromEntries(Object.entries(spec.states).filter(([k]) => !drivenStates.includes(k))) }};\nholdoutTests(mountable as any, Page,")
             + drivenPart.Replace("@DRIVEN@", driven)
+
+    let textFor (registryModule: string) (screen: string) (component': string) (file: string) (specJson: string) (paths: UiPath list) : string =
+        textForWith UiRoutes.empty registryModule screen component' file specJson paths
 
 type private HoldoutTestVerdict = HPass | HFail | HCannot | HMissing
 
