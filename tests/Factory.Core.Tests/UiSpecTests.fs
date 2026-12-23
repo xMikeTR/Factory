@@ -226,6 +226,12 @@ let tests : (string * (unit -> unit)) list =
           let loadOnly = writePaths |> List.filter (fun p -> p.Target = "error")
           equal (UiPathTest.text "tickets" "TicketList" "src/TicketList.tsx" "loading" loadOnly) (UiPathTest.textFor "tickets" "TicketList" "src/TicketList.tsx" "loading" loadOnly writeSpec) "paths"
           equal (UiPageTest.text "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "failed" ]) (UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "failed" ] writeSpec []) "no paths"
+      "ui drive: a combined page|overlay machine is read by its page part, so the failed state is still driven", fun () ->
+          let combined =
+              writePaths |> List.map (fun p ->
+                  { p with Steps = p.Steps |> List.map (fun st -> { st with From = st.From + "|closed"; To = st.To + "|closed" }) })
+          let t = UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "ready"; "saving"; "failed"; "error" ] writeSpec combined
+          check (t.Contains "await drive(\"failed\", \"ready\", [{ on: {\"click\":{\"role\":\"button\",\"name\":\"Save\"}} }]);") "failed is driven from the loaded page"
       "ui drive: the path ending in the failed state walks the real steps", fun () ->
           let t = UiPathTest.textFor "tickets" "TicketList" "src/TicketList.tsx" "loading" writePaths writeSpec
           check (t.Contains "await walkFailing(paths[1].steps)") "driven"

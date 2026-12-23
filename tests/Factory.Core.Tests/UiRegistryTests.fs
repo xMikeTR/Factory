@@ -244,6 +244,9 @@ let tests : (string * (unit -> unit)) list =
           has "ev.defaultPrevented" text "defaultPrevented"
           has "a write request was sent by a step that does not commit" text "writes"
           has "../../src/OrdersGrid" text "page import"
+          has "const holdWrites = () => worker.use(http.all(" text "a write is held until its outcome step"
+          has "held!(outcome(to.page))" text "a request outcome answers the held write"
+          has "could_not_run: step '${step.event}'" text "a control-less step that opens an overlay is could_not_run"
           // one test per path, plus 4 modal + 1 anchored + 1 unsaved declared as helper calls
           equal 3 (System.Text.RegularExpressions.Regex.Matches(text, "\n  test\\(\"path ").Count) "three path tests"
           equal (Some "viewing|closed") (UiOverlayPathTest.initialOf combined) "initial"

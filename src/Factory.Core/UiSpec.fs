@@ -158,6 +158,9 @@ module UiDrive =
             | None -> ""
         with :? JsonException -> ""
 
+    /// A combined page + overlay machine names a state `page|overlay`; the spec's states are the page's, so every state is read as its page part.
+    let private pageOf (state: string) = state.Split('|')[0]
+
     let isEvent (st: UiPathStep) = kindOf st.On = "event"
     let private isClick (st: UiPathStep) = kindOf st.On = "click"
 
@@ -181,7 +184,7 @@ module UiDrive =
     /// The steps up to and including the first one that arrives at `state`.
     let private prefix (paths: UiPath list) (state: string) : UiPathStep list option =
         paths |> List.tryPick (fun p ->
-            p.Steps |> List.tryFindIndex (fun st -> st.To = state) |> Option.map (fun i -> List.take (i + 1) p.Steps))
+            p.Steps |> List.tryFindIndex (fun st -> pageOf st.To = state) |> Option.map (fun i -> List.take (i + 1) p.Steps))
 
     let private cannot (state: string) (st: UiPathStep) =
         CannotRun(
@@ -196,16 +199,16 @@ module UiDrive =
             match prefix paths state with
             | None -> Mount
             | Some steps ->
-                if not (steps |> List.exists (fun st -> isClick st && pending specJson st.To)) then Mount
+                if not (steps |> List.exists (fun st -> isClick st && pending specJson (pageOf st.To))) then Mount
                 else
                     // The first event out of a waiting initial state is the load: the page is mounted loaded instead.
                     let mountState, rest =
                         match steps with
-                        | first :: tail when isEvent first && pending specJson first.From -> first.To, tail
-                        | first :: _ -> first.From, steps
+                        | first :: tail when isEvent first && pending specJson (pageOf first.From) -> pageOf first.To, tail
+                        | first :: _ -> pageOf first.From, steps
                         | [] -> state, []
                     let lastIdx = rest.Length - 1
-                    match rest |> List.indexed |> List.tryFind (fun (i, st) -> isEvent st && not (i = lastIdx && pending specJson st.From)) with
+                    match rest |> List.indexed |> List.tryFind (fun (i, st) -> isEvent st && not (i = lastIdx && pending specJson (pageOf st.From))) with
                     | Some(_, st) -> cannot state st
                     | None ->
                         let acts = rest |> List.filter (isEvent >> not)
@@ -556,6 +559,7 @@ module UiOverlayPathTest =
 import { describe, test, expect } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { http, HttpResponse } from "msw";
 import spec from "../specs/@SCREEN@.json";
 import { ariaFiles, checkAria, handlersFor, useWorker } from "../preview/vitest-ui";
 @PAGE@
@@ -623,15 +627,38 @@ describe("@SCREEN@ paths", () => {
     expect(ev.defaultPrevented, `beforeunload in page state '${p}'`).toBe(unsavedStates.includes(p));
   };
 
+  // A write the page sends is held (the page shows its pending state) until the path reaches the step that is its outcome: success or the
+  // failure the page state names. A request outcome is not a user action, so it is not a remount; the step before it must have sent the write.
+  let held: ((r: Response) => void) | null = null;
+  const holdWrites = () => worker.use(http.all("*", ({ request }) => {
+    if (request.method === "GET" || request.method === "HEAD") return undefined;
+    return new Promise<Response>((res) => { held = res; });
+  }));
+  const outcome = (to: string) => {
+    const st = (spec as any).states[to];
+    return st?.failed?.length ? HttpResponse.json({ error: st.error ?? "failed" }, { status: 500 }) : new HttpResponse(null, { status: 204 });
+  };
+
   const walk = async (steps: Step[]) => {
     writes.length = 0;
+    held = null;
+    holdWrites();
     let view = await mount(pairOf(initial).page);
     await showsPair(initial);
+    let committed = false;
     for (const step of steps) {
       writes.length = 0;
-      // A request outcome is not a user action: the page is mounted again on the target page state (the overlay is closed then).
-      if ("event" in step.on) { await view.unmount(); view = await mount(pairOf(step.to).page); }
-      else await act(step.on);
+      if ("event" in step.on) {
+        const to = pairOf(step.to);
+        if (to.overlay !== "closed")
+          throw new Error(`could_not_run: step '${step.event}' (${step.from} -> ${step.to}) has no control and is not a request outcome, so the Factory cannot open '${to.overlay}' by it. In designc give that step a click, fill or select trigger, freeze again.`);
+        if (committed) {
+          try { await expect.poll(() => held !== null, { timeout: 5000, interval: 50 }).toBe(true); }
+          catch { throw new Error(`could_not_run: step '${step.event}' (${step.from} -> ${step.to}) is a request outcome but the step before it sent no write request, so there was nothing to answer.`); }
+          held!(outcome(to.page)); held = null;
+        } else { await view.unmount(); view = await mount(to.page); }
+      } else await act(step.on);
+      committed = !("event" in step.on) && pendingStates.includes(pairOf(step.to).page);
       await showsPair(step.to);
       if (!pendingStates.includes(pairOf(step.to).page))
         expect(writes, `a write request was sent by a step that does not commit (to ${step.to}): staging, Apply, Cancel and Revert only change the screen`).toEqual([]);
