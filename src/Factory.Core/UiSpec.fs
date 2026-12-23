@@ -276,25 +276,15 @@ describe("@SCREEN@ page", () => {
     let private driver = """
   type On = { event: string } | { click: { role: string; name: string } } | { fill: { role: string; name: string } } | { select: { role: string; name: string } };
 
-  const act = async (on: On) => {
-    const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
-    const { role, name } = (on as any)[verb] as { role: string; name: string };
-    const target = page.getByRole(role as any, { name });
-    if (verb === "click") { await target.click(); return; }
-    // A list control takes its last option; anything else is typed into.
-    if (role === "combobox" || role === "listbox" || verb === "select") {
-      const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
-      await target.selectOptions(options[options.length - 1]);
-    } else await target.fill("x");
-  };
+  @ACT@
 
   // A state only a failing write reaches: mount the loaded page, do what the user does, and make the write request fail with the state's error.
-  const drive = async (state: string, mountState: string, steps: { on: On }[]) => {
+@OVDECL@  const drive = async (state: string, mountState: string, steps: { on: On }[]) => {
     current = state;
     let answered!: () => void;
     const written = new Promise<void>((r) => { answered = r; });
     worker.use(
-      ...handlersFor(spec as any, mountState),
+      ...handlersFor(spec as any, mountState)@OVSERVE@,
       http.all("*", ({ request }) => {
         if (request.method === "GET" || request.method === "HEAD") return undefined;
         answered();
@@ -317,7 +307,7 @@ describe("@SCREEN@ page", () => {
         else
             let head =
                 (header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen)
-                    .Replace("""import { render } from "vitest-browser-react";""", "import { render } from \"vitest-browser-react\";\nimport { http, HttpResponse } from \"msw\";")) + driver
+                    .Replace("""import { render } from "vitest-browser-react";""", "import { render } from \"vitest-browser-react\";\nimport { http, HttpResponse } from \"msw\";")) + driver.Replace("@ACT@", UiDriveJs.act "  ").Replace("@OVDECL@", fst (UiDriveJs.serving paths)).Replace("@OVSERVE@", snd (UiDriveJs.serving paths))
             let one (state: string) (reach: UiDrive.Reach) =
                 let go =
                     match reach with
@@ -365,17 +355,7 @@ describe("@SCREEN@ paths", () => {
     return view;
   };
 
-  const act = async (on: On) => {
-    const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
-    const { role, name } = (on as any)[verb] as { role: string; name: string };
-    const target = page.getByRole(role as any, { name });
-    if (verb === "click") { await target.click(); return; }
-    // A list control takes its last option; anything else is typed into.
-    if (role === "combobox" || role === "listbox" || verb === "select") {
-      const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
-      await target.selectOptions(options[options.length - 1]);
-    } else await target.fill("x");
-  };
+  @ACT@
 
   const walk = async (steps: Step[]) => {
     let view = await mount(initial);
@@ -414,7 +394,7 @@ describe("@SCREEN@ paths", () => {
             let steps = String.Join(", ", p.Steps |> List.map step)
             $"{{ target: {js p.Target}, steps: [{steps}] }}"
         let literal = "[\n" + String.Join("", paths |> List.map (fun p -> "  " + one p + ",\n")) + "]"
-        let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial).Replace("@PATHS@", literal)
+        let head = header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial).Replace("@PATHS@", literal).Replace("@ACT@", UiDriveJs.act "  ")
         head + String.Join("", titled |> List.mapi (fun i p -> $"  test({js (title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n")) + "});\n"
 
     let text (screen: string) (component': string) (file: string) (initial: string) (paths: UiPath list) : string = textOf screen component' file initial paths paths
@@ -607,17 +587,7 @@ describe("@SCREEN@ paths", () => {
     return view;
   };
 
-  const act = async (on: On) => {
-    const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
-    const { role, name } = (on as any)[verb] as { role: string; name: string };
-    const target = page.getByRole(role as any, { name });
-    if (verb === "click") { await target.click(); return; }
-    // A list control takes its last option; anything else is typed into.
-    if (role === "combobox" || role === "listbox" || verb === "select") {
-      const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
-      await target.selectOptions(options[options.length - 1]);
-    } else await target.fill("x");
-  };
+  @ACT@
 
   // The pair shown: overlay closed = the page's approved tree and no popup; open = a popup with the controls the overlay state offers.
   const showsPair = async (state: string) => {
@@ -765,7 +735,7 @@ describe("@SCREEN@ paths", () => {
             String.Join("", overlayScreens |> List.mapi (fun i (_, st) -> $", ...handlersFor({{ ...overlaySpec{i}, data: overlaySpec{i}.data ?? {{}} }} as any, {js st})"))
         let unsavedLiteral = "[" + String.Join(", ", unsaved |> List.map js) + "]"
         let head =
-            header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@OVERLAYIMPORTS@", overlayImports).Replace("@OVERLAYHANDLERS@", overlayHandlers).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial)
+            header.Replace("@PAGE@", UiTestParts.pageAndSetup component' file).Replace("@OVERLAYIMPORTS@", overlayImports).Replace("@OVERLAYHANDLERS@", overlayHandlers).Replace("@SCREEN@", screen).Replace("@INITIAL@", js initial).Replace("@ACT@", UiDriveJs.act "  ")
                 .Replace("@PATHS@", literal).Replace("@OVERLAYS@", ovLiteral).Replace("@UNSAVED@", unsavedLiteral).Replace("@PENDING@", "[" + String.Join(", ", pendingStates machineJson |> List.map js) + "]")
         let pathTests = String.Join("", originals |> List.mapi (fun i p -> $"  test({js (UiPathTest.title (i + 1) p)}, async () => {{ await walk(paths[{i}].steps); }});\n"))
         let overlayTests =
@@ -984,20 +954,10 @@ import { handlersFor, holdoutProblem, useWorker } from "../preview/vitest-ui";
 
 type On = { click: { role: string; name: string } } | { fill: { role: string; name: string } } | { select: { role: string; name: string } };
 const driven: Record<string, { mountState: string; steps: { on: On }[] } | { cannot: string }> = @DRIVEN@;
-const ariaOf = () => utils.aria.renderAriaTree(utils.aria.generateAriaTree(page.getByTestId("ui-root").element()));
+@OVDECL@const ariaOf = () => utils.aria.renderAriaTree(utils.aria.generateAriaTree(page.getByTestId("ui-root").element()));
 const withHoldout = (s: any, h: Holdout) => ({ ...s, data: Object.fromEntries(Object.entries(s.data).map(([k, d]: [string, any]) => [k, k in h ? { ...d, sample: h[k] } : d])) });
 
-const act = async (on: On) => {
-  const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
-  const { role, name } = (on as any)[verb] as { role: string; name: string };
-  const target = page.getByRole(role as any, { name });
-  if (verb === "click") { await target.click(); return; }
-  // A list control takes its last option; anything else is typed into.
-  if (role === "combobox" || role === "listbox" || verb === "select") {
-    const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
-    await target.selectOptions(options[options.length - 1]);
-  } else await target.fill("x");
-};
+@ACT@
 
 describe(`${spec.screen} holdout`, () => {
   const worker = useWorker();
@@ -1011,7 +971,7 @@ describe(`${spec.screen} holdout`, () => {
     let answered!: () => void;
     const written = new Promise<void>((r) => { answered = r; });
     worker.use(
-      ...handlersFor(h, mountState),
+      ...handlersFor(h, mountState)@OVSERVE@,
       http.all("*", ({ request }) => {
         if (request.method === "GET" || request.method === "HEAD") return undefined;
         answered();
@@ -1057,7 +1017,7 @@ describe(`${spec.screen} holdout`, () => {
             plain
                 .Replace("holdoutTests(spec as any, Page,",
                          $"const drivenStates: string[] = {only};\nconst mountable = {{ ...spec, states: Object.fromEntries(Object.entries(spec.states).filter(([k]) => !drivenStates.includes(k))) }};\nholdoutTests(mountable as any, Page,")
-            + drivenPart.Replace("@DRIVEN@", driven)
+            + drivenPart.Replace("@DRIVEN@", driven).Replace("@ACT@", UiDriveJs.act "").Replace("@OVDECL@", fst (UiDriveJs.serving paths)).Replace("@OVSERVE@", snd (UiDriveJs.serving paths))
 
     let textFor (registryModule: string) (screen: string) (component': string) (file: string) (specJson: string) (paths: UiPath list) : string =
         textForWith UiRoutes.empty registryModule screen component' file specJson paths

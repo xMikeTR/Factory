@@ -27,6 +27,7 @@
     <Compile Include="UiRegistryTests.fs" />
     <Compile Include="UiSpecTests.fs" />
     <Compile Include="UiRoutesTests.fs" />
+    <Compile Include="UiRouteCompleteTests.fs" />
     <Compile Include="UiFeedbackTests.fs" />
     <Compile Include="UiMutantsTests.fs" />
     <Compile Include="UiPolicyFactsTests.fs" />

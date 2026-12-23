@@ -13,3 +13,9 @@ Date: 2026-12-23
 ## Why
 
 A live build parked because the first route to `failed` went through a data-less control, and the test then required a write request no honest page could send.
+
+## Follow-up: the route supplies the scenario's data, and overlays are served
+
+- Whenever a route stages through a control a scenario proves, the fills and selects that scenario does before it are inserted if missing, for the first and any later staging (a second popup opened while staging counts as new). Acts already in the route are not repeated. The scenario's own value rides on an inserted select.
+- The page test and the holdout serve the data of every overlay the page can open (one shared helper), not only the page's own.
+- A list control waits (up to 5 seconds) for a real, non-empty, non-disabled option and names the control in a `could_not_run` message when none comes. Shared by the page, path and holdout tests (`UiDriveJs.fs`).
