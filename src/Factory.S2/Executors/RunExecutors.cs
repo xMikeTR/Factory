@@ -50,7 +50,13 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         // The model account's usage limit is nobody's failure: no unit gate, no design checkpoint, no blame. The run parks to be resumed as it is.
         if (results.FirstOrDefault(r => r.Status == TeamStatus.UsageLimit) is { } limited)
         {
-            var stop = await UsageLimitStop.LogAsync(svc, runId, string.IsNullOrEmpty(limited.Failure) ? null : limited.Failure, ct);
+            // What else happened in the wave is not lost: a failed team is said now (the resume replays it as failed), and a blocked task gets
+            // its needs-decision raised now (the id is reused on resume), so designc can answer while the limit resets.
+            var open = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
+            var ids = await NeedsDecisionIdsAsync(runId, open, ct);
+            var also = string.Join("; ", results.Where(r => r.Status == TeamStatus.Failed).Select(f => $"{f.TeamId} failed ({f.Failure})")
+                .Concat(open.Select(b => $"{b.TaskId} needs a decision ({ids[b.TaskId]})")));
+            var stop = await UsageLimitStop.LogAsync(svc.Ledger, runId, string.IsNullOrEmpty(limited.Failure) ? null : limited.Failure, ct, also);
             await context.SendMessageAsync(new RunFinished(runId, "parked", stop), cancellationToken: ct);
             return;
         }

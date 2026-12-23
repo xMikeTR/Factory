@@ -8,17 +8,25 @@ namespace Factory.S2;
 /// is blamed, and the message says when the limit resets, that nothing is lost, and the command that goes on.
 public static class UsageLimitStop
 {
-    public static string Message(string? resets, string resume) =>
-        $"{ModelUsageLimitException.Describe(resets)}. Next: after the limit resets, {(resume.StartsWith("re-run", StringComparison.Ordinal) ? resume : "run `" + resume + "`")}";
+    /// `alsoInWave` says what else happened in the cut-off wave (a team that failed, a task that needs a decision), so the stop does not hide it.
+    public static string Message(string? resets, string resume, string? alsoInWave = null) =>
+        $"{ModelUsageLimitException.Describe(resets)}.{(string.IsNullOrEmpty(alsoInWave) ? "" : " Also in this wave: " + alsoInWave + ".")} Next: after the limit resets, {(resume.StartsWith("re-run", StringComparison.Ordinal) ? resume : "run `" + resume + "`")}";
 
     /// Writes the `usage_limit` row (the run ledger's own, so `explain` can say it) and returns the message the run ends with.
-    public static async Task<string> LogAsync(FactoryServices svc, string runId, string? resets, CancellationToken ct)
+    /// One row per attempt: when this attempt already wrote one (the wave did, then the exit path saw the same stop), that one stands.
+    public static async Task<string> LogAsync(ILedger ledger, string runId, string? resets, CancellationToken ct, string? alsoInWave = null)
     {
-        var rows = new List<LedgerEvent>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct)) if (e.Kind == LedgerKinds.RunStarted) rows.Add(e);
-        var message = Message(resets, ResumeCommand.Line(rows, runId));
-        await svc.LogAsync(runId, "usage_limit", LedgerKinds.UsageLimit, outcome: "stopped",
-            payload: JsonSerializer.Serialize(new { resets, next = message }), ct: ct);
+        var started = new List<LedgerEvent>();
+        string? already = null;
+        await foreach (var e in ledger.ReadAsync(runId, ct))
+        {
+            if (e.Kind == LedgerKinds.RunStarted) { started.Add(e); already = null; }
+            else if (e.Kind == LedgerKinds.UsageLimit && e.Payload is { } p) already = JsonDocument.Parse(p).RootElement.GetProperty("next").GetString();
+        }
+        if (already is not null) return already;
+        var message = Message(resets, ResumeCommand.Line(started, runId), alsoInWave);
+        await ledger.AppendAsync(new LedgerEvent(runId, "S2", "usage_limit", LedgerKinds.UsageLimit, Outcome: "stopped",
+            Payload: JsonSerializer.Serialize(new { resets, next = message })), ct);
         return message;
     }
 }

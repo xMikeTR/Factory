@@ -28,9 +28,14 @@ public sealed class ScriptedReviewer(Independence independence) : IReviewer
         return Task.FromResult<IReadOnlySet<string>>(request.Claims.Select(c => c.Mutant.Id).Where(ids.Contains).ToHashSet());
     }
 
+    /// Makes the next review of this task throw (a model that stops mid-task); once thrown it is cleared.
+    public void ThrowOnceFor(string taskId, Exception boom) { lock (_throws) _throws[taskId] = boom; }
+    private readonly Dictionary<string, Exception> _throws = [];
+
     public Task<ReviewVerdict> ReviewAsync(ReviewRequest request, CancellationToken ct)
     {
         Requests.Add(request);
+        lock (_throws) if (_throws.Remove(request.TaskId, out var boom)) throw boom;
         return Task.FromResult(_verdicts.Count > 0 ? _verdicts.Dequeue() : new ReviewVerdict.Submitted([]));
     }
 }

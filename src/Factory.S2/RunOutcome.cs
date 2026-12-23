@@ -24,7 +24,8 @@ public static class RunOutcomeFile
 
     /// Runs the body and records its outcome; an exception is recorded, then rethrown unchanged.
     /// `ended` hears every outcome (best effort: its own failure is printed, never thrown).
-    public static async Task<int> RecordAsync(string runDir, string runId, Func<Task<RunOutcome>> body, Func<RunOutcome, Task>? ended = null)
+    /// `stopped` writes the run's `usage_limit` row for a limit hit outside a wave and returns the message with the real resume command.
+    public static async Task<int> RecordAsync(string runDir, string runId, Func<Task<RunOutcome>> body, Func<RunOutcome, Task>? ended = null, Func<string?, Task<string>>? stopped = null)
     {
         RunOutcome outcome;
         try { outcome = await body(); }
@@ -32,11 +33,16 @@ public static class RunOutcomeFile
         {
             // Outside a team (the planner, a reviewer, the merge): the same clean stop as in a wave, not a crash.
             var reason = UsageLimitStop.Message(limit.Resets, $"re-run with --run-id {runId}");
+            if (stopped is not null)
+            {
+                try { reason = await stopped(limit.Resets); }
+                catch (Exception e2) { Console.Error.WriteLine($"usage limit not written to the ledger ({e2.GetType().Name}: {e2.Message})"); }
+            }
             Console.Error.WriteLine("usage limit reached: " + reason);
             Write(runDir, runId, "parked", reason, 3);
-            var stopped = new RunOutcome("parked", reason, 3);
-            await Report(ended, stopped);
-            return stopped.ExitCode;
+            var parked = new RunOutcome("parked", reason, 3);
+            await Report(ended, parked);
+            return parked.ExitCode;
         }
         catch (Exception e)
         {
