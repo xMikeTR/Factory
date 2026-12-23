@@ -195,6 +195,7 @@ try
 
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
             RequireUiContract(parsed, Console.Error);
+            RequireUiRoutes(parsed);
             // A handover that binds UI pages needs the browser: start it once in the runner image, the way task checks do, before any model call.
             if (!parsed.Ui.IsEmpty && staleImageProblem is { } uiStale)
             {

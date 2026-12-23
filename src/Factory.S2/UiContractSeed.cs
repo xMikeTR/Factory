@@ -41,14 +41,14 @@ public static class UiContractSeed
                 var states = ListModule.OfSeq(UiSpecStates.ofSpec(screen.Spec.Text));
                 await Put($"ui-contract/tests/{screen.Screen}.page.test.tsx", screen.Paths.IsEmpty || screen.Machine is null
                     ? UiPageTest.text(screen.Screen, screen.Component, screen.File, states)
-                    : UiPageTest.textFor(screen.Screen, screen.Component, screen.File, states, screen.Spec.Text, screen.Paths));
+                    : UiPageTest.textForWith(UiRouteCheck.Ctx(handover, screen), screen.Screen, screen.Component, screen.File, states, screen.Spec.Text, screen.Paths));
             }
 
             // A screen with a state machine and test paths gets one generated test per path (docs/ui-state-graph.md); none without them.
             if (!screen.Paths.IsEmpty && screen.Machine is { Value: var combined } && UiOverlayPathTest.isCombined(combined))
-                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiOverlayPathTest.textWith(ListModule.OfSeq(handover.Ui.Select(u => u.Screen)), screen.Screen, screen.Component, screen.File, combined, screen.Paths));
+                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiOverlayPathTest.textWithRoutes(UiRouteCheck.Ctx(handover, screen), ListModule.OfSeq(handover.Ui.Select(u => u.Screen)), screen.Screen, screen.Component, screen.File, combined, screen.Paths));
             else if (!screen.Paths.IsEmpty && screen.Machine is { Value: var machine } && UiPathTest.initialOf(machine) is { Value: var initial })
-                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiPathTest.textFor(screen.Screen, screen.Component, screen.File, initial, screen.Paths, screen.Spec.Text));
+                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiPathTest.textForWith(UiRouteCheck.Ctx(handover, screen), screen.Screen, screen.Component, screen.File, initial, screen.Paths, screen.Spec.Text));
 
             // designc's scenario test for this screen, as written: the Factory never regenerates it, and it sits in the drift baseline with the page test.
             foreach (var sc in handover.ScenarioTests.Where(t => t.Screen == screen.Screen)) await Put(sc.Test.Path, sc.Test.Text);

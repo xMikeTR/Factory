@@ -47,6 +47,15 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             if (!written) await svc.LogAsync(msg.RunId, "start", LedgerKinds.UiSkipped, payload: HandoverChecks.UiSkippedPayload(handover), ct: cancellationToken);
         }
 
+        // The same, for the controls that stage a write with no data (UiRouteCheck): said once, for `explain`.
+        if (UiRouteCheck.NotesPayload(handover) is { } routeNotes)
+        {
+            var noted = false;
+            await foreach (var e in svc.Ledger.ReadAsync(msg.RunId, cancellationToken))
+                if (e.Kind == LedgerKinds.UiRouteNote) { noted = true; break; }
+            if (!noted) await svc.LogAsync(msg.RunId, "start", LedgerKinds.UiRouteNote, payload: routeNotes, ct: cancellationToken);
+        }
+
         // Zero model calls: a design that cannot be planned fails here, not after the planner's attempts. A stored plan skips it (the validator decides).
         if (!File.Exists(svc.Settings.PlanPath(msg.RunId)) && Core.PlanPreflight(handover) is { Length: > 0 } blocked)
         {

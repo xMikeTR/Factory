@@ -67,6 +67,13 @@ public static class CliOptions
         warn.WriteLine($"warning: {issue.Message}");
     }
 
+    /// A state that needs a write with no data to send, and no route in the design that has any: refused before any model call (`check` says the same).
+    public static void RequireUiRoutes(Handover handover)
+    {
+        var issues = UiRouteCheck.Errors(handover);
+        if (issues.Count > 0) throw new FactoryRejectedException("UI write has no data", issues.Select(i => $"{i.Message}. {i.Fix}").ToArray());
+    }
+
     /// `--github` (gh CLI) or `--azdo` (az CLI, Azure DevOps Repos); null for neither, a dry run. Both is refused.
     public static IMergedPullRequests? PullRequestHost(Dictionary<string, string> opts, string repoPath) =>
         (opts.ContainsKey("github"), opts.ContainsKey("azdo")) switch
