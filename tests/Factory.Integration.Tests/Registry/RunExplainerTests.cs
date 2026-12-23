@@ -161,6 +161,15 @@ public class RunExplainerTests
     }
 
     [Fact]
+    public void Frozen_checks_that_cannot_start_are_a_setup_problem_that_quotes_what_is_missing_and_says_start_fresh()
+    {
+        var e = RunExplainer.Explain([Started(0), Ended(1, "checks_unrunnable", "@axe-core/playwright is not declared")]);
+        Assert.Equal(("checks_unrunnable", "setup"), (e.Cause, e.FixIn));
+        Assert.Contains("@axe-core/playwright", string.Join(" ", e.Evidence));
+        Assert.Contains("fresh run", string.Join(" ", e.Next));
+    }
+
+    [Fact]
     public void The_explain_hint_carries_repo_only_when_the_repo_is_not_the_current_directory()
     {
         var here = Path.GetFullPath("/tmp/work");

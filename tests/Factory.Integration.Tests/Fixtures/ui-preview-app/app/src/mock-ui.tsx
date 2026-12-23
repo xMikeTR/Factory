@@ -22,7 +22,7 @@ export const PageHeader = ({ title, subtitle, actions, ...r }: Id & { title: str
   </div>
 );
 export const Button = ({ label, variant, icon, ...r }: Id & { label: string; variant: string; icon?: React.ReactNode; onClick: () => void }) => (
-  <button data-ui-id={r["data-ui-id"]} style={{ font: `500 14px ${font}`, padding: `${t.space(2)} ${t.space(4)}`, borderRadius: 6, cursor: "pointer",
+  <button data-ui-id={r["data-ui-id"]} onClick={typeof r.onClick === "function" ? r.onClick : undefined} style={{ font: `500 14px ${font}`, padding: `${t.space(2)} ${t.space(4)}`, borderRadius: 6, cursor: "pointer",
     border: variant === "primary" ? "none" : `1px solid ${t.line}`, background: variant === "primary" ? t.primary : "#fff", color: variant === "primary" ? "#fff" : t.ink }}>{icon}{label}</button>
 );
 const card = { background: "#fff", border: `1px solid ${t.line}`, borderRadius: 8 };

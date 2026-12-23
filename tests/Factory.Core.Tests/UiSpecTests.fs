@@ -26,6 +26,25 @@ import { DataTable } from "@re/frontend-shared";
 export function P() { return <div><Button data-ui-id="b" /><DataTable data-ui-id="t" /></div>; }"""
 let private rulesWith ms code = UiCodeCheck.check spec2 ms code |> List.map (fun p -> p.Rule)
 
+let private writeSpec =
+    """{"screen":"tickets","component":"TicketList","states":{"loading":{"pending":["tickets"]},"ready":{},"saving":{"pending":["tickets"]},"failed":{"failed":["tickets"],"error":"Save failed."},"error":{"failed":["tickets"],"error":"Could not load."}},"data":{"tickets":{"source":"GET /api/tickets","sample":[]}}}"""
+
+let private step f e on t : UiPathStep = { From = f; Event = e; On = on; To = t }
+let private ev name = $"""{{"event":"{name}"}}"""
+let private click name = $"""{{"click":{{"role":"button","name":"{name}"}}}}"""
+let private writePaths : UiPath list =
+    [ { Target = "error"; Steps = [ step "loading" "REQUEST_FAILS" (ev "REQUEST_FAILS") "error" ] }
+      { Target = "failed"
+        Steps = [ step "loading" "DATA_ARRIVES" (ev "DATA_ARRIVES") "ready"
+                  step "ready" "CLICK_SAVE" (click "Save") "saving"
+                  step "saving" "SAVE_FAILS" (ev "SAVE_FAILS") "failed" ] } ]
+let private stagedPaths : UiPath list =
+    [ { Target = "failed"
+        Steps = [ step "loading" "DATA_ARRIVES" (ev "DATA_ARRIVES") "ready"
+                  step "ready" "STAGE" (ev "STAGE") "staging"
+                  step "staging" "CLICK_SAVE" (click "Save") "saving"
+                  step "saving" "SAVE_FAILS" (ev "SAVE_FAILS") "failed" ] } ]
+
 let private rules code = UiCodeCheck.check spec manifests code |> List.map (fun p -> p.Rule)
 let private baseline = Map [ "ui-contract/previews/b/default.png", "aa"; "ui-contract/specs/b.json", "bb" ]
 
@@ -187,4 +206,54 @@ let tests : (string * (unit -> unit)) list =
       "holdout cap: the third failure with the default cap of 2 escalates", fun () ->
           equal [ false; false; true ] ([ 1; 2; 3 ] |> List.map (HoldoutCap.exceeded 2)) "cap"
           check (HoldoutCap.exceeded 0 1) "cap 0"
+      // ---- states only a failing write reaches (UiDrive) ----
+      "ui drive: a failed state reached after a click into a pending state is driven; a load-failed state is mounted", fun () ->
+          let t = UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "ready"; "saving"; "failed"; "error" ] writeSpec writePaths
+          check (t.Contains "await drive(\"failed\", \"ready\", [{ on: {\"click\":{\"role\":\"button\",\"name\":\"Save\"}} }]);") "failed is driven from the loaded page"
+          check (t.Contains "await open(\"error\")") "a load failure keeps the mount"
+          check (t.Contains "await open(\"saving\")") "a pending state keeps the mount"
+          check (t.Contains "test(\"failed aria\"" && t.Contains "test(\"failed pixels\"" && t.Contains "test(\"failed placements\"") "every assertion is still generated"
+          check (t.Contains "checkAria(spec as any, \"failed\"" && t.Contains "checkPixels(spec as any, \"failed\")" && t.Contains "checkPlacements(spec as any, \"failed\")") "same checks"
+          check (t.Contains "status: 500") "the write fails"
+      "ui drive: a failed state behind an event with no control is could_not_run, never skipped", fun () ->
+          let t = UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" [ "ready"; "failed" ] writeSpec stagedPaths
+          check (t.Contains "could_not_run: state 'failed'") "named"
+          check (t.Contains "event 'STAGE'") "which event"
+          check (t.Contains "test(\"failed aria\"") "the test exists and fails"
+      "ui drive: without a failing write the page and path tests are the old ones byte for byte", fun () ->
+          let states = [ "loading"; "ready"; "error" ]
+          equal (UiPageTest.text "tickets" "TicketList" "src/TicketList.tsx" states) (UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" states writeSpec writePaths) "page"
+          let loadOnly = writePaths |> List.filter (fun p -> p.Target = "error")
+          equal (UiPathTest.text "tickets" "TicketList" "src/TicketList.tsx" "loading" loadOnly) (UiPathTest.textFor "tickets" "TicketList" "src/TicketList.tsx" "loading" loadOnly writeSpec) "paths"
+          equal (UiPageTest.text "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "failed" ]) (UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "failed" ] writeSpec []) "no paths"
+      "ui holdout drive: a failing-write state is driven in the holdout with its own describe, the others stay with the kit", fun () ->
+          let t = UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec writePaths
+          check (t.Contains "const drivenStates: string[] = [\"failed\"];") "only the failed state is taken from the kit"
+          check (t.Contains "holdoutTests(mountable as any, Page,") "the kit gets the mountable states"
+          check (t.Contains "\"failed\": { mountState: \"ready\", steps: [{ on: {\"click\":{\"role\":\"button\",\"name\":\"Save\"}} }] },") "the real steps"
+          check (t.Contains "describe(`${spec.screen} holdout`") "the report's describe"
+          check (t.Contains "holdout_failed: ${spec.screen}/${state}.") "the fixed failure text"
+          check (t.Contains "status: 500") "the write fails"
+          check (not (t.Contains "@")) "every placeholder filled"
+          // The failure text is a template of the screen and state only: no catch variable, step or holdout value reaches it.
+          check (t.Contains "catch { throw new Error(`holdout_failed:") "the caught error is dropped"
+      "ui holdout drive: a state that cannot be driven is a could_not_run test, never skipped", fun () ->
+          let t = UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec stagedPaths
+          check (t.Contains "{ cannot: \"could_not_run: state 'failed'") "named"
+          check (t.Contains "if (\"cannot\" in how) throw new Error(how.cannot);") "a failing test"
+      "ui holdout drive: without a failing write the holdout test is the old one byte for byte", fun () ->
+          let plain = UiHoldoutTest.text "tickets" "TicketList" "src/TicketList.tsx"
+          let loadOnly = writePaths |> List.filter (fun p -> p.Target = "error")
+          equal plain (UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec loadOnly) "load failures only"
+          equal plain (UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec []) "no paths"
+      "ui drive: a combined page|overlay machine is read by its page part, so the failed state is still driven", fun () ->
+          let combined =
+              writePaths |> List.map (fun p ->
+                  { p with Steps = p.Steps |> List.map (fun st -> { st with From = st.From + "|closed"; To = st.To + "|closed" }) })
+          let t = UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "ready"; "saving"; "failed"; "error" ] writeSpec combined
+          check (t.Contains "await drive(\"failed\", \"ready\", [{ on: {\"click\":{\"role\":\"button\",\"name\":\"Save\"}} }]);") "failed is driven from the loaded page"
+      "ui drive: the path ending in the failed state walks the real steps", fun () ->
+          let t = UiPathTest.textFor "tickets" "TicketList" "src/TicketList.tsx" "loading" writePaths writeSpec
+          check (t.Contains "await walkFailing(paths[1].steps)") "driven"
+          check (t.Contains "await walk(paths[0].steps)") "the load-failure path is as before"
 ]

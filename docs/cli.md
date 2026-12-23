@@ -85,7 +85,7 @@ factory-s2 doctor
 
 Exit codes: 0 all fine, 1 problems found.
 
-Never makes a model call. With tracing off it prints one note on how to turn it on. With Langfuse or another OTLP endpoint configured it tests the connection (a short, read-only request; no trace is sent) and reports ok, wrong keys or unreachable with the fix. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
+Never makes a model call. When the newest frozen handover lists acceptance specs, it also checks that they can start in the repo (the spec files are beside the handover, and the runner, its config and the packages the specs import are declared on the base branch) and names each thing missing with its install command; it installs nothing. With tracing off it prints one note on how to turn it on. With Langfuse or another OTLP endpoint configured it tests the connection (a short, read-only request; no trace is sent) and reports ok, wrong keys or unreachable with the fix. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
 
 ### `check`
 
@@ -324,7 +324,7 @@ factory-s2 explain first --repo .
 
 Exit codes: 0 explained, 1 no runs or no ledger rows.
 
-Reads the ledger and the run folder; no model, no network, no container. The cause is one of: `in_progress`, `none`, `drift`, `setup`, `plan_preflight`, `codegen_failed`, `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress`, `tests_failed`, `needs_decision`, `review_open`, `cancelled`, `unknown`, and it says where to fix it (design, setup, code, factory). If the run has no `run_ended` row (a crash or a kill), it says the run "has not ended" and has little else to report. Some causes say to start again with a new run id, because the same id does not retry an abandoned task; others say to re-run with `--run-id <id>` to resume.
+Reads the ledger and the run folder; no model, no network, no container. The cause is one of: `in_progress`, `none`, `drift`, `setup`, `plan_preflight`, `checks_unrunnable`, `codegen_failed`, `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress`, `tests_failed`, `needs_decision`, `review_open`, `cancelled`, `unknown`, and it says where to fix it (design, setup, code, factory). If the run has no `run_ended` row (a crash or a kill), it says the run "has not ended" and has little else to report. Some causes say to start again with a new run id, because the same id does not retry an abandoned task; others say to re-run with `--run-id <id>` to resume.
 
 ### `qa`
 

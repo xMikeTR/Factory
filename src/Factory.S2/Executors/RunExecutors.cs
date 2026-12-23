@@ -671,6 +671,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var integration = git.IntegrationPath(runId);
         var seeded = isUiRepo ? await UiContractSeed.UnchangedSeededAsync(integration, svc.Settings.RunDir(runId), ct) : [];
         seeded.UnionWith(CodegenPhase.UnchangedSeeded(integration, svc.Settings.RunDir(runId), repo));
+        if (isUiRepo) seeded.UnionWith(AcceptanceSeed.UnchangedSeeded(integration, svc.LoadHandover(runId)));
         return (diff.Lines, diff.Files.Where(f => !seeded.Contains(f)).ToList());
     }
 

@@ -4,7 +4,11 @@ using Factory.Harness.Sandbox;
 using Factory.Harness.Telemetry;
 using Factory.S2.Verify;
 
+
+
 namespace Factory.S2.Setup;
+
+using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.Core from inside Factory.*
 
 /// `factory-s2 doctor`: the Factory's own start-up validation on the effective configuration (environment, then the file), plus the tools a run
 /// needs. One line per problem and the exact fix. Never makes a model call. Exit 0 when all is fine, 1 when there are problems.
@@ -188,6 +192,26 @@ public static class Doctor
             }
             catch (System.Text.Json.JsonException) { Note($"WARNING  could not read `az repos policy list` output for {baseBranch}"); }
         }
+
+        // The frozen acceptance checks of the newest frozen handover: can they start in this repo? (Same question the run asks before any model call; nothing is installed.)
+        var stateDir = Get("FACTORY_STATE_DIR") is { Length: > 0 } sd ? sd : Path.Combine(ctx.RepoDir, ".factory");
+        var handovers = Path.Combine(stateDir, "handovers");
+        if (Directory.Exists(handovers) && Directory.EnumerateFiles(handovers, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() is { } newest)
+        {
+            try
+            {
+                var frozen = Core.ParseHandover(await File.ReadAllTextAsync(newest, ct));
+                var command = Get("FACTORY_ACCEPTANCE_CMD") is { Length: > 0 } ac ? ac : "npx playwright test --reporter=json";
+                if (frozen.AcceptanceSpecs.IsEmpty) { }
+                else if (!Directory.Exists(HandoverInput.SpecsFolder(newest)))
+                    Problem($"{Path.GetFileName(newest)} lists acceptance specs but their files are not beside it", $"freeze the handover directory again: factory-s2 run --handover <handover dir>");
+                else if (await RunnableChecksPreflight.RefusalAsync(ctx.RepoDir, baseBranch0(), command, HandoverInput.SpecsFolder(newest), frozen, ct) is { } refusal)
+                    Problem($"the frozen acceptance checks of {Path.GetFileName(newest)} cannot start in {ctx.RepoDir}", [.. refusal.Split('\n').Skip(1).Where(l => l.Length > 0)]);
+                else Ok($"the frozen acceptance checks of {Path.GetFileName(newest)} can start (runner, config and imported packages are declared)");
+            }
+            catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException or InvalidOperationException) { Note($"could not read {newest} to check its acceptance specs"); }
+        }
+        string baseBranch0() => Get("FACTORY_BASE_BRANCH") is { Length: > 0 } b0 ? b0 : "main";
 
         o.WriteLine(problems == 0 ? "all fine" : $"{problems} problem(s)");
         return problems == 0 ? 0 : 1;

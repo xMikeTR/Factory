@@ -93,6 +93,9 @@ public static class RunExplainer
         if (status == "plan_preflight")
             return ("plan_preflight", "design", "The design cannot be planned as it stands (checked before any model call).", Quote(ev, detail),
                 ["fix what the evidence names in the design, send it off again and approve it, then start a run on the new handover"]);
+        if (status == "checks_unrunnable")
+            return ("checks_unrunnable", "setup", "The frozen checks cannot start in this repository: a runner, config or package they need is missing (checked before any model call; nothing was installed).",
+                Quote(ev, detail), ["run the install command the evidence names in the repository, commit it to the base branch, then start a fresh run (a new run id); `factory-s2 doctor` shows the same check"]);
         if (status == "codegen_failed")
             return ("codegen_failed", "unknown", "Generating the test files did not finish.", Quote(ev, detail), ["read the evidence, then re-run with --run-id " + runId + " to resume"]);
         if (status is "integration_unrunnable" or "qa_unrunnable")

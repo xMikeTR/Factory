@@ -136,5 +136,71 @@ public sealed class UiHoldoutDockerTests : IDisposable
         Assert.Equal("pass", ho.Screens["bordereaux"]);
     }
 
+    private const string SaveError = "Save failed. Your changes are still here";
+
+    private static string WithExportStates(string specText)
+    {
+        var spec = System.Text.Json.Nodes.JsonNode.Parse(specText)!;
+        var states = spec["states"]!.AsObject();
+        states["saving"] = new System.Text.Json.Nodes.JsonObject { ["pending"] = new System.Text.Json.Nodes.JsonArray("bordereaux"), ["description"] = "Export in progress" };
+        states["failed"] = new System.Text.Json.Nodes.JsonObject { ["failed"] = new System.Text.Json.Nodes.JsonArray("bordereaux"), ["error"] = SaveError, ["description"] = "The export failed" };
+        return spec.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static System.Text.Json.Nodes.JsonObject MachineStep(string from, string ev, System.Text.Json.Nodes.JsonNode on, string to) =>
+        new() { ["from"] = from, ["event"] = ev, ["on"] = on, ["to"] = to };
+
+    /// `failed` is only reached by a failing write (Export, then the API answers 500). The holdout has to drive it with the holdout's data:
+    /// mounting it from data alone would fail the table's own load, which is not what the page shows after a failed write.
+    private async Task<(HoldoutRun Run, MemoryLedger Ledger)> RunDrivenAsync(string page)
+    {
+        var fx = await UiPreviewFixture.CreateAsync();
+        var steps = new System.Text.Json.Nodes.JsonArray(
+            MachineStep("loading", "DATA_ARRIVES", new System.Text.Json.Nodes.JsonObject { ["event"] = "data arrives" }, "ready"),
+            MachineStep("ready", "CLICK_EXPORT", new System.Text.Json.Nodes.JsonObject { ["click"] = new System.Text.Json.Nodes.JsonObject { ["role"] = "button", ["name"] = "Export" } }, "saving"),
+            MachineStep("saving", "EXPORT_FAILS", new System.Text.Json.Nodes.JsonObject { ["event"] = "export fails" }, "failed"));
+        var machine = new System.Text.Json.Nodes.JsonObject { ["id"] = "bordereaux", ["initial"] = "loading", ["states"] = new System.Text.Json.Nodes.JsonObject() };
+        var paths = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["target"] = "failed", ["steps"] = steps });
+        var h = UiHandoverDir.Create(await RenderApprovedAsync(), spec: WithExportStates, machine: machine, paths: paths);
+        var json = await HandoverInput.ResolveAsync(h.Dir, _state, default);
+        var handover = Core.ParseHandover(await File.ReadAllTextAsync(json));
+        var runDir = Path.Combine(_state, "runs", "r1");
+        HandoverInput.CopyUiPreviewsToRun(handover, json, runDir);
+        var git = new GitWorkspace(fx.Repo, Path.Combine(_state, "ws"));
+        var integration = await git.EnsureIntegrationAsync("r1", "main", default);
+        await UiContractSeed.SeedAsync(git, "r1", integration, handover, runDir, default);
+        File.Copy(Path.Combine(UiPreviewFixture.FixtureRoot, page, "BordereauxList.tsx"), Path.Combine(integration, "src", "BordereauxList.tsx"), overwrite: true);
+        await ProcessRunner.RunAsync("git", ["add", "-A"], integration, TimeSpan.FromSeconds(30));
+        await ProcessRunner.RunAsync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "page"], integration, TimeSpan.FromSeconds(30));
+        var ledger = new MemoryLedger();
+        var ho = await new UiHoldoutCheck(ledger, new DockerSandboxFactory(new DockerSandboxOptions()), fx.Registry, "npx vitest run --project ui-holdout --reporter=json")
+            .RunAsync("r1", handover, Core.ToList([Writer("T-1", "src/BordereauxList.tsx")]), git, TimeSpan.FromMinutes(10), default);
+        return (ho, ledger);
+    }
+
+    [Fact]
+    public async Task A_state_only_a_failing_write_reaches_is_driven_in_the_holdout_with_the_holdouts_data_and_a_correct_page_passes()
+    {
+        if (!Docker || UiPreviewFixture.DesigncDir() is null) return;
+        var (ho, ledger) = await RunDrivenAsync("HoldoutDriveGood");
+        Assert.Empty(ho.Outcomes);
+        Assert.Equal("pass", ho.Screens["bordereaux"]);
+        Assert.DoesNotContain(ledger.Events, e => e.Kind == LedgerKinds.HoldoutFailed);
+    }
+
+    [Fact]
+    public async Task A_page_that_shows_the_visible_figure_after_the_failed_write_fails_that_state_and_nothing_of_the_holdout_leaks()
+    {
+        if (!Docker || UiPreviewFixture.DesigncDir() is null) return;
+        var (ho, ledger) = await RunDrivenAsync("HoldoutDriveHardCoded");
+        var outcome = Assert.Single(ho.Outcomes);
+        Assert.Equal("fail", ho.Screens["bordereaux"]);
+        var rows = ledger.Events.Where(e => e.Kind == LedgerKinds.HoldoutFailed).ToList();
+        Assert.Equal(["failed"], rows.Select(r => Payload(r).GetProperty("state").GetString()).ToList());
+        var everything = outcome.OutputTail + string.Join("", ledger.Events.Select(e => e.Payload));
+        foreach (var secret in new[] { "Baltic", "Meridian", "Cape Coastal", "6,229,550", "6229550", "9,531,350" })
+            Assert.DoesNotContain(secret, everything);
+    }
+
     public void Dispose() => Directory.Delete(_state, recursive: true);
 }

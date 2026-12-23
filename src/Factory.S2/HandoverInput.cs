@@ -22,7 +22,51 @@ public static class HandoverInput
         await File.WriteAllTextAsync(json, Core.HandoverJson(handover), ct);
         if (!handover.Ui.IsEmpty) await CopyUiPreviewsAsync(handover, handoverPath, PreviewsFolder(json), ct);
         CopyReferenceMaps(handover, handoverPath, MapsFolder(json));
+        CopyAcceptanceSpecs(handover, handoverPath, SpecsFolder(json));
         return json;
+    }
+
+    /// The frozen acceptance specs (and the fixtures they import) of a handover JSON live beside it: `<name>.specs/<spec path>`, e.g. `<name>.specs/tests/acceptance/x/AC-1.spec.ts`.
+    /// The JSON keeps only each spec's path and hash, and the handover directory is gone once the run starts, so the files are copied here.
+    public static string SpecsFolder(string handoverJson) => Path.ChangeExtension(handoverJson, null) + ".specs";
+
+    /// Where a run keeps the frozen specs it seeds into the repo: `{runDir}/acceptance-specs/<spec path>`.
+    public static string RunSpecsFolder(string runDir) => Path.Combine(runDir, "acceptance-specs");
+
+    /// Copies each frozen spec out of the handover directory, refusing a missing file or one that no longer hashes to what the handover recorded.
+    private static void CopyAcceptanceSpecs(Handover handover, string handoverDir, string target)
+    {
+        if (handover.AcceptanceSpecs.IsEmpty) return;
+        var problems = new List<string>();
+        var staged = new List<(string From, string To)>();
+        foreach (var spec in handover.AcceptanceSpecs)
+        {
+            var from = Path.Combine(handoverDir, spec.Path);
+            if (!File.Exists(from)) problems.Add($"{spec.Path} is a frozen acceptance spec but is missing from the handover");
+            else if (DesigncHandoverReader.Hash16(File.ReadAllText(from)) != spec.Hash) problems.Add($"{spec.Path} does not match its frozen hash");
+            else staged.Add((from, Path.Combine(target, spec.Path)));
+        }
+        if (problems.Count > 0) throw new FactoryRejectedException("the frozen acceptance specs in the handover cannot be trusted", problems.ToArray());
+        if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+        foreach (var (from, to) in staged)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(from, to, overwrite: true);
+        }
+    }
+
+    /// `run` start: puts the frozen specs beside the run (`{runDir}/acceptance-specs`), if absent. A handover that lists specs whose files never
+    /// arrived beside its JSON is refused: nothing could seed them, and the run could never pass its own acceptance gate.
+    public static void CopyAcceptanceSpecsToRun(Handover handover, string handoverJson, string runDir)
+    {
+        if (handover.AcceptanceSpecs.IsEmpty) return;
+        var target = RunSpecsFolder(runDir);
+        if (Directory.Exists(target)) return;
+        var source = SpecsFolder(handoverJson);
+        if (!Directory.Exists(source))
+            throw new FactoryRejectedException("the handover lists acceptance specs but their files are not beside it",
+                [$"expected {source}; freeze the handover directory with 'run --handover <dir>' so the spec files are copied and hash-checked"]);
+        CopyTree(source, target);
     }
 
     /// The frozen reference code maps of a handover JSON live beside it (`<name>.refs/<map path>`), copied from the handover directory
