@@ -114,6 +114,28 @@ type RedReading =
     | Unrunnable of checks: string list
     | Refused of reasons: string
 
+/// A browser the sandbox does not have, told apart from a test that fails. Playwright says it as one line, "Executable doesn't exist at <path>",
+/// which is the line a cut-down output tail loses first; what stays is the stack of the browser provider failing to open a context.
+[<RequireQualifiedAccess>]
+module MissingBrowser =
+    let private line = System.Text.RegularExpressions.Regex(@"Executable doesn't exist at [^\r\n║]*", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+    let private provider = System.Text.RegularExpressions.Regex(@"PlaywrightBrowserProvider\.(createContext|openBrowserPage|openPage)")
+
+    /// The significant line of the full output, when it has one. Taken before the output is cut to a tail.
+    let significantLine (fullOutput: string) : string option =
+        let m = line.Match fullOutput
+        if m.Success then Some(m.Value.TrimEnd()) else None
+
+    /// The tail, with the significant line put in front when the cut lost it.
+    let keep (fullOutput: string) (tail: string) : string =
+        match significantLine fullOutput with
+        | Some l when not (tail.Contains l) -> l + "\n" + tail
+        | _ -> tail
+
+    /// What reaches the classifier: the line itself, or (when it was cut) the browser provider failing in an unhandled error.
+    let isIn (output: string) : bool =
+        line.IsMatch output || (output.Contains "Unhandled Error" && provider.IsMatch output)
+
 [<RequireQualifiedAccess>]
 module private Outcome =
 
@@ -121,9 +143,9 @@ module private Outcome =
         System.Text.RegularExpressions.Regex.IsMatch(text, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
 
     /// The sandbox could not run the check: a package source it cannot reach (verify runs with
-    /// the network off), or a command the image does not have. No code change fixes either.
+    /// the network off), a command the image does not have, or a browser it does not have. No code change fixes any.
     let environmental (o: VerifyOutcome) =
-        o.ExitCode = 127 || matches @"error NU1301\b" o.OutputTail
+        o.ExitCode = 127 || matches @"error NU1301\b" o.OutputTail || MissingBrowser.isIn o.OutputTail
 
 /// Reads the TestAuthor's red run before it becomes evidence.
 [<RequireQualifiedAccess>]

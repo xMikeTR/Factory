@@ -107,6 +107,25 @@ public class SandboxPreflightTests
         Assert.Empty(asked);
     }
 
+    private static SandboxPreflight.EngineRun Inspect(int exit, string output) => (_, _) => Task.FromResult((exit, output));
+
+    [Fact]
+    public async Task An_image_that_does_not_declare_the_browser_says_to_rebuild_it()
+    {
+        var p = await SandboxPreflight.StaleImageProblemAsync(Docker, "docker", Inspect(0, "PATH=/usr/bin\nPLAYWRIGHT_BROWSERS_PATH=/opt/playwright\n"), "factory-s2-runner:latest", CancellationToken.None);
+        Assert.Contains("out of date", p!.What);
+        Assert.Contains("CHROME_PATH", p.What);
+        Assert.Contains("rebuild", p.ToString());
+    }
+
+    [Fact]
+    public async Task A_current_image_a_missing_image_or_the_local_sandbox_is_not_stale()
+    {
+        Assert.Null(await SandboxPreflight.StaleImageProblemAsync(Docker, "docker", Inspect(0, "CHROME_PATH=/opt/playwright/chromium-bin\n"), "i", CancellationToken.None));
+        Assert.Null(await SandboxPreflight.StaleImageProblemAsync(Docker, "docker", Inspect(1, "no such image"), "i", CancellationToken.None));
+        Assert.Null(await SandboxPreflight.StaleImageProblemAsync(Local, "docker", Inspect(0, "PATH=/x\n"), "i", CancellationToken.None));
+    }
+
     [Fact]
     public void The_local_sandbox_has_no_preconditions_on_any_OS()
     {

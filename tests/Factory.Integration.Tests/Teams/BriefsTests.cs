@@ -209,6 +209,22 @@ public class BriefsTests
     }
 
     [Fact]
+    public async Task An_earlier_page_writer_is_told_a_later_task_delivers_the_placements_and_the_last_writer_is_not()
+    {
+        var handover = await UiHandoverAsync();
+        var first = Writer("src/BordereauxList.tsx");
+        var last = new PlannedTask(TaskId.NewTaskId("T-last"), "t", "i", first.Elements, first.Writes, first.TestWrites, FactoryCore.ToList([first.Id]), first.Covers, first.Verify, first.Unit);
+        var plan = new[] { first, last };
+
+        var early = Briefs.Task(handover, first, [], null, null, null, planTasks: plan).Text;
+        var late = Briefs.Task(handover, last, [], null, null, null, planTasks: plan).Text;
+
+        Assert.Contains("You need not deliver every placement", early);
+        Assert.Contains("## UI contract for the screens you own", late);
+        Assert.DoesNotContain("You need not deliver every placement", late);
+    }
+
+    [Fact]
     public async Task A_template_with_a_layout_tells_the_owner_to_use_that_module()
     {
         var handover = await UiHandoverAsync(t => t.Replace("\"slots\"", "\"layout\": { \"import\": \"@your-org/ui\", \"export\": \"ListDetailLayout\" },\n  \"slots\""));

@@ -125,7 +125,7 @@ internal sealed class TaskLoop(
         (_approachNote, _selection) = await LastApproachAsync(ct);
         var answerUsed = false;
         // "task 3 of 7" counts the whole plan; a run with no stored plan (a bare team) counts its own team.
-        var planTasks = File.Exists(svc.Settings.PlanPath(runId)) ? svc.LoadValidatedPlan(runId).Plan.Tasks.ToList() : team.Tasks.ToList();
+        var planTasks = PlanTasks();
         var position = Math.Max(planTasks.FindIndex(t => t.Id.Value == _taskId), 0) + 1;
 
         while (true)
@@ -290,7 +290,7 @@ internal sealed class TaskLoop(
         var diff = await svc.Git.TaskDiffAsync(worktree, runId, ct);
         var tree = await svc.Git.SnapshotAsync(worktree, ct);
         var request = new ReviewRequest(runId, _teamId, _taskId, worktree,
-            Briefs.Task(handover, task, [], _approachNote, null, _resolvedDecision).Text, diff, round, progress.OpenFindings.ToList());
+            Briefs.Task(handover, task, [], _approachNote, null, _resolvedDecision, planTasks: PlanTasks()).Text, diff, round, progress.OpenFindings.ToList());
 
         var verdict = await svc.Reviewer.ReviewAsync(request, ct);
         if (verdict is ReviewVerdict.Malformed)
@@ -579,6 +579,11 @@ internal sealed class TaskLoop(
         return await ApplyAsync(state, TaskEvent.NewTestsAuthored(red.ResultValue), ct);
     }
 
+    /// The whole plan's tasks; a run with no stored plan (a bare team) has only its own team's.
+    private List<PlannedTask> PlanTasks() => _planTasks ??=
+        File.Exists(svc.Settings.PlanPath(runId)) ? svc.LoadValidatedPlan(runId).Plan.Tasks.ToList() : team.Tasks.ToList();
+    private List<PlannedTask>? _planTasks;
+
     private static readonly FSharpList<DecisionOption> UiOptions = Core.ToList(new[]
     {
         new DecisionOption("A", "Accept the removal", "The listed UI items are authorised for this task (ledgered) and the task goes on."),
@@ -586,8 +591,21 @@ internal sealed class TaskLoop(
         new DecisionOption("C", "Send it back with guidance", "The note is given to the agent together with the list."),
     });
 
-    private NeedsDecision UiDecision(IEnumerable<UiViolation> violations) => new(
-        $"Task {_taskId} takes UI features away:\n{UiLines(violations)}\nAccept the removal, or have it restored?", task.Elements, "ui", UiOptions, null);
+    private static readonly FSharpList<DecisionOption> UiMissingOptions = Core.ToList(new[]
+    {
+        new DecisionOption("A", "Accept that they are not there", "The listed UI items are authorised as absent for this task (ledgered) and the task goes on."),
+        new DecisionOption("B", "Have them added", "The agent is told to add the listed UI items."),
+        new DecisionOption("C", "Send it back with guidance", "The note is given to the agent together with the list."),
+    });
+
+    /// Only items the design requires and that never existed (ContractMissing) are "not there yet"; anything that was taken away keeps the removal wording.
+    private NeedsDecision UiDecision(IEnumerable<UiViolation> violations)
+    {
+        var list = violations.ToList();
+        return list.All(v => v is UiViolation.ContractMissing)
+            ? new($"Task {_taskId} leaves out UI features the design requires; they are not there yet:\n{UiLines(list)}\nAccept that they are not there, or have them added?", task.Elements, "ui", UiMissingOptions, null)
+            : new($"Task {_taskId} takes UI features away:\n{UiLines(list)}\nAccept the removal, or have it restored?", task.Elements, "ui", UiOptions, null);
+    }
 
     private static string UiLines(IEnumerable<UiViolation> violations) => string.Join("\n", violations.Select(UiGate.Line));
 
@@ -611,9 +629,10 @@ internal sealed class TaskLoop(
         return (await UiGate.CheckAsync(svc.Git, worktree, runId, ui, contract, await UiAcceptedAsync(ct), ct)).ToList();
     }
 
-    /// The placement ids of the approved specs this task owns: it writes the spec's page file, or is linked to the page's element.
+    /// The placement ids of the approved specs this task answers for: it writes the spec's page file and no later task that
+    /// writes the page depends on it. A task that only builds data or components the page uses is not held to the page's placements.
     private IEnumerable<UiItem> OwnedPlacements() =>
-        UiOverlay.pages(handover.Ui).Where(s => !UiBlame.tasks(handover.Elements, ListModule.OfSeq([task]), s.Component, s.File).Item2.IsEmpty)
+        UiOverlay.pages(handover.Ui).Where(s => UiBlame.answersForPlacements(ListModule.OfSeq(PlanTasks()), task, s.File))
             .SelectMany(s => UiCodeCheck.placementIds(s.Spec.Text)).Distinct()
             .Select(id => new UiItem(UiItemKind.PlacementId, id));
 
@@ -917,7 +936,7 @@ internal sealed class TaskLoop(
         if (_repair is not null) failures = $"{_repair}\n\n{failures}".TrimEnd();
         if (_handoff is not null) failures = $"{_handoff}\n\n{failures}".TrimEnd();
         return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId)),
-            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId))) with { Images = _repairImages };
+            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks()) with { Images = _repairImages };
     }
 
     private bool InScope(string path, IEnumerable<PathPattern> writable) =>

@@ -100,6 +100,8 @@ public static class Doctor
             var engine = Get("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } e ? e : "podman";
             if (await SandboxPreflight.ProblemAsync(names, localFallbackOk: false, ctx.IsWindows, ctx.OnPath, engine, ctx.Engine(engine),
                     ContainerEngine.Image(Get), ct) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
+            else if (await SandboxPreflight.StaleImageProblemAsync(names, engine, ctx.Engine(engine), ContainerEngine.Image(Get), ct) is { } stale)
+                Problem(stale.What, [.. stale.Fixes]);
             else if (names.Contains("docker"))
                 Ok(ctx.IsWindows ? $"container engine {engine} is running, has the runner image and enough memory" : $"container engine {engine} is on the PATH");
             if (names.Contains("local"))

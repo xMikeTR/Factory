@@ -47,6 +47,13 @@ try
             Console.Error.WriteLine(sandboxProblem);
             return 2;
         }
+        if (sandboxNames.Contains("docker") && !(cmd == "run" && sandboxNames.Contains("local"))
+            && await SandboxPreflight.StaleImageProblemAsync(sandboxNames, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
+                ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None) is { } staleImage)
+        {
+            Console.Error.WriteLine(staleImage);
+            return 2;
+        }
         if (cmd == "run" && NpmFeed.LocalProblem(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FACTORY_NPMRC")), sandboxNames) is { } localWarning)
             Console.Error.WriteLine("warning: " + localWarning);
     }
