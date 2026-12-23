@@ -102,6 +102,8 @@ public static class Doctor
                     ContainerEngine.Image(Get), ct) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
             else if (await SandboxPreflight.StaleImageProblemAsync(names, engine, ctx.Engine(engine), ContainerEngine.Image(Get), ct) is { } stale)
                 Problem(stale.What, [.. stale.Fixes]);
+            else if (names.Contains("docker") && ctx.BrowserProbe is { } browser && await browser(engine, ContainerEngine.Image(Get), ct) is { } noBrowser)
+                Problem(noBrowser.What, [.. noBrowser.Fixes]);
             else if (names.Contains("docker"))
                 Ok(ctx.IsWindows ? $"container engine {engine} is running, has the runner image and enough memory" : $"container engine {engine} is on the PATH");
             if (names.Contains("local"))

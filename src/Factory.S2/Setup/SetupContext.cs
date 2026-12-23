@@ -28,6 +28,9 @@ public sealed record SetupContext(
     /// What `setup --section sandbox` does outside this process. Null = the section only asks its questions (tests); FromProcess wires the real one.
     public SandboxSetupEnv? SandboxSetup { get; init; }
 
+    /// Starts the browser in the runner image once, the way a task check does: null when it starts, else the problem. Null = not asked (tests); FromProcess wires the real one.
+    public Func<string, string, CancellationToken, Task<SandboxProblem?>>? BrowserProbe { get; init; }
+
     /// Which python designc would run on, and whether it can import PyYAML (injected so Windows cases are testable anywhere).
     public Func<PythonCommand?> FindPython { get; init; } = PythonLookup.FindOnProcessPath;
     public Func<PythonCommand, CancellationToken, Task<bool>> PyYamlLoads { get; init; } = PyYamlLoadsForReal;
@@ -53,7 +56,7 @@ public sealed record SetupContext(
         var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
             .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCli, ExecutableOnPath, TestConnectionForReal) { SandboxSetup = new() };
+        return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCli, ExecutableOnPath, TestConnectionForReal) { SandboxSetup = new(), BrowserProbe = (engine, image, ct) => SandboxProbe.BrowserProblemAsync(engine, image, Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER") is { Length: > 0 } u ? u : null, ct) };
     }
 
     /// FACTORY_CONFIG, else $XDG_CONFIG_HOME/factory/factory.json (when absolute), else ~/.config/factory/factory.json.

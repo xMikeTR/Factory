@@ -20,7 +20,39 @@ public static class SandboxProbe
     public static Task<IReadOnlyList<ProbeStep>> RunNpmAsync(string engine, string image, string? user, CancellationToken ct) =>
         WithEngine(engine, () => ProbeAsync(image, user, npm: true, ct));
 
-    private static async Task<IReadOnlyList<ProbeStep>> WithEngine(string engine, Func<Task<IReadOnlyList<ProbeStep>>> body)
+    /// What a task check does first when it needs a browser: start Chromium in the runner image, with the environment the image gives a command
+    /// and nothing added (no CHROME_PATH of ours). Null when it starts; else the plain reason and the fix. Takes seconds, so a run that binds UI pages
+    /// asks it once before any model call instead of finding out inside a task.
+    public static async Task<SandboxProblem?> BrowserProblemAsync(string engine, string image, string? user, CancellationToken ct)
+    {
+        const string launch = "test -n \"$CHROME_PATH\" && \"$CHROME_PATH\" --headless --no-sandbox --disable-gpu --dump-dom about:blank";
+        return await WithEngine(engine, async () =>
+        {
+            var dir = Directory.CreateTempSubdirectory("factory-browser-probe-").FullName;
+            DockerSandbox? sandbox = null;
+            try
+            {
+                sandbox = await DockerSandbox.StartAsync("browser-probe", dir, new DockerSandboxOptions(Image: image, ContainerUser: user), ct);
+                var r = await sandbox.RunAsync(launch, dir, TimeSpan.FromSeconds(60), new Dictionary<string, string>(), ct);
+                return r.Succeeded ? null : BrowserFailure(image, r.Output);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return BrowserFailure(image, e.Message);
+            }
+            finally
+            {
+                if (sandbox is not null) await sandbox.DisposeAsync();
+                try { Directory.Delete(dir, recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        });
+    }
+
+    public static SandboxProblem BrowserFailure(string image, string output) =>
+        new("the sandbox could not run: the browser does not start in the runner image " + image + ", so page checks and browser tests cannot run" + (string.IsNullOrWhiteSpace(output) ? " (no CHROME_PATH in its environment: the image is older than the browser setting)" : ""),
+            ["rebuild the image: factory-s2 setup --section sandbox   (or: sh docker/runner/build.sh, with FACTORY_CONTAINER_ENGINE=" + ContainerEngine.Name + ")"]);
+
+    private static async Task<T> WithEngine<T>(string engine, Func<Task<T>> body)
     {
         // DockerSandbox reads the engine from the environment: the one setup is working with, for the length of the probe.
         var before = Environment.GetEnvironmentVariable("FACTORY_CONTAINER_ENGINE");

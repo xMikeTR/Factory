@@ -192,6 +192,14 @@ try
 
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
             RequireUiContract(parsed, Console.Error);
+            // A handover that binds UI pages needs the browser: start it once in the runner image, the way task checks do, before any model call.
+            if (!parsed.Ui.IsEmpty && FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")) is var uiSandboxes && uiSandboxes.Contains("docker") && !uiSandboxes.Contains("local")
+                && await SandboxProbe.BrowserProblemAsync(ContainerEngine.Name, ContainerEngine.Image(Environment.GetEnvironmentVariable),
+                    Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER") is { Length: > 0 } cu ? cu : null, cts.Token) is { } noBrowser)
+            {
+                Console.Error.WriteLine(noBrowser);
+                return new RunOutcome("refused", noBrowser.ToString(), 2);
+            }
 
             // A new run for an item already over its token budget is refused (a resume of a started run is not new;
             // started means the workflow copied the handover, so a refused attempt's result.json does not count).

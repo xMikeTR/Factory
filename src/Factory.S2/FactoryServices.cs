@@ -209,6 +209,21 @@ public sealed class FactoryServices(
     /// re-checks its inputs instead of trusting them.
     public Handover LoadHandover(string runId) => Core.ParseHandover(File.ReadAllText(Settings.HandoverCopyPath(runId)));
 
+    /// The bound pages whose approved placements are not in the repo today (page file -> missing ids). Read here, at the edge;
+    /// the plan check in Factory.Core takes the result as input.
+    public IReadOnlyDictionary<string, string[]> PagesMissingPlacements(Handover handover)
+    {
+        var missing = new Dictionary<string, string[]>();
+        foreach (var s in UiOverlay.pages(handover.Ui))
+        {
+            var path = Path.Combine(Settings.RepoPath, s.File);
+            var there = File.Exists(path) ? Quality.UiInventory.PlacementIdsIn(File.ReadAllText(path)) : [];
+            var ids = UiCodeCheck.placementIds(s.Spec.Text).Where(id => !there.Contains(id)).ToArray();
+            if (ids.Length > 0) missing[s.File] = ids;
+        }
+        return missing;
+    }
+
     public ValidatedPlan LoadValidatedPlan(string runId)
     {
         var validation = Core.ValidatePlan(LoadHandover(runId), File.ReadAllText(Settings.PlanPath(runId)), Settings.RepoNames);

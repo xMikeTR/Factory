@@ -704,6 +704,36 @@ public class DockerSandboxPreflightTests : SetupTestBase
         Assert.Contains("ok       python: py -3, PyYAML loads", o);
     }
 
+    private async Task<(int Exit, string Out)> DoctorWithBrowser(Func<string, string, CancellationToken, Task<Factory.Harness.Sandbox.SandboxProblem?>> probe)
+    {
+        var o = new StringWriter();
+        var wired = Ctx() with { };
+        wired = new SetupContext(wired.Env, wired.ConfigPath, wired.Home, wired.GcloudProject, wired.OnPath, wired.TestConnection)
+        {
+            IsWindows = true, EngineFor = _ => Healthy, FindPython = () => new PythonCommand("py", ["-3"], "py -3"), PyYamlLoads = (_, _) => Task.FromResult(true),
+            BrowserProbe = probe,
+        };
+        var exit = await SetupCommands.RunAsync("doctor", [], wired, new StringReader(""), o, new StringWriter(), CancellationToken.None);
+        return (exit, o.ToString());
+    }
+
+    [Fact]
+    public async Task Doctor_says_the_sandbox_could_not_run_when_the_browser_does_not_start_in_the_image()
+    {
+        var (exit, o) = await DoctorWithBrowser((_, image, _) => Task.FromResult<Factory.Harness.Sandbox.SandboxProblem?>(SandboxProbe.BrowserFailure(image, "")));
+        Assert.NotEqual(0, exit);
+        Assert.Contains("the sandbox could not run: the browser does not start in the runner image", o);
+        Assert.Contains("fix: rebuild the image", o);
+    }
+
+    [Fact]
+    public async Task Doctor_is_content_when_the_browser_starts_in_the_image()
+    {
+        var (_, o) = await DoctorWithBrowser((_, _, _) => Task.FromResult<Factory.Harness.Sandbox.SandboxProblem?>(null));
+        Assert.Contains("ok       container engine podman is running", o);
+        Assert.DoesNotContain("sandbox could not run", o);
+    }
+
     [Fact]
     public async Task Doctor_reports_python_without_PyYAML_and_no_python_at_all()
     {

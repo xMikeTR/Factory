@@ -32,6 +32,13 @@ public sealed class UiDriftWorkflowTests
         var handover = new Handover(b.Id, b.Digest, b.Elements, b.Decisions, b.ProtectedPaths, b.EventVocabulary, b.Relationships, b.AcceptanceSpecs,
             b.WorkItem, b.DesignTokens, b.DesignVersion, b.AcceptanceCriteria, b.LoopSpecs, b.References, b.Contracts, b.Uncovered, b.ApiContracts,
             b.RequirementRisk, b.RequirementDataClass, uiHandover.Ui, b.Tests, b.ScenarioTests, b.ScenarioSkipped, b.Interfaces, b.ApiContractTexts, null, b.ApiScenarios, b.Entities, b.PropertyTests, Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Collections.FSharpList<Factory.Core.HandoverUnit>.Empty, Microsoft.FSharp.Collections.FSharpList<string>.Empty, false, Microsoft.FSharp.Collections.FSharpList<Factory.Core.PObserveSpec>.Empty);
+        // The page is already in the repo with its placements, so the plan need not write it: this test is about picture drift.
+        foreach (var page in UiOverlay.pages(handover.Ui))
+        {
+            var file = Path.Combine(h.Repo, page.File);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, string.Concat(UiCodeCheck.placementIds(page.Spec.Text).Select(id => $"<div data-ui-id=\"{id}\" />\n")));
+        }
         var json = Path.Combine(h.StateDir, "handovers", "ui-drift.json");
         Directory.CreateDirectory(Path.GetDirectoryName(json)!);
         await File.WriteAllTextAsync(json, Core.HandoverJson(handover));
