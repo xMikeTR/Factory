@@ -68,7 +68,7 @@ public sealed class UiHoldoutCheck(ILedger ledger, ISandboxFactory sandboxes, st
             foreach (var screen in running)
             {
                 await File.WriteAllTextAsync(Path.Combine(tests, screen.Screen + ".holdout.test.tsx"),
-                    UiHoldoutTest.textFrom(registryModule, screen.Screen, screen.Component, screen.File), ct);
+                    UiHoldoutTest.textFor(registryModule, screen.Screen, screen.Component, screen.File, screen.Spec.Text, screen.Paths), ct);
                 await File.WriteAllTextAsync(Path.Combine(holdoutDir, screen.Screen + ".json"), samples[screen.Screen], ct);
             }
 

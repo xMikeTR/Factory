@@ -947,6 +947,96 @@ holdoutTests(spec as any, Page, { components, layouts: wrappedAll(layouts), mani
 
     let text (screen: string) (component': string) (file: string) : string = textFrom "../registry" screen component' file
 
+    // Only written into a file with a state only a failing write reaches (UiDrive). The kit's `holdoutTests` mounts a state from its data alone, so it is
+    // given the states that mount, and the driven ones are tested here with the same comparison: the spec rendered with the holdout sample against the
+    // page driven there (loaded with the holdout sample, the real steps acted, the write failing). Any error a drive step throws becomes the fixed
+    // holdout_failed text: the page was driven the same way by the page test with the visible sample, so a control it lacks or a write it does not send
+    // now is the page's doing. Nothing the runner printed (a locator, a tree, a step) is in the message.
+    let private drivenPart = """
+import { render } from "vitest-browser-react";
+import { page, utils } from "vitest/browser";
+import { describe, test, expect } from "vitest";
+import { http, HttpResponse } from "msw";
+import { SpecPreview } from "../preview/SpecPreview";
+import { handlersFor, holdoutProblem, useWorker } from "../preview/vitest-ui";
+
+type On = { click: { role: string; name: string } } | { fill: { role: string; name: string } } | { select: { role: string; name: string } };
+const driven: Record<string, { mountState: string; steps: { on: On }[] } | { cannot: string }> = @DRIVEN@;
+const ariaOf = () => utils.aria.renderAriaTree(utils.aria.generateAriaTree(page.getByTestId("ui-root").element()));
+const withHoldout = (s: any, h: Holdout) => ({ ...s, data: Object.fromEntries(Object.entries(s.data).map(([k, d]: [string, any]) => [k, k in h ? { ...d, sample: h[k] } : d])) });
+
+const act = async (on: On) => {
+  const verb = "click" in on ? "click" : "fill" in on ? "fill" : "select";
+  const { role, name } = (on as any)[verb] as { role: string; name: string };
+  const target = page.getByRole(role as any, { name });
+  if (verb === "click") { await target.click(); return; }
+  // A list control takes its last option; anything else is typed into.
+  if (role === "combobox" || role === "listbox" || verb === "select") {
+    const options = Array.from((target.element() as HTMLSelectElement).options ?? []).map((o) => o.value);
+    await target.selectOptions(options[options.length - 1]);
+  } else await target.fill("x");
+};
+
+describe(`${spec.screen} holdout`, () => {
+  const worker = useWorker();
+  const problem = holdoutProblem(spec as any, holdout);
+  const drive = async (state: string, mountState: string, steps: { on: On }[]) => {
+    const h = withHoldout(spec, holdout);
+    const preview = await render(<div data-testid="ui-root"><SpecPreview spec={h} state={state} components={components} layouts={wrappedAll(layouts)} manifests={manifests} /></div>);
+    await expect.element(page.getByTestId("ui-root")).toBeInTheDocument();
+    const want = ariaOf();
+    await preview.unmount();
+    let answered!: () => void;
+    const written = new Promise<void>((r) => { answered = r; });
+    worker.use(
+      ...handlersFor(h, mountState),
+      http.all("*", ({ request }) => {
+        if (request.method === "GET" || request.method === "HEAD") return undefined;
+        answered();
+        return HttpResponse.json({ error: h.states[state]?.error ?? "failed" }, { status: 500 });
+      }),
+    );
+    await render(<div data-testid="ui-root"><Page /></div>);
+    await expect.element(page.getByTestId("ui-root")).toBeInTheDocument();
+    for (const step of steps) await act(step.on);
+    await Promise.race([written, new Promise<void>((_, no) => setTimeout(() => no(new Error("no write")), 5000))]);
+    await expect.poll(ariaOf, { timeout: 5000, interval: 100 }).toBe(want);
+  };
+  for (const [state, how] of Object.entries(driven)) {
+    test(state, async () => {
+      if (problem) throw new Error(problem);
+      if ("cannot" in how) throw new Error(how.cannot);
+      try { await drive(state, how.mountState, how.steps); }
+      catch { throw new Error(`holdout_failed: ${spec.screen}/${state}. The page does not render data it was not shown the way the spec says. Details are withheld on purpose.`); }
+    });
+  }
+});
+"""
+
+    /// `textFrom`, except that a state only a failing write reaches (UiDrive) is reached by driving the real steps, and one that cannot be reached
+    /// that way is a `could_not_run` test. Without such a state the file is `textFrom`'s, byte for byte.
+    let textFor (registryModule: string) (screen: string) (component': string) (file: string) (specJson: string) (paths: UiPath list) : string =
+        let states = UiSpecStates.ofSpec specJson
+        let reaches = states |> List.map (fun st -> st, UiDrive.reach specJson paths st)
+        let plain = textFrom registryModule screen component' file
+        if reaches |> List.forall (fun (_, r) -> r = UiDrive.Mount) then plain
+        else
+            let js (x: string) = JsonSerializer.Serialize(x, JsonSerializerOptions(Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping))
+            let entry (state: string, r: UiDrive.Reach) =
+                match r with
+                | UiDrive.Mount -> None
+                | UiDrive.Drive(mountState, steps) ->
+                    let acts = String.Join(", ", steps |> List.map (fun st -> $"{{ on: {st.On} }}"))
+                    Some $"  {js state}: {{ mountState: {js mountState}, steps: [{acts}] }},\n"
+                | UiDrive.CannotRun why -> Some $"  {js state}: {{ cannot: {js why} }},\n"
+            let driven = "{\n" + String.Join("", reaches |> List.choose entry) + "}"
+            let drivenStates = reaches |> List.choose (fun (st, r) -> if r = UiDrive.Mount then None else Some st)
+            let only = "[" + String.Join(", ", drivenStates |> List.map js) + "]"
+            plain
+                .Replace("holdoutTests(spec as any, Page,",
+                         $"const drivenStates: string[] = {only};\nconst mountable = {{ ...spec, states: Object.fromEntries(Object.entries(spec.states).filter(([k]) => !drivenStates.includes(k))) }};\nholdoutTests(mountable as any, Page,")
+            + drivenPart.Replace("@DRIVEN@", driven)
+
 type private HoldoutTestVerdict = HPass | HFail | HCannot | HMissing
 
 /// What a holdout run said about one screen.

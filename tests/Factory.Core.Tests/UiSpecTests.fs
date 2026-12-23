@@ -226,6 +226,26 @@ let tests : (string * (unit -> unit)) list =
           let loadOnly = writePaths |> List.filter (fun p -> p.Target = "error")
           equal (UiPathTest.text "tickets" "TicketList" "src/TicketList.tsx" "loading" loadOnly) (UiPathTest.textFor "tickets" "TicketList" "src/TicketList.tsx" "loading" loadOnly writeSpec) "paths"
           equal (UiPageTest.text "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "failed" ]) (UiPageTest.textFor "tickets" "TicketList" "src/TicketList.tsx" [ "loading"; "failed" ] writeSpec []) "no paths"
+      "ui holdout drive: a failing-write state is driven in the holdout with its own describe, the others stay with the kit", fun () ->
+          let t = UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec writePaths
+          check (t.Contains "const drivenStates: string[] = [\"failed\"];") "only the failed state is taken from the kit"
+          check (t.Contains "holdoutTests(mountable as any, Page,") "the kit gets the mountable states"
+          check (t.Contains "\"failed\": { mountState: \"ready\", steps: [{ on: {\"click\":{\"role\":\"button\",\"name\":\"Save\"}} }] },") "the real steps"
+          check (t.Contains "describe(`${spec.screen} holdout`") "the report's describe"
+          check (t.Contains "holdout_failed: ${spec.screen}/${state}.") "the fixed failure text"
+          check (t.Contains "status: 500") "the write fails"
+          check (not (t.Contains "@")) "every placeholder filled"
+          // The failure text is a template of the screen and state only: no catch variable, step or holdout value reaches it.
+          check (t.Contains "catch { throw new Error(`holdout_failed:") "the caught error is dropped"
+      "ui holdout drive: a state that cannot be driven is a could_not_run test, never skipped", fun () ->
+          let t = UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec stagedPaths
+          check (t.Contains "{ cannot: \"could_not_run: state 'failed'") "named"
+          check (t.Contains "if (\"cannot\" in how) throw new Error(how.cannot);") "a failing test"
+      "ui holdout drive: without a failing write the holdout test is the old one byte for byte", fun () ->
+          let plain = UiHoldoutTest.text "tickets" "TicketList" "src/TicketList.tsx"
+          let loadOnly = writePaths |> List.filter (fun p -> p.Target = "error")
+          equal plain (UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec loadOnly) "load failures only"
+          equal plain (UiHoldoutTest.textFor "../registry" "tickets" "TicketList" "src/TicketList.tsx" writeSpec []) "no paths"
       "ui drive: a combined page|overlay machine is read by its page part, so the failed state is still driven", fun () ->
           let combined =
               writePaths |> List.map (fun p ->
