@@ -77,6 +77,23 @@ let tests: (string * (unit -> unit)) list =
 
       // ---------- validator ----------
       "validator: example plan is valid", fun () -> equal [] (errorsOf plan) "errors"
+      "validator: a page with approved placements not in the repo must be written by a task", fun () ->
+          let errs pages pl = match PlanValidator.validateWithPages [] pages handover pl with Ok _ -> [] | Error es -> es
+          // nothing writes the page: error, naming the page and the placements, written for the planner
+          let notWritten = errs [ "src/Nobody/Page.tsx", [ "hdr"; "export" ] ] plan
+          check (notWritten |> List.exists (function PageNotWritten("src/Nobody/Page.tsx", [ "hdr"; "export" ]) -> true | _ -> false)) "page nobody writes"
+          let text = notWritten |> List.pick (function PageNotWritten _ as e -> Some(PlanError.describe e) | _ -> None)
+          check (text.Contains "src/Nobody/Page.tsx" && text.Contains "export" && text.Contains "depend") "message tells the planner what to do"
+          // a task writes it: fine; no placements missing: fine
+          check (errs [ "src/Nobody/Page.tsx", [] ] plan |> List.forall (function PageNotWritten _ -> false | _ -> true)) "nothing missing"
+          let writer = { (task "T-001") with Writes = [ p "src/Nobody/Page.tsx" ] }
+          check (PageWriters.answerers [ writer ] "src/Nobody/Page.tsx" = [ writer.Id ]) "a writer answers"
+      "validator: the page rule is one function for the gate, the briefs and the plan check", fun () ->
+          let t id w ds = { (task "T-001") with Id = TaskId id; Writes = [ p w ]; DependsOn = ds |> List.map TaskId }
+          let plan3 = [ t "A" "src/data/**" []; t "B" "src/components/**" []; t "C" "src/P.tsx" [ "A"; "B" ] ]
+          equal [ TaskId "C" ] (PageWriters.answerers plan3 "src/P.tsx") "last writer only"
+          equal true (UiBlame.answersForPlacements plan3 (List.item 2 plan3) "src/P.tsx") "gate agrees"
+          equal false (UiBlame.answersForPlacements plan3 (List.item 0 plan3) "src/P.tsx") "gate agrees (data task)"
       "validator: write outside element", fun () ->
           let es = errorsOf (withTask "T-002" (fun t -> { t with Writes = [ p "src/Bookings.Data/Hack.cs" ] }))
           check (es |> List.exists (function WriteOutsideElement _ -> true | _ -> false)) $"%A{es}"
@@ -376,7 +393,10 @@ let tests: (string * (unit -> unit)) list =
               + "    at async PlaywrightBrowserProvider.createContext (/work/app/node_modules/@vitest/browser-playwright/dist/index.js:1392:19)\n"
               + "    at async PlaywrightBrowserProvider.openBrowserPage (/work/app/node_modules/@vitest/browser-playwright/dist/index.js:1466:19)\n"
               + "  log: [],\n  name: 'Error',\n  type: 'Unhandled Error',\n"
-          equal (Unrunnable [ "overlay component tests" ]) (RedRun.classify [ failing "overlay component tests" 1 cutTail ]) "browser provider stack only"
+          // The provider's stack alone is also what a browser that exists but crashes or times out prints, so it proves nothing; the line is kept from the full output (below).
+          equal (Red AssertionFailure) (RedRun.classify [ failing "overlay component tests" 1 cutTail ]) "browser provider stack only is not the environment's"
+          let crash = cutTail + "browserContext.newPage: Target page, context or browser has been closed\n"
+          equal (Red AssertionFailure) (RedRun.classify [ failing "c" 1 crash ]) "a crashing browser is the code's to look at"
           let line = "browserType.launch: Executable doesn't exist at /opt/pw/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell"
           equal (Unrunnable [ "c" ]) (RedRun.classify [ failing "c" 1 line ]) "playwright's own line"
           let full = line + "\n" + String.replicate 400 "padding line of output\n" + cutTail

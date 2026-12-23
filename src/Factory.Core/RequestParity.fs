@@ -161,11 +161,16 @@ module RequestParity =
         let p = (path.Split('?').[0]).Split('/') |> Array.map (fun s -> if isId s then ":id" else s)
         String.Join("/", p)
 
-    /// `GET /api/x/:id` as (method, path). Anything without a method is taken as GET.
+    /// OpenAPI and designc write a path parameter `{id}`; the check's wildcard is `:id`. One place turns the first into the second.
+    let private braces = Regex(@"^\{([^{}/]+)\}$")
+    let private normalisePath (p: string) =
+        p.Split('/') |> Array.map (fun seg -> let m = braces.Match seg in if m.Success then ":" + m.Groups.[1].Value else seg) |> String.concat "/"
+
+    /// `GET /api/x/:id` as (method, path); a `{id}` segment is read as `:id`. Anything without a method is taken as GET.
     let parseEndpoint (s: string) : string * string =
         match s.Trim().Split([| ' ' |], 2, StringSplitOptions.RemoveEmptyEntries) with
-        | [| m; p |] -> m.ToUpperInvariant(), p.Trim()
-        | [| p |] -> "GET", p
+        | [| m; p |] -> m.ToUpperInvariant(), normalisePath (p.Trim())
+        | [| p |] -> "GET", normalisePath p
         | _ -> "GET", ""
 
     /// Segments match when equal or when either side is a `:param`.
@@ -188,12 +193,15 @@ module RequestParity =
 
     let private label (m: string, p: string) = m + " " + p
 
-    /// `legacy` is None when no baseline recorded requests: nothing is compared against legacy then.
-    let compare (logs: LoggedRequest list) (specSources: string list) (legacy: LegacyRequest list option) : RequestFindings =
+    /// `declared` are requests the approved design names outside the spec's data sources (the handover's scenario operations for this
+    /// screen, the data sources of the overlays it hosts), each `METHOD /path`. They make a request listed. They are never owed a call:
+    /// the scenario test proves those are made. `legacy` is None when no baseline recorded requests: nothing is compared against legacy then.
+    let compareWith (declared: string list) (logs: LoggedRequest list) (specSources: string list) (legacy: LegacyRequest list option) : RequestFindings =
         let spec = specSources |> List.map parseEndpoint |> List.filter (fun (_, p) -> p <> "")
         let called = logs |> List.map (fun l -> l.Method.ToUpperInvariant(), l.Path.Split('?').[0]) |> List.distinct
-        let listed (m, p) = spec |> List.exists (fun (sm, sp) -> sm = m && specPath sp p)
-        let unlisted = called |> List.filter (listed >> not) |> List.map (fun e -> "unlisted request: " + label (fst e, template (snd e)) + " is not in the spec's data sources")
+        let extra = declared |> List.map parseEndpoint |> List.filter (fun (_, p) -> p <> "")
+        let listed (m, p) = spec @ extra |> List.exists (fun (sm, sp) -> sm = m && specPath sp p)
+        let unlisted = called |> List.filter (listed >> not) |> List.map (fun e -> "unlisted request: " + label (fst e, template (snd e)) + " is not in the spec's data sources or the approved scenarios for this screen")
         let never =
             spec |> List.filter (fun (sm, sp) -> not (called |> List.exists (fun (m, p) -> m = sm && specPath sp p)))
             |> List.map (fun e -> "never called: " + label e + " is in the spec's data sources but no state requested it")
@@ -219,7 +227,11 @@ module RequestParity =
                     |> List.distinct
                 let dropped =
                     leg |> List.map legacyKey |> List.distinct
-                    |> List.filter (fun (m, p) -> not (spec |> List.exists (fun (sm, sp) -> sm = m && samePath sp p)))
+                    |> List.filter (fun (m, p) -> not (spec @ extra |> List.exists (fun (sm, sp) -> sm = m && samePath sp p)))
                     |> List.map (fun e -> "dropped: legacy called " + label e + " and the spec does not list it")
                 bad, dropped
         { Failures = unlisted @ never @ shapes; Notes = notes }
+
+    /// The spec's data sources alone: nothing declared elsewhere.
+    let compare (logs: LoggedRequest list) (specSources: string list) (legacy: LegacyRequest list option) : RequestFindings =
+        compareWith [] logs specSources legacy

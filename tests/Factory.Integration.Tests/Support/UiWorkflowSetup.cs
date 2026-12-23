@@ -13,13 +13,13 @@ public sealed record UiWorkflowSetup(TeamHarness Harness, FakeUiSandboxes Sandbo
 {
     public const string PageElement = "Fares Platform/BordereauxList";
 
-    public static async Task<UiWorkflowSetup> CreateAsync(Microsoft.Extensions.AI.IChatClient model, UiHandoverDir ui, bool holdoutInRegistry = true, Limits? limits = null, Factory.S2.Quality.IQaRunner? qa = null, string? holdoutText = null, string? designcDir = null, bool acceptanceCriterion = false, IEnumerable<string>? extraAreas = null, Action<string>? seed = null)
+    public static async Task<UiWorkflowSetup> CreateAsync(Microsoft.Extensions.AI.IChatClient model, UiHandoverDir ui, bool holdoutInRegistry = true, Limits? limits = null, Factory.S2.Quality.IQaRunner? qa = null, string? holdoutText = null, string? designcDir = null, bool acceptanceCriterion = false, IEnumerable<string>? extraAreas = null, Action<string>? seed = null, Func<FactorySettings, FactorySettings>? shapeSettings = null)
     {
         FakeUiSandboxes? fake = null;
         var h = await TeamHarness.CreateAsync(model, limits ?? new Limits(8, 3),
             qa: qa,
             seedRepo: repo => { UiPreviewFixture.Copy(Path.Combine(UiPreviewFixture.FixtureRoot, "app"), repo); seed?.Invoke(repo); },
-            designcDir: designcDir,
+            designcDir: designcDir, shapeSettings: shapeSettings,
             wrapSandboxes: inner => fake = new FakeUiSandboxes(inner, UiSpecStates.ofSpec(File.ReadAllText(Path.Combine(ui.Dir, "ui", "specs", "bordereaux.json"))).ToArray()));
         var uiJson = await HandoverInput.ResolveAsync(ui.Dir, h.StateDir, default);
         var uiHandover = Core.ParseHandover(await File.ReadAllTextAsync(uiJson));

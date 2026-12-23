@@ -73,7 +73,7 @@ public static class SandboxPreflight
         var missing = ImageEnv.Where(v => !declared.Contains(v)).ToList();
         if (missing.Count == 0) return null;
         return new($"the runner image {image} is out of date: it does not declare {string.Join(", ", missing)}, so task checks and agent commands cannot find the browser it carries",
-            ["rebuild the image: factory-s2 setup --section sandbox   (or: " + engine + " build -t " + image + " docker/runner)"]);
+            ["rebuild the image: factory-s2 setup --section sandbox   (or: sh docker/runner/build.sh, with FACTORY_CONTAINER_ENGINE=" + engine + ")"]);
     }
 
     /// The real engine, with the environment the sandbox itself uses to reach it.

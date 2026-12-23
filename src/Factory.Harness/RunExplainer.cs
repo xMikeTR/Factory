@@ -153,8 +153,17 @@ public static class RunExplainer
         // Verification failed: which check, and the output tail where the ledger keeps one.
         var failed = FailedChecks(rows, task, status);
         if (failed.Count > 0 && status is not ("parked" or "cancelled"))
+        {
+            // A ui check that failed on a request neither listed in the spec's data sources nor in the approved scenarios: the page may make a
+            // request the design does not want, or the design may have forgotten to declare one it needs. Both are real, so both are said.
+            var unlisted = rows.Any(r => r.Kind == LedgerKinds.Verify && r.Outcome == "failed" && Text(Doc(r.Payload), "name") is { } n && n.StartsWith("ui:", StringComparison.Ordinal)
+                && Prop(Doc(r.Payload), "kinds") is { ValueKind: JsonValueKind.Array } ks && ks.EnumerateArray().Any(k => k.ValueKind == JsonValueKind.String && k.GetString() == "request"));
+            if (unlisted)
+                return ("tests_failed", "code or design", $"A check failed{who}: {failed[0].Name}.", failed.SelectMany(f => f.Lines).Append("a request the page made is in neither the spec's data sources nor the approved scenarios for this screen").ToList(),
+                    ["if the page should not make that request, fix the page; if the design needs it, declare it in the screen spec's data or in a scenario of that screen in designc and freeze again", "then re-run with --run-id " + runId]);
             return ("tests_failed", "code", $"A check failed{who}: {failed[0].Name}.", failed.SelectMany(f => f.Lines).ToList(),
                 ["fix the failing check in the code (or the design when the check itself is wrong), then re-run with --run-id " + runId]);
+        }
 
         var raised = Raised(rows);
         if (status is "parked" && raised.Count > 0)

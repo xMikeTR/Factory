@@ -73,7 +73,7 @@ public sealed class MultiTaskPageTests
         }),
     });
 
-    private static async Task<(TeamHarness H, RunFinished? Result)> RunAsync(Func<Handover, Spec[]> tasks)
+    private static async Task<(TeamHarness H, RunFinished? Result, ScriptedChatClient Planner)> RunAsync(Func<Handover, Spec[]> tasks, Func<Handover, Spec[]>? firstPlan = null)
     {
         var planner = new ScriptedChatClient();
         var perTask = new Dictionary<string, ScriptedChatClient>();
@@ -90,9 +90,11 @@ public sealed class MultiTaskPageTests
         var plan = PlanOf(s.Handover, specs);
         var check = Core.ValidatePlan(s.Handover, plan, []);
         if (check.Errors.Length > 0) throw new InvalidOperationException(string.Join(" | ", check.Errors));
+        // A first plan the planner gets wrong: the validator's error comes back through submit_plan and the next submit is the good plan.
+        if (firstPlan is not null) planner.Enqueue(SubmitPlan(PlanOf(s.Handover, firstPlan(s.Handover))));
         planner.Enqueue(SubmitPlan(plan), Say("submitted"));
         var result = await WorkflowHost.RunAsync(S2Workflow.Build(s.Harness.Services), new StartRun(TeamHarness.RunId, s.HandoverJson), new ApprovingHuman(), default);
-        return (s.Harness, result);
+        return (s.Harness, result, planner);
     }
 
     private static readonly Spec Data = new("T-001", ["src/data/**"], [], "src/data/orders.ts", "export const orders = [];\n", "orders");
@@ -102,7 +104,7 @@ public sealed class MultiTaskPageTests
     [Fact]
     public async Task Tasks_that_build_data_and_components_for_a_page_pass_and_the_page_writer_delivers_the_placements()
     {
-        var (h, result) = await RunAsync(_ => [Data, Components, PageTask(FullPage())]);
+        var (h, result, _) = await RunAsync(_ => [Data, Components, PageTask(FullPage())]);
 
         Assert.True(result?.Status == "ready_for_review", result?.Status + ": " + result?.Detail);
         Assert.DoesNotContain(h.Rows(LedgerKinds.Verify), e => e.Stage == "ui" && e.Outcome == "parked");
@@ -111,7 +113,7 @@ public sealed class MultiTaskPageTests
     [Fact]
     public async Task A_page_writer_that_leaves_out_a_placement_is_the_only_task_blocked_for_it()
     {
-        var (h, result) = await RunAsync(_ => [Data, Components, PageTask(FullPage(withExport: false))]);
+        var (h, result, _) = await RunAsync(_ => [Data, Components, PageTask(FullPage(withExport: false))]);
 
         Assert.NotEqual("ready_for_review", result?.Status);
         var parked = Assert.Single(h.Rows(LedgerKinds.Verify), e => e.Stage == "ui" && e.Outcome == "parked");
@@ -127,9 +129,21 @@ public sealed class MultiTaskPageTests
         var first = new Spec("T-001", [Page], [], Page, PageWith(Ids.Take(2)), "Slot");
         var last = new Spec("T-002", [Page], ["T-001"], Page, FullPage(), "DetailPanel");
 
-        var (h, result) = await RunAsync(_ => [first, last]);
+        var (h, result, _) = await RunAsync(_ => [first, last]);
 
         Assert.True(result?.Status == "ready_for_review", result?.Status + ": " + result?.Detail);
         Assert.DoesNotContain(h.Rows(LedgerKinds.Verify), e => e.Stage == "ui" && e.Outcome == "parked");
+    }
+
+    [Fact]
+    public async Task A_first_plan_that_nobody_writes_the_page_in_is_sent_back_and_the_run_goes_on_with_the_good_one()
+    {
+        var (h, result, planner) = await RunAsync(_ => [Data, Components, PageTask(FullPage())], firstPlan: _ => [Data, Components]);
+
+        Assert.True(result?.Status == "ready_for_review", result?.Status + ": " + result?.Detail);
+        var errors = string.Join("\n", planner.Requests.SelectMany(r => r).SelectMany(m => m.Contents).OfType<FunctionResultContent>().Select(c => c.Result?.ToString()));
+        Assert.Contains(Page, errors);
+        Assert.Contains("writes", errors);
+        Assert.Contains(h.Rows(LedgerKinds.Plan), e => e.Outcome == "accepted");
     }
 }

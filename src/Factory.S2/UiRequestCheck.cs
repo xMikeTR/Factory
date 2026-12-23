@@ -11,7 +11,9 @@ namespace Factory.S2;
 public static class UiRequestCheck
 {
     /// null when the page tests wrote no log for the screen (nothing can be judged).
-    public static RequestFindings? Check(string integration, string screen, string specText, string? registry)
+    /// `declared` are requests the approved handover names for this screen outside its spec's data sources (see `Declared`); they make a
+    /// request listed and are never owed a call.
+    public static RequestFindings? Check(string integration, string screen, string specText, string? registry, IEnumerable<string>? declared = null)
     {
         var dir = Path.Combine(integration, ".factory", "requests", screen);
         if (!Directory.Exists(dir)) return null;
@@ -25,12 +27,33 @@ public static class UiRequestCheck
                 logs.Add(new LoggedRequest(e.GetProperty("method").GetString()!, e.GetProperty("path").GetString()!, e.GetProperty("matched").GetBoolean(), JsonShapes.ofBody(body)));
             }
         }
+        var sources = Sources(specText);
+        return RequestParity.compareWith(ListModule.OfSeq(declared ?? []), ListModule.OfSeq(logs), ListModule.OfSeq(sources), Legacy(registry, screen));
+    }
+
+    /// The `source` of each data entry of a screen spec (`GET /api/x`).
+    public static List<string> Sources(string specText)
+    {
         var sources = new List<string>();
-        using (var spec = JsonDocument.Parse(specText))
-            if (spec.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
-                foreach (var d in data.EnumerateObject())
-                    if (d.Value.ValueKind == JsonValueKind.Object && d.Value.TryGetProperty("source", out var s) && s.ValueKind == JsonValueKind.String) sources.Add(s.GetString()!);
-        return RequestParity.compare(ListModule.OfSeq(logs), ListModule.OfSeq(sources), Legacy(registry, screen));
+        using var spec = JsonDocument.Parse(specText);
+        if (spec.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+            foreach (var d in data.EnumerateObject())
+                if (d.Value.ValueKind == JsonValueKind.Object && d.Value.TryGetProperty("source", out var s) && s.ValueKind == JsonValueKind.String) sources.Add(s.GetString()!);
+        return sources;
+    }
+
+    /// What the approved design declares for a page outside its own spec's data sources, read from the handover (its frozen, sha-checked
+    /// copy), never from the checkout an agent can edit: the operation (`METHOD path`) of each scenario of the page, and the same for the
+    /// overlays it hosts, plus the data sources of those overlays (a popup built inside its host is fetched by the host page).
+    public static List<string> Declared(Handover handover, UiScreen page)
+    {
+        var names = new HashSet<string>(page.Overlays) { page.Screen };
+        var declared = new List<string>();
+        foreach (var t in handover.ScenarioTests.Where(t => names.Contains(t.Screen)))
+            foreach (var c in t.Scenarios) declared.Add(c.Operation.Item2.ToUpperInvariant() + " " + c.Operation.Item3);
+        foreach (var o in handover.Ui.Where(u => page.Overlays.Contains(u.Screen)))
+            declared.AddRange(Sources(o.Spec.Text));
+        return declared.Distinct().ToList();
     }
 
     private static FSharpOption<FSharpList<LegacyRequest>> Legacy(string? registry, string screen)

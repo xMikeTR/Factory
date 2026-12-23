@@ -35,6 +35,7 @@ try
             Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
     // The docker sandbox needs a container engine on the PATH (on Windows also a running podman machine with the image and enough memory): one line and the fix, exit 2, before anything starts.
+    Factory.Harness.Sandbox.SandboxProblem? staleImageProblem = null;
     if (cmd is "preview" or "replay" or "run")
     {
         IReadOnlyList<string> sandboxNames;
@@ -47,12 +48,14 @@ try
             Console.Error.WriteLine(sandboxProblem);
             return 2;
         }
+        // A stale runner image (no browser declared) only matters to a run that binds UI pages: the run block refuses that one,
+        // after the handover is read. Other commands and runs get a warning at most.
         if (sandboxNames.Contains("docker") && !(cmd == "run" && sandboxNames.Contains("local"))
             && await SandboxPreflight.StaleImageProblemAsync(sandboxNames, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
                 ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None) is { } staleImage)
         {
-            Console.Error.WriteLine(staleImage);
-            return 2;
+            staleImageProblem = staleImage;
+            if (cmd != "run") Console.Error.WriteLine("warning: " + staleImage);
         }
         if (cmd == "run" && NpmFeed.LocalProblem(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FACTORY_NPMRC")), sandboxNames) is { } localWarning)
             Console.Error.WriteLine("warning: " + localWarning);
@@ -192,6 +195,20 @@ try
 
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
             RequireUiContract(parsed, Console.Error);
+            // A handover that binds UI pages needs the browser: start it once in the runner image, the way task checks do, before any model call.
+            if (!parsed.Ui.IsEmpty && staleImageProblem is { } uiStale)
+            {
+                Console.Error.WriteLine(uiStale);
+                return new RunOutcome("refused", uiStale.ToString(), 2);
+            }
+            if (staleImageProblem is { } otherStale) Console.Error.WriteLine("warning: " + otherStale + " (this handover binds no UI pages, so the run goes on)");
+            if (!parsed.Ui.IsEmpty && FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")) is var uiSandboxes && uiSandboxes.Contains("docker") && !uiSandboxes.Contains("local")
+                && await SandboxProbe.BrowserProblemAsync(ContainerEngine.Name, ContainerEngine.Image(Environment.GetEnvironmentVariable),
+                    Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER") is { Length: > 0 } cu ? cu : null, cts.Token) is { } noBrowser)
+            {
+                Console.Error.WriteLine(noBrowser);
+                return new RunOutcome("refused", noBrowser.ToString(), 2);
+            }
 
             // A new run for an item already over its token budget is refused (a resume of a started run is not new;
             // started means the workflow copied the handover, so a refused attempt's result.json does not count).

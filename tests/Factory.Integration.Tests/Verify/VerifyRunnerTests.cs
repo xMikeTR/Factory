@@ -45,6 +45,35 @@ public class VerifyRunnerTests : IDisposable
         Assert.Equal(["timed_out", "no_results"], _ledger.Events.Where(e => e.Stage == "baseline").Select(e => e.Outcome));
     }
 
+    /// The recorded failure of a page test in a runner image without a browser, in full-output form: Playwright's line comes first, a long
+    /// run of output follows, and only the provider's stack is left in the tail. The outcome keeps the line, so it is the sandbox's fault.
+    /// The same stack without the line (a browser that exists and crashes) is the code's.
+    [Fact]
+    public async Task A_missing_browser_in_a_long_output_is_the_sandboxes_and_a_crashing_one_is_not()
+    {
+        var recorded = Path.Combine(AppContext.BaseDirectory, "Fixtures", "browser", "missing-browser-tail.txt");
+        var script = Path.Combine(_out, "page-test.sh");
+        File.WriteAllText(script, $"""
+            echo "browserType.launch: Executable doesn't exist at /opt/pw/chromium_headless_shell-1255/chrome-headless-shell"
+            i=0; while [ $i -lt 400 ]; do echo "padding line of output $i"; i=$((i+1)); done
+            cat "{recorded}"
+            exit 1
+            """);
+        var noLine = Path.Combine(_out, "crash.sh");
+        File.WriteAllText(noLine, $"""
+            i=0; while [ $i -lt 400 ]; do echo "padding line of output $i"; i=$((i+1)); done
+            cat "{recorded}"
+            exit 1
+            """);
+
+        var missing = await Runner.RunTaskAsync("run-1", "team-T-002", Task("T-002", Auto("page tests", $"sh {script}")), 1, _dir, default);
+        var crashed = await Runner.RunTaskAsync("run-1", "team-T-002", Task("T-002", Auto("page tests", $"sh {noLine}")), 1, _dir, default);
+
+        Assert.Contains("Executable doesn't exist at", missing[0].OutputTail);
+        Assert.True(Factory.Core.RedRun.classify(Factory.Core.Core.ToList(missing)).IsUnrunnable);
+        Assert.True(Factory.Core.RedRun.classify(Factory.Core.Core.ToList(crashed)).IsRed);
+    }
+
     /// `verify.command` in .factory/policy.yaml is the repo's one verdict: run beside the plan's own checks, and a failure fails the task.
     [Fact]
     public async Task The_repos_verify_command_runs_beside_the_declared_checks_and_can_fail_the_task()

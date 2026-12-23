@@ -40,10 +40,16 @@ type Core =
 
     /// With the repo names the run was given (`--repo Api=.. --repo Ui=..`); an empty array leaves repos unchecked.
     static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[]) : PlanValidation =
+        Core.ValidatePlan(handover, planJson, knownRepos, null)
+
+    /// Also with the bound pages whose approved placements are not in the repo today (page file -> placement ids), read by the caller.
+    /// A page listed here must be written by at least one task. Null or empty leaves the page rule off.
+    static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[], pagesMissing: System.Collections.Generic.IReadOnlyDictionary<string, string[]>) : PlanValidation =
+        let pages = if isNull pagesMissing then [] else pagesMissing |> Seq.map (fun kv -> kv.Key, List.ofArray kv.Value) |> List.ofSeq
         match Json.parsePlan planJson with
         | Error es -> PlanValidation(null, es |> List.map (fun e -> "Plan JSON: " + e) |> Array.ofList)
         | Ok plan ->
-            match PlanValidator.validateWithRepos (List.ofArray knownRepos) handover plan with
+            match PlanValidator.validateWithPages (List.ofArray knownRepos) pages handover plan with
             | Ok vp -> PlanValidation(vp, [||])
             | Error es -> PlanValidation(null, es |> List.map PlanError.describe |> Array.ofList)
 

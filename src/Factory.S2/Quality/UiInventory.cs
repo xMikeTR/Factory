@@ -24,6 +24,9 @@ public static class UiInventory
     private static readonly Regex RouterFile = new(@"createBrowserRouter|createHashRouter|createMemoryRouter|createRoutesFromElements|useRoutes|RouteObject");
     private static readonly Regex TestCall = new(@"\b(test|it|xtest|xit)(?:\.(skip|fixme|only))?\s*\(\s*(?:""([^""]*)""|'([^']*)'|`([^`$]*)`)");
 
+    /// The `data-ui-id` values in one source text.
+    public static IReadOnlyList<string> PlacementIdsIn(string text) => UiId.Matches(text).Select(m => First(m)).Distinct().ToList();
+
     public static IReadOnlyList<UiItem> Scan(string root, IReadOnlyList<PathPattern> uiGlobs, IReadOnlyList<PathPattern> testGlobs)
     {
         var items = new List<UiItem>();

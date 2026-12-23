@@ -52,7 +52,9 @@ public sealed class TeamHarness : IDisposable
         if (shapeSettings is not null) settings = shapeSettings(settings);
         ISandboxFactory sandboxes = new GatedSandboxFactory(new LocalSandboxFactory(), new HeavyGate(2));
         if (wrapSandboxes is not null) sandboxes = wrapSandboxes(sandboxes);
-        var git = new GitWorkspace(Repo, state);
+        // A named repo gets its own workspace, as ServiceWiring does for `--repo Name=path`.
+        var repoGits = settings.Repos?.ToDictionary(r => r.Key, r => new GitWorkspace(r.Value, state, r.Key));
+        var git = repoGits?.Values.FirstOrDefault(g => g.RepoPath == Repo) ?? new GitWorkspace(Repo, state);
         Services = new FactoryServices(settings, Ledger,
             new FactoryAgents(models, new RoleAllowListPolicy(), Ledger),
             new HeuristicConfigurator(),
@@ -61,7 +63,7 @@ public sealed class TeamHarness : IDisposable
             sandboxes,
             pullRequests ?? new DryRunPullRequests(Path.Combine(state, "runs", RunId)),
             Reviewer,
-            Mutation, qa, context, routing: routing, codegen: codegen);
+            Mutation, qa, context, routing: routing, repoGits: repoGits, codegen: codegen);
     }
 
     /// `suiteCommand` is the integration test command (null: discovered from the repo); "true" writes no results, so there is no

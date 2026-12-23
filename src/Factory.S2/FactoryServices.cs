@@ -209,6 +209,38 @@ public sealed class FactoryServices(
     /// re-checks its inputs instead of trusting them.
     public Handover LoadHandover(string runId) => Core.ParseHandover(File.ReadAllText(Settings.HandoverCopyPath(runId)));
 
+    /// The bound pages whose approved placements are not in the repo today (page file -> missing ids). Read here, at the edge;
+    /// the plan check in Factory.Core takes the result as input.
+    public async Task<IReadOnlyDictionary<string, string[]>> PagesMissingPlacementsAsync(Handover handover, string runId, CancellationToken ct)
+    {
+        var missing = new Dictionary<string, string[]>();
+        var (globs, testGlobs) = Quality.UiGate.Globs(Settings.QualityPolicy?.Ui);
+        // One scan per repo of the base branch: every UI file, as the task gate reads its baseline, so placements in child components count.
+        var there = new Dictionary<GitWorkspace, HashSet<string>>();
+        foreach (var s in UiOverlay.pages(handover.Ui))
+        {
+            var git = PageGit(handover, s.File);
+            if (!there.TryGetValue(git, out var ids))
+            {
+                await using var baseline = await git.BaselineCheckoutAsync(runId, ct, Settings.BaseBranch);
+                ids = Quality.UiInventory.Scan(baseline.Path, globs, testGlobs)
+                    .Where(i => i.Kind.Tag == UiItemKind.Tags.PlacementId).Select(i => i.Id).ToHashSet();
+                there[git] = ids;
+            }
+            var absent = UiCodeCheck.placementIds(s.Spec.Text).Where(id => !ids.Contains(id)).ToArray();
+            if (absent.Length > 0) missing[s.File] = absent;
+        }
+        return missing;
+    }
+
+    /// The workspace a page file lives in: the repo of the element whose code areas cover it, else the repo named Ui (where the
+    /// integrated page check reads it), else the primary repo.
+    private GitWorkspace PageGit(Handover handover, string file) =>
+        (AllowedEdges.owner(handover.Elements, Microsoft.FSharp.Core.FSharpOption<string>.None, file)?.Value.Repo?.Value is { } r && RepoGits.TryGetValue(r, out var owned) ? owned : null)
+        ?? RepoGits.GetValueOrDefault("Ui") ?? Git;
+
+    /// Re-reads the stored plan at every step, so it does not apply the page rule: that is checked once, when the plan is made (the base
+    /// branch lacks the half-built work of a resumed run, and a resumed run must not be refused for it).
     public ValidatedPlan LoadValidatedPlan(string runId)
     {
         var validation = Core.ValidatePlan(LoadHandover(runId), File.ReadAllText(Settings.PlanPath(runId)), Settings.RepoNames);

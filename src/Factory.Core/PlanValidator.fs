@@ -3,6 +3,32 @@ namespace Factory.Core
 open System
 open System.Collections.Generic
 
+/// Who answers for a page's placements. The single rule, computed from the plan alone, used by the placement gate, the task
+/// briefs and the plan check, so they cannot disagree.
+[<RequireQualifiedAccess>]
+module PageWriters =
+    /// Does this task write the page file?
+    let writes (file: string) (t: PlannedTask) = t.Writes |> List.exists (fun w -> PathPattern.matches w file)
+
+    /// The tasks that must have finished before `task` (its DependsOn, and theirs, and so on). Safe on a cycle.
+    let private ancestors (byId: Map<TaskId, PlannedTask>) (task: PlannedTask) : Set<TaskId> =
+        let rec go (seen: Set<TaskId>) (pending: TaskId list) =
+            match pending with
+            | [] -> seen
+            | d :: rest when seen.Contains d -> go seen rest
+            | d :: rest -> go (seen.Add d) ((match Map.tryFind d byId with | Some t -> t.DependsOn | None -> []) @ rest)
+        go Set.empty task.DependsOn
+
+    /// The tasks that write the page file and that no other page writer depends on (directly or through others): the last
+    /// writers. They alone are held to the page's placements; a task that only builds data or components the page uses, or an
+    /// earlier writer, is not. Independent writers all answer (the dispatcher runs them in one team, in order).
+    let answerers (plan: PlannedTask list) (file: string) : TaskId list =
+        let byId = plan |> List.map (fun t -> t.Id, t) |> Map.ofList
+        let writers = plan |> List.filter (writes file)
+        writers
+        |> List.filter (fun t -> not (writers |> List.exists (fun o -> o.Id <> t.Id && (ancestors byId o).Contains t.Id)))
+        |> List.map (fun t -> t.Id)
+
 type PlanError =
     | EmptyPlan
     | HandoverMismatch of expected: string * actual: string
@@ -40,6 +66,8 @@ type PlanError =
     | NegatedPObserveCheck of TaskId * verifyName: string
     /// A change handover has units, and none of them touches, names or scopes any element of this task.
     | NoUnit of TaskId
+    /// A bound page has approved placements that are not in the repo today, and no task writes the page file: nothing could add them.
+    | PageNotWritten of file: string * placements: string list
 
 [<RequireQualifiedAccess>]
 module PlanError =
@@ -54,6 +82,9 @@ module PlanError =
         | NoAutomatedVerify t -> $"Task {t.Value} has no automated verify entry; manual checks alone cannot pass a task."
         | UnknownElement(t, e) -> $"Task {t.Value} references element '{e.Value}', which is not in the handover package. If the element is in the design, it has no code area (own or inherited), so it can't be planned; give it or its container d.code in designc."
         | OutOfScopeElement(t, e) -> $"Task {t.Value} references element '{e.Value}', which is context only in this work item. Link only the elements in scope."
+        | PageNotWritten(f, ps) ->
+            let names = String.Join(", ", ps)
+            $"The page '{f}' has approved placements that are not in the repo yet ({names}), and no task writes it. Add a task that writes '{f}' and builds every one of them; tasks that only build data or components the page uses do not deliver the page. That task must depend on those tasks so it runs last."
         | NoUnit t -> $"Task {t.Value} belongs to no unit of this change: none of the units touches, names or has in scope any of its elements. Link the task to the elements of one unit."
         | UnknownDependency(t, d) -> $"Task {t.Value} depends on {d.Value}, which does not exist."
         | DependencyCycle ids -> "Tasks depend on each other in a cycle: " + String.Join(" -> ", ids |> List.map (fun (TaskId v) -> v))
@@ -313,8 +344,14 @@ module PlanValidator =
           | Some e -> e
           | None -> () ]
 
+    let private pageErrors (pagesMissing: (string * string list) list) (plan: Plan) =
+        [ for file, ids in pagesMissing do
+              if not ids.IsEmpty && PageWriters.answerers plan.Tasks file |> List.isEmpty then PageNotWritten(file, ids) ]
+
     /// `knownRepos` is the repo names the run was given (--repo Name=path). Empty means "not checked": a single-repo run.
-    let validateWithRepos (knownRepos: string list) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
+    /// `pagesMissing` is (page file, approved placement ids that are not in the repo today) for each bound page: the caller reads
+    /// the repo, this stays pure. A page with missing placements must be written by at least one task.
+    let validateWithPages (knownRepos: string list) (pagesMissing: (string * string list) list) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
         match Units.apply handover plan with
         | Error unclaimed -> Error(unclaimed |> List.map NoUnit)
         | Ok plan ->
@@ -322,8 +359,11 @@ module PlanValidator =
             let decisions = handover.Decisions |> List.map (fun d -> d.Id, d) |> Map.ofList
             let taskIds = plan.Tasks |> List.map (fun t -> t.Id) |> Set.ofList
 
-            match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan with
+            match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan @ pageErrors pagesMissing plan with
             | [] -> Ok(ValidatedPlan(plan, handover))
             | errors -> Error errors
+
+    let validateWithRepos (knownRepos: string list) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
+        validateWithPages knownRepos [] handover plan
 
     let validate (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> = validateWithRepos [] handover plan
