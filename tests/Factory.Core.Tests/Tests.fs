@@ -370,6 +370,21 @@ let tests: (string * (unit -> unit)) list =
           let failing name code tail = { outcome name code with OutputTail = tail }
           let nuget = failing "P model check" 1 "Optimistic.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json."
           equal (Unrunnable [ "P model check" ]) (RedRun.classify [ failing "concurrency" 1 "Failed!  - Failed: 7"; nuget ]) "NU1301 beside a real red"
+          // A missing browser is the image's, not the code's. The recorded tail had lost Playwright's own line and kept only the provider's stack.
+          let cutTail =
+              "…             ║\n║ <3 Playwright Team                                         ║\n╚════════╝\n"
+              + "    at async PlaywrightBrowserProvider.createContext (/work/app/node_modules/@vitest/browser-playwright/dist/index.js:1392:19)\n"
+              + "    at async PlaywrightBrowserProvider.openBrowserPage (/work/app/node_modules/@vitest/browser-playwright/dist/index.js:1466:19)\n"
+              + "  log: [],\n  name: 'Error',\n  type: 'Unhandled Error',\n"
+          equal (Unrunnable [ "overlay component tests" ]) (RedRun.classify [ failing "overlay component tests" 1 cutTail ]) "browser provider stack only"
+          let line = "browserType.launch: Executable doesn't exist at /opt/pw/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell"
+          equal (Unrunnable [ "c" ]) (RedRun.classify [ failing "c" 1 line ]) "playwright's own line"
+          let full = line + "\n" + String.replicate 400 "padding line of output\n" + cutTail
+          let kept = MissingBrowser.keep full (full.Substring(full.Length - 600))
+          check (kept.StartsWith "browserType.launch: Executable doesn't exist at" || kept.StartsWith "Executable doesn't exist at") "the line survives the cut"
+          equal (Unrunnable [ "c" ]) (RedRun.classify [ failing "c" 1 kept ]) "kept line classifies"
+          // an ordinary failing browser test, even one that names Playwright, is code
+          equal (Red AssertionFailure) (RedRun.classify [ failing "ui" 1 "FAIL page.test.tsx > shows save\nAssertionError: expected null to be truthy\n at PlaywrightBrowserProvider.runTest" ]) "ordinary browser failure"
           equal (Unrunnable [ "pobserve" ]) (RedRun.classify [ failing "pobserve" 127 "bash: pobserve: command not found" ]) "missing tool"
       "red run: a refused restore ran no check: it goes back to the author with the reasons", fun () ->
           let refused = RestoreRefusal.outcome [ "tests/A/A.csproj: <Target> is not allowed" ]

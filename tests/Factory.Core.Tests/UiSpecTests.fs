@@ -69,6 +69,30 @@ let tests : (string * (unit -> unit)) list =
           equal (Some "E1") element "element"
           equal [ TaskId "T-1"; TaskId "T-2" ] blamed "blamed"
           equal [] (snd (UiBlame.tasks els ts "Nobody" "src/none.tsx")) "none"
+      "ui blame: a task answers for placements only when it writes the page and no later page writer depends on it", fun () ->
+          let page = "src/OrdersGrid.tsx"
+          let dep (t: PlannedTask) ds = { t with DependsOn = ds |> List.map TaskId }
+          let data = tk "T-1" [ "E1" ] [ "src/data/**" ]
+          let comps = tk "T-2" [ "E1" ] [ "src/components/**" ]
+          let last = dep (tk "T-3" [ "E1" ] [ page ]) [ "T-1"; "T-2" ]
+          let plan = [ data; comps; last ]
+          let answers t = UiBlame.answersForPlacements plan t page
+          equal false (answers data) "data task does not write the page"
+          equal false (answers comps) "components task does not write the page"
+          equal true (answers last) "the page writer answers"
+          // two page writers in turn: only the last (T-5 depends on T-4 through T-6)
+          let first = tk "T-4" [ "E1" ] [ page ]
+          let mid = dep (tk "T-6" [ "E1" ] [ "src/x/**" ]) [ "T-4" ]
+          let final = dep (tk "T-5" [ "E1" ] [ page ]) [ "T-6" ]
+          let plan2 = [ first; mid; final ]
+          equal false (UiBlame.answersForPlacements plan2 first page) "earlier page writer"
+          equal true (UiBlame.answersForPlacements plan2 final page) "later page writer"
+          // independent page writers (no dependency) both answer; a lone task answers; a cycle does not hang
+          equal true (UiBlame.answersForPlacements [ first; tk "T-7" [] [ page ] ] first page) "independent"
+          equal true (UiBlame.answersForPlacements [ first ] first page) "alone"
+          let a = dep (tk "A" [] [ page ]) [ "B" ]
+          let b = dep (tk "B" [] [ page ]) [ "A" ]
+          equal false (UiBlame.answersForPlacements [ a; b ] a page) "cycle terminates"
       "ui report: a failure under another screen's describe is not this screen's", fun () ->
           let r = """{"testResults":[{"assertionResults":[
               {"title":"empty pixels","ancestorTitles":["other page"],"status":"failed","failureMessages":["x"]},

@@ -310,5 +310,5 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
     }
 
     private static VerifyOutcome ToOutcome(string name, ProcessResult r) =>
-        new(name, r.TimedOut ? 124 : r.ExitCode, (long)r.Duration.TotalMilliseconds, r.Tail());
+        new(name, r.TimedOut ? 124 : r.ExitCode, (long)r.Duration.TotalMilliseconds, MissingBrowser.keep(r.Output, r.Tail()));
 }

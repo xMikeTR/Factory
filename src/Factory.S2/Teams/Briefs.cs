@@ -23,7 +23,7 @@ public static class Briefs
         string? approachNote, string? lastFailures, string? resolvedDecision,
         IReadOnlyList<PackFile>? context = null, ContextBundle? bundle = null,
         IReadOnlyList<(string Repo, string Path, string Source)>? generated = null,
-        string? referenceMapsFolder = null)
+        string? referenceMapsFolder = null, IReadOnlyList<PlannedTask>? planTasks = null)
     {
         var elements = handover.Elements.Where(e => task.Elements.Contains(e.Id)).ToList();
         var decisions = handover.Decisions
@@ -61,9 +61,16 @@ public static class Briefs
                 sb.AppendLine($"- {d.Id.Value}{(task.Covers.Contains(d.Id) ? " (this task proves it)" : "")}: {d.Statement}");
         }
 
-        // Only for a task that owns a bound screen (the page's element, or a write of its file): any other task's brief is unchanged.
-        var ownedScreens = UiOverlay.pages(handover.Ui).Where(s => !UiBlame.tasks(handover.Elements, ListModule.OfSeq([task]), s.Component, s.File).Item2.IsEmpty).ToList();
-        if (UiBrief.sectionWith(handover.Ui, ListModule.OfSeq(ownedScreens)) is { } uiSection) sb.AppendLine().Append(uiSection.Value);
+        // Only for a task that writes a bound screen's page file: any other task's brief is unchanged. A task that merely links the page's
+        // element is not told to deliver the page. Another page writer that depends on this one answers for the placements; this one is told so.
+        var plan = ListModule.OfSeq(planTasks ?? [task]);
+        var ownedScreens = UiOverlay.pages(handover.Ui).Where(s => UiBlame.writesPage(task, s.File)).ToList();
+        if (UiBrief.sectionWith(handover.Ui, ListModule.OfSeq(ownedScreens)) is { } uiSection)
+        {
+            sb.AppendLine().Append(uiSection.Value);
+            foreach (var s in ownedScreens.Where(s => !UiBlame.answersForPlacements(plan, task, s.File)))
+                sb.AppendLine().AppendLine($"Another task in this plan also writes `{s.File}` and builds on yours. You need not deliver every placement of screen `{s.Screen}` or make its page test pass; that is the last page writer's job.");
+        }
 
         if (generated is { Count: > 0 } && CodegenPhase.BriefSection(handover, generated, task.Elements.Select(e => e.Value)) is { } generatedSection)
             sb.AppendLine().Append(generatedSection);

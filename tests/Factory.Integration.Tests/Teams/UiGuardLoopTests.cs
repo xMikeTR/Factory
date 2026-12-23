@@ -151,6 +151,9 @@ public class UiGuardLoopTests
         Assert.Equal(TeamStatus.Blocked, result.Status);
         Assert.Equal("ui", result.Blocked!.Source);
         Assert.Contains("data-ui-id \"export\" is a placement of the approved spec", result.Blocked.Question);
+        Assert.Contains("not there yet", result.Blocked.Question); // never existed: not worded as a removal
+        Assert.DoesNotContain("takes away", result.Blocked.Question);
+        Assert.Equal(["A", "B", "C"], result.Blocked.Options.Select(o => o.Id));
     }
 
     [Fact]

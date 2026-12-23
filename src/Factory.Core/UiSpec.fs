@@ -794,6 +794,28 @@ module UiBlame =
             |> List.map (fun t -> t.Id)
         element |> Option.map (fun e -> e.Id.Value), blamed
 
+    let private writesFile (file: string) (t: PlannedTask) = t.Writes |> List.exists (fun w -> PathPattern.matches w file)
+
+    /// Does this task write the page file, whatever else it does?
+    let writesPage (task: PlannedTask) (file: string) : bool = writesFile file task
+
+    /// The tasks that must have finished before `task` (its DependsOn, and theirs, and so on). Safe on a cycle.
+    let private ancestors (plan: PlannedTask list) (task: PlannedTask) : Set<TaskId> =
+        let byId = plan |> List.map (fun t -> t.Id, t) |> Map.ofList
+        let rec go (seen: Set<TaskId>) (pending: TaskId list) =
+            match pending with
+            | [] -> seen
+            | d :: rest when seen.Contains d -> go seen rest
+            | d :: rest -> go (seen.Add d) ((match Map.tryFind d byId with | Some t -> t.DependsOn | None -> []) @ rest)
+        go Set.empty task.DependsOn
+
+    /// Does this task answer for the page's spec placements? Only a task that writes the page file does, and only the last of them:
+    /// when another task that writes the page depends on it (directly or through others), that one builds the rest and answers instead.
+    /// A task that merely links the page's element, or builds data or components the page uses, never does.
+    let answersForPlacements (plan: PlannedTask list) (task: PlannedTask) (file: string) : bool =
+        writesFile file task
+        && not (plan |> List.exists (fun o -> o.Id <> task.Id && writesFile file o && (ancestors plan o).Contains task.Id))
+
 /// A path test that failed: `Path` is its title (`path 2: loading > ready`), `Detail` the first line of the failure.
 type UiPathFailure = { Path: string; Detail: string }
 

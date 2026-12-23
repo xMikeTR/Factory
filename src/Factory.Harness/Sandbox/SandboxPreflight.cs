@@ -56,6 +56,26 @@ public static class SandboxPreflight
         return null;
     }
 
+    /// The environment variables an image must declare for commands run in it to find what the image carries (today the browser: CHROME_PATH).
+    /// An image built before one was added lacks it, and a UI check then looks for a browser that is not there.
+    public static readonly IReadOnlyList<string> ImageEnv = ["CHROME_PATH"];
+
+    /// A runner image that exists but predates what the Factory now expects of it: a plain line and the rebuild. null when the image is current,
+    /// or when it is not there to read (a missing image or engine is reported elsewhere, and a probe that cannot run must not stop a run).
+    public static async Task<SandboxProblem?> StaleImageProblemAsync(IReadOnlyList<string> sandboxes, string engine, EngineRun run, string image, CancellationToken ct)
+    {
+        if (!sandboxes.Contains("docker")) return null;
+        int exit; string env;
+        try { (exit, env) = await run(["image", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", image], ct); }
+        catch (System.ComponentModel.Win32Exception) { return null; } // no engine to ask: ProblemAsync says that
+        if (exit != 0 || string.IsNullOrWhiteSpace(env)) return null; // no answer to read (an image always declares PATH)
+        var declared = env.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim().Split('=')[0]).ToHashSet();
+        var missing = ImageEnv.Where(v => !declared.Contains(v)).ToList();
+        if (missing.Count == 0) return null;
+        return new($"the runner image {image} is out of date: it does not declare {string.Join(", ", missing)}, so task checks and agent commands cannot find the browser it carries",
+            ["rebuild the image: factory-s2 setup --section sandbox   (or: " + engine + " build -t " + image + " docker/runner)"]);
+    }
+
     /// The real engine, with the environment the sandbox itself uses to reach it.
     public static EngineRun RealEngine(string engine) => async (args, ct) =>
     {
