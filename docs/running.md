@@ -15,7 +15,7 @@ handover.json ─► Planner ⇄ PlanValidator ─► Dispatcher ⇄ Waves ⇄ [
 | **Plan** | The planner drafts tasks from the handover: which elements, which files each may write, what to verify | A model proposes; `PlanValidator` (17 rules) accepts it or sends the errors back in the same turn |
 | **Dispatch** | Tasks whose writes overlap share a team; teams are ordered into waves that run in parallel | Plain code (`Dispatcher.fs`) |
 | **Team loop** | Each team plans, acts, checks scope, then runs verify, with a fresh brief each turn | A model acts; the scope check and verify decide. A question it can't answer becomes a *needs-decision* for System 1 |
-| **Integration verify** | The whole suite, PObserve and the frozen acceptance specs run on the integrated branch | Plain code |
+| **Integration verify** | The whole suite, PObserve and the frozen acceptance specs run on the integrated branch | Plain code. A skipped test (`test.fixme`) is never a pass: a run that only skipped is recorded `unproven` |
 | **Merge** | A PR is opened. By policy it stops at review, merges on green, or asks for approvals | The merge policy and a human; the factory never merges in review mode |
 | **Close** | You record the merge; S2 re-checks the merged commit and closes the handover in the registry | Plain code |
 
@@ -89,6 +89,15 @@ re-runs if it covers a changed, added or removed decision, or touches an element
 and `.factory/runs/<id>/regeneration.json` record the diff. Integration verify still runs the
 whole suite. Element-only changes (code areas, risk) and the dependents of a re-run task do not
 trigger a re-run.
+
+## Criteria that prove nothing
+
+designc writes a case it has no assertion for as `test.fixme`, which Playwright reports as skipped, and lists each case's assertion count in `acceptance-checks.json` (handover key `acceptance_checks`).
+
+- `run` refuses, before any model call and with exit 4, a handover where a criterion in this run's scope has a case with no assertion. The message names the criterion and its cases. The fix is in designc: Send off pane, "Draft the missing checks", then freeze again. A criterion outside the run's scope does not block. A resumed run (stored plan) is not refused again.
+- A handover without the key (older designc) is not blocked; `run` and `check` say once that it does not record which cases have checks. A key that names a missing or unreadable file is an error.
+- A skipped test is never counted as passed. An acceptance run (integration verify, close) where every test was skipped is ledgered `unproven` and never blocks; a skipped holdout file shows its screen as `could_not_run`, with no title or path. A p2p row whose only results are `unproven` is also recorded `unproven`.
+- Not done: labelling an acceptance test that was already green before the work as "still works". The red run only runs each task's own checks and judges them by exit code; frozen acceptance specs are not run per test before the work, so there is no baseline to label from.
 
 ## Merge policy
 

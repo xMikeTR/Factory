@@ -12,7 +12,7 @@ Back to the [README](../README.md).
 | see what needs a person, what failed, what it cost | [Track work](#track-work) |
 | special cases: plans, legacy parity, gate shadowing | [Rarely used](#rarely-used) |
 
-Exit codes: `0` success, `1` the command found a problem, `2` usage error (a missing or unknown flag), `3` could not run or stopped part-way (parked, checkpoint), `4` refused (over budget). Each command lists its own.
+Exit codes: `0` success, `1` the command found a problem, `2` usage error (a missing or unknown flag), `3` could not run or stopped part-way (parked, checkpoint), `4` refused (over budget, or a criterion in scope has a case with no check of its own). Each command lists its own.
 
 Add `--repo <dir>` to point at the code repo; it defaults to the current folder for most commands.
 
@@ -110,7 +110,7 @@ factory-s2 check ../registry/handovers/fares-v3 --registry ../registry --repo .
 
 Exit codes: 0 ok, 1 errors, 2 usage error.
 
-Same functions `run` uses, so a handover that passes `check` will not be refused for those reasons. More: [running.md](running.md#check-a-handover).
+Same functions `run` uses, so a handover that passes `check` will not be refused for those reasons. That includes `ACCEPTANCE_WITHOUT_CHECKS` (error): an in-scope criterion with a case that has no assertion of its own. `ACCEPTANCE_CHECKS_UNKNOWN` (warning) says an older handover does not record which cases have checks. More: [running.md](running.md#check-a-handover).
 
 ### `validate`
 
