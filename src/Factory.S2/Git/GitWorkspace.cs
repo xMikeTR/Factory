@@ -580,6 +580,21 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         finally { _mergeLock.Release(); }
     }
 
+    /// True when `worktree`'s HEAD already holds everything on the team's branch.
+    public async Task<bool> HasTeamAsync(string runId, string teamId, string worktree, CancellationToken ct) =>
+        (await GitAsync(worktree, ct, check: false, "merge-base", "--is-ancestor", TeamBranch(runId, teamId), "HEAD")).ExitCode == 0;
+
+    /// Merge another team's finished branch into this team's worktree (a task of an earlier team was fixed after this team was cut). Idempotent.
+    /// The caller sets uncommitted work aside first: nothing here touches it.
+    public async Task MergeTeamIntoAsync(string runId, string teamId, string worktree, CancellationToken ct)
+    {
+        if (await HasTeamAsync(runId, teamId, worktree, ct)) return;
+        var merge = await GitAsync(worktree, ct, check: false, "merge", "--no-edit", "-m", $"factory: take the fix of {teamId}", TeamBranch(runId, teamId));
+        if (merge.ExitCode == 0) return;
+        await GitAsync(worktree, ct, check: false, "merge", "--abort");
+        throw new InvalidOperationException($"merge of {TeamBranch(runId, teamId)} into {worktree} conflicted:\n{merge.Tail()}");
+    }
+
     /// Lines changed and files changed between the base branch and integration.
     public async Task<(int Lines, List<string> Files)> DiffStatsAsync(string runId, string baseBranch, CancellationToken ct)
     {

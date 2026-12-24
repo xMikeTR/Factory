@@ -14,9 +14,9 @@ namespace Factory.S2.Teams;
 
 using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.Core from inside Factory.*
 
-public enum TeamStatus { Passed, Blocked, Failed, UsageLimit /* model usage ran out: neither passed nor failed; the run stops to be resumed */ }
+public enum TeamStatus { Passed, Blocked, Failed, UsageLimit /* model usage ran out: neither passed nor failed; the run stops to be resumed */, NeedsOwnerFix /* a page rule is broken in a file an earlier task owns: handled inside TeamRunner (OwnerFix), never seen by a wave */ }
 
-public sealed record TeamResult(string TeamId, TeamStatus Status, BlockedTask? Blocked = null, string? Failure = null);
+public sealed record TeamResult(string TeamId, TeamStatus Status, BlockedTask? Blocked = null, string? Failure = null, OwnerFixRequest? OwnerFix = null);
 
 /// Runs one team's tasks, in order, in the team's worktree.
 ///
@@ -45,7 +45,7 @@ public sealed class TeamRunner(FactoryServices svc, Handover handover, string ru
 
         foreach (var task in team.Tasks.Except(carried))
         {
-            var stop = await new TaskLoop(svc, handover, runId, team, task, worktree, baseline).RunAsync(answers, ct);
+            var stop = await OwnerFix.RunTaskAsync(svc, handover, runId, team, task, worktree, baseline, answers, ct);
             if (stop is not null) return stop;
         }
 
@@ -67,7 +67,7 @@ public sealed class TeamRunner(FactoryServices svc, Handover handover, string ru
 internal sealed partial class TaskLoop(
     FactoryServices svc, Handover handover, string runId, Team team, PlannedTask task, string worktree, IReadOnlyList<TestResult>? baseline)
 {
-    private readonly string _teamId = team.Id.Value;
+    private readonly string _teamId = team.Id.Value; private Team OwnTeam => team;
     private readonly string _taskId = task.Id.Value;
     private readonly Limits _limits = svc.Settings.TaskLimits;
     // What the other part of this class (TaskLoop.Quality.cs) reads: a primary constructor's parameters are not visible outside this part.
@@ -194,7 +194,7 @@ internal sealed partial class TaskLoop(
 
                 case TaskState.Verifying v:
                     await StageOnceAsync("building", $"building task {position} of {planTasks.Count}", position, planTasks.Count, ct);
-                    state = await VerifyingAsync(state, v.Item1, span, ct);
+                    state = await VerifyingAsync(state, v.Item1, span, ct); if (_ownerFix is { } fix) return new TeamResult(_teamId, TeamStatus.NeedsOwnerFix, OwnerFix: fix);
                     break;
 
                 case TaskState.Ready r:
@@ -235,7 +235,7 @@ internal sealed partial class TaskLoop(
                 && await svc.Verify.RegressionAsync(runId, _teamId, task, baseline, suite.Item, worktree, ct) is { } regressed)
                 green.Add(regressed); // P2P: a test that passed before fails now, so this is not green
         }
-        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && (UiPageStatic.TaskOutcome(handover, task, ListModule.OfSeq(PlanTasks()), worktree) ?? await svc.Verify.PagePathsAsync(runId, _teamId, handover, task, ListModule.OfSeq(PlanTasks()), attempt, worktree, ct)) is { } pageCode) green.Add(pageCode);
+        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await PageCodeAsync(attempt, ct) is { } pageCode) { if (_ownerFix is not null || _ownerPark is not null) return await OwnerStopAsync(state, ct); green.Add(pageCode); }
         await using var reads = NewReads(ct);
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await QualityOutcomeAsync(attempt, reads, ct) is { } quality)
             green.Add(quality); // block mode: a ratchet violation is not green
@@ -269,7 +269,7 @@ internal sealed partial class TaskLoop(
             return state;
         }
         var stashed = green.Count > 0 && green.All(o => o.ExitCode == 0)
-            ? await RunWithImplStashedAsync(attempt, "stash_check", ct)
+            ? await ReopenedStashAsync(ct) ?? await RunWithImplStashedAsync(attempt, "stash_check", ct)
             : [];
         if (TimedOut(stashed) is { } stashTimeout)
         {

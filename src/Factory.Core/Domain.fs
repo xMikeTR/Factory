@@ -131,7 +131,10 @@ type UiScreen =
       Paths: UiPath list
       /// Screens of new-style overlays this page hosts (`ui.json` `overlays`, designc docs/ui-state-graph.md "Overlays"); empty for a page without them.
       /// For such a page `Machine` is the combined page + overlay machine and path steps carry `page|overlay` pair states.
-      Overlays: string list }
+      Overlays: string list
+      /// Copies of the pack manifests that provide modal behaviour for this popup (`ui.json` `modal.components`, designc docs/ui-state-graph.md);
+      /// empty when the popup is not modal, when only a template provides it, or for a handover frozen before designc wrote the field.
+      ModalComponents: UiText list }
 
 /// Screens that are new-style overlays are rendered by their host page (as components, in its file or in files beside it), never as pages of their own.
 [<RequireQualifiedAccess>]

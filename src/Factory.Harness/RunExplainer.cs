@@ -445,6 +445,7 @@ public static class RunExplainer
             case LedgerKinds.NeedsDecision when r.Outcome == "raised": return $"needs a decision: {Clean(Text(p, "question") ?? "", 100)}";
             case LedgerKinds.HoldoutFailed: return "a holdout check failed";
             case LedgerKinds.UnitGate: return $"unit {Text(p, "unit")} {r.Outcome}";
+            case LedgerKinds.TaskReopened: return $"task {r.TaskId} had passed but was sent back: {Text(p, "file")} broke the page rule {Text(p, "rule")} found while checking {Text(p, "page")}";
             case LedgerKinds.Checkpoint: return $"checkpoint {r.Outcome}";
             case LedgerKinds.UsageLimit: return "model usage limit reached" + (Text(p, "resets") is { } at ? $" ({at})" : "");
             case LedgerKinds.Run when r.TaskId is null: return $"run ended: {r.Outcome}";

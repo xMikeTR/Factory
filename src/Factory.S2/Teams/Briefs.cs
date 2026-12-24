@@ -73,6 +73,11 @@ public static class Briefs
                 sb.AppendLine().AppendLine($"Another task in this plan also writes `{s.File}` and builds on yours. You need not deliver every placement of screen `{s.Screen}` or make its page test pass; that is the last page writer's job.");
         }
 
+        // The page rules are told before the page or popup is written; the static check that judges them is built from the same list.
+        var popupsBuilt = UiPageBrief.popupsBuiltBy(ListModule.OfSeq(handover.Ui), ListModule.OfSeq(elements.Select(e => e.Name)), ListModule.OfSeq(task.Writes.Select(w => w.Value)));
+        if (UiPageBrief.section(ListModule.OfSeq(handover.Ui), ListModule.OfSeq(ownedScreens), popupsBuilt) is { } rulesSection)
+            sb.AppendLine().Append(rulesSection.Value);
+
         if (generated is { Count: > 0 } && CodegenPhase.BriefSection(handover, generated, task.Elements.Select(e => e.Value)) is { } generatedSection)
             sb.AppendLine().Append(generatedSection);
         if (generated is { Count: > 0 })

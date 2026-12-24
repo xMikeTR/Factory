@@ -261,6 +261,9 @@ type TaskEvent =
     /// A designer sends the task back with guidance, for another set of review rounds.
     | ReviewGuided of guidance: string
     | Abandon of reason: string
+    /// A passed task is sent back because a check of another task's work found a fault in a file only this task may write. The
+    /// feedback is what the finding says; the task starts again as the Implementer with fresh budgets (the fault is not its own doing).
+    | Reopened of feedback: string
 
 type TransitionError = { State: string; Event: string }
 
@@ -296,6 +299,24 @@ module TaskState =
         | ReviewAccepted _ -> "ReviewAccepted"
         | ReviewGuided _ -> "ReviewGuided"
         | Abandon _ -> "Abandon"
+        | Reopened _ -> "Reopened"
+
+    /// Passed is final except for this one event: a fault found later in a file only this task may write sends it back to the Implementer.
+    let private fromPassed (illegal: unit -> Result<TaskState, TransitionError>) (ev: VerifiedEvidence) (event: TaskEvent) : Result<TaskState, TransitionError> =
+        match event with
+        | Reopened _ -> Ok(Ready({ Turns = 0; VerifyAttempts = 0; ReviewRounds = 0; OpenFindings = [] }, Implementer ev.Red))
+        | TurnStarted _
+        | TurnEnded
+        | NeedsDecisionRaised _
+        | DecisionBound _
+        | VerifyRequested
+        | VerifyCompleted _
+        | TestsAuthored _
+        | ReturnedToTestAuthor _
+        | ReviewCompleted _
+        | ReviewAccepted _
+        | ReviewGuided _
+        | Abandon _ -> illegal ()
 
     let private fromReady (limits: Limits) (illegal: unit -> Result<TaskState, TransitionError>) (p: Progress) (ph: Phase) (event: TaskEvent) : Result<TaskState, TransitionError> =
         match event with
@@ -323,7 +344,8 @@ module TaskState =
         | VerifyCompleted _
         | ReviewCompleted _
         | ReviewAccepted _
-        | ReviewGuided _ -> illegal ()
+        | ReviewGuided _
+        | Reopened _ -> illegal ()
 
     let private fromRunning (illegal: unit -> Result<TaskState, TransitionError>) (p: Progress) (ph: Phase) (event: TaskEvent) : Result<TaskState, TransitionError> =
         match event with
@@ -338,7 +360,8 @@ module TaskState =
         | ReturnedToTestAuthor _
         | ReviewCompleted _
         | ReviewAccepted _
-        | ReviewGuided _ -> illegal ()
+        | ReviewGuided _
+        | Reopened _ -> illegal ()
 
     let private fromBlocked (illegal: unit -> Result<TaskState, TransitionError>) (p: Progress) (ph: Phase) (event: TaskEvent) : Result<TaskState, TransitionError> =
         match event with
@@ -353,7 +376,8 @@ module TaskState =
         | ReturnedToTestAuthor _
         | ReviewCompleted _
         | ReviewAccepted _
-        | ReviewGuided _ -> illegal ()
+        | ReviewGuided _
+        | Reopened _ -> illegal ()
 
     let private fromVerifying (limits: Limits) (illegal: unit -> Result<TaskState, TransitionError>) (p: Progress) (ph: Phase) (event: TaskEvent) : Result<TaskState, TransitionError> =
         match event with
@@ -381,7 +405,8 @@ module TaskState =
         | TestsAuthored _
         | ReviewCompleted _
         | ReviewAccepted _
-        | ReviewGuided _ -> illegal ()
+        | ReviewGuided _
+        | Reopened _ -> illegal ()
 
     let private fromReviewing (limits: Limits) (illegal: unit -> Result<TaskState, TransitionError>) (p: Progress) (ph: Phase) (ev: VerifiedEvidence) (parked: NeedsDecision option) (event: TaskEvent) : Result<TaskState, TransitionError> =
         let exhausted = p.ReviewRounds >= maxReviewRounds
@@ -409,12 +434,14 @@ module TaskState =
             passed { Advisory = []; Accepted = p.OpenFindings; Independence = independence; Rounds = p.ReviewRounds; Note = Some note }
         | ReviewGuided _, Some _ -> Ok(Ready(fixable (if exhausted then { p with ReviewRounds = 0 } else p), ph)) // guidance buys fresh rounds only once they ran out
         | (ReviewCompleted _ | NeedsDecisionRaised _ | ReviewAccepted _ | ReviewGuided _), _
-        | (TurnStarted _ | TurnEnded | DecisionBound _ | VerifyRequested | VerifyCompleted _ | TestsAuthored _ | ReturnedToTestAuthor _), _ -> illegal ()
+        | (TurnStarted _ | TurnEnded | DecisionBound _ | VerifyRequested | VerifyCompleted _ | TestsAuthored _ | ReturnedToTestAuthor _ | Reopened _), _ -> illegal ()
 
     /// The whole task lifecycle. Budgets and separation of duties are enforced here, not by
     /// agents or prompts. Spec: every test starting "state:".
     /// Transition table (anything not listed is illegal -> Error { State; Event }):
-    ///   Passed | Failed            + anything              -> illegal (terminal)
+    ///   Failed                     + anything              -> illegal (terminal)
+    ///   Passed                     + Reopened feedback     -> Ready(fresh progress, Implementer red) (the only way out of Passed)
+    ///   Passed                     + anything else         -> illegal
     ///   any non-terminal           + Abandon r             -> Failed(Abandoned r, progress)
     ///   Ready(p,ph)                + TurnStarted tier      -> Failed(TurnBudgetExhausted) if p.Turns >= MaxTurns
     ///                                                         else Running({p with Turns+1}, ph, tier)
@@ -445,7 +472,7 @@ module TaskState =
         // Outer match on state, inner on event (in the from* functions), no wildcards: adding a case to either DU is a
         // compile error here until the table says what it means.
         match state with
-        | Passed _
+        | Passed(ev, _) -> fromPassed illegal ev event
         | Failed _ -> illegal ()
         | Ready(p, ph) -> fromReady limits illegal p ph event
         | Running(p, ph, _) -> fromRunning illegal p ph event

@@ -26,6 +26,7 @@ public static class ResumeContext
                             + string.Join(", ", vc.stashedImpl.Select(o => o.Name));
                     else if (next.IsReady) failures = Briefs.Failures(vc.green);
                     break;
+                case TaskEvent.Reopened r: failures = r.feedback; verifyFailed = false; break; // a task sent back by a later task's page check: that finding is the next brief
                 case TaskEvent.TestsAuthored: failures = null; break; // fresh red run: the old failures no longer apply
                 case TaskEvent.ReturnedToTestAuthor rt:
                     failures = state.IsVerifying

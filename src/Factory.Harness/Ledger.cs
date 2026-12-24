@@ -75,6 +75,7 @@ public static class LedgerKinds
     public const string RegistryReapproved = "registry_reapproved"; // stage registry_approved, outcome reapproved, payload {change, pr, from, to}: a resume found the registry PR head moved to a new approved commit and re-pinned the run to it. Run ledger only
     public const string Checkpoint = "checkpoint"; // stage checkpoint, outcome unit|full_check|drift, payload {change, unit?, commits?, findings, next}: a change run parked for a design fix. Projected as the `checkpoint` field of the registry run_ended
     public const string UsageLimit = "usage_limit"; // stage usage_limit, outcome stopped, payload {resets?, next}: the model account's usage limit ended the attempt. Not a failure of any task or gate; the run parks and the same --run-id goes on. Run ledger only: not in RegistryStreams
+    public const string TaskReopened = "task_reopened"; // task = the owner + payload {owner, page, file, rule, feedback}: a task that had passed was sent back because its file broke a page rule that a later task's page check found. Run ledger only: not in RegistryStreams
     public const string Run = "run";
     public const string RunStarted = "run_started"; // an attempt at the run began (a resume is a new attempt)
     public const string RunStage = "run_stage";     // outcome = the stage name + payload {detail?, index?, total?}: the run entered a stage (planning, building, review, integration, merge). Projected as designc's run_stage so Build shows where a run is
