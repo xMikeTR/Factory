@@ -58,7 +58,7 @@ ledgered and the key is absent from the ledger and the state dir):
 Turn routing: by default `HeuristicConfigurator`. With `FACTORY_ROUTER_URL` set (run
 `python3 tools/router-sidecar/server.py`), the router decides when its confidence is at least
 `FACTORY_ROUTER_MIN_CONFIDENCE` (default 0.7); if the sidecar is down, unsure or garbled, the
-heuristic decides. Each `configurator` ledger row names the decider and why. A routing model is
+heuristic decides. Each `configurator` ledger row names the decider and why. Whatever decides, a task gets at most one plan turn per failed verify: once a plan turn has run since the last verify, the next turn acts (on the frontier tier when that verify failed), and the row names the `harness` as decider with the reason. The fact is rebuilt from the ledger on resume. It is not sent to the router. A routing model is
 bound in one function, `tools/router-sidecar/router_adapter.py`; none is bound yet, so the sidecar
 answers 503. Sidecar tests: `cd tools/router-sidecar && python3 -m unittest test_server`.
 

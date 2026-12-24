@@ -22,8 +22,14 @@ public static class Checkpoint
     public static string StallNextStep(string runId) =>
         $"the pipeline stalled on this unit, so the design does not need to change; start again with a new run id (the same id, {runId}, does not retry an abandoned task)";
 
+    /// What to do about a unit failure: a stall or a used-up budget is not a design problem; anything else is fixed in the design.
+    public static string UnitNextStep(string runId, string change, string why) =>
+        IsStall(why) ? StallNextStep(runId)
+        : BudgetAdvice.Kind(why) is { } budget ? BudgetAdvice.NextStep(budget, runId)
+        : NextStep(runId, change);
+
     public static string UnitMessage(string runId, string change, string unit, string why) =>
-        $"unit {unit} failed its gates ({UnitReport.OneLine(why)}). Earlier units stay on {Git.GitWorkspace.IntegrationBranch(runId)}. Next: {(IsStall(why) ? StallNextStep(runId) : NextStep(runId, change))}";
+        $"unit {unit} failed its gates ({UnitReport.OneLine(why)}). Earlier units stay on {Git.GitWorkspace.IntegrationBranch(runId)}. Next: {UnitNextStep(runId, change, why)}";
 
     public static string FullCheckMessage(string runId, string change, string commit, string findings) =>
         $"the full check of the units built so far against the re-approved design {commit[..Math.Min(10, commit.Length)]} failed ({UnitReport.OneLine(findings)}). Next: {NextStep(runId, change)}";
@@ -35,7 +41,7 @@ public static class Checkpoint
     /// The ledger row that says why the run parked (run ledger only).
     public static async Task LogAsync(FactoryServices svc, string runId, string kind, string change, string message, string? unit = null, IReadOnlyList<string>? commits = null, CancellationToken ct = default) =>
         await svc.LogAsync(runId, "checkpoint", LedgerKinds.Checkpoint, outcome: kind,
-            payload: JsonSerializer.Serialize(new { change, unit, commits, findings = message, next = kind == "unit" && IsStall(message) ? StallNextStep(runId) : NextStep(runId, change) }), ct: ct);
+            payload: JsonSerializer.Serialize(new { change, unit, commits, findings = message, next = kind == "unit" ? UnitNextStep(runId, change, message) : NextStep(runId, change) }), ct: ct);
 
     /// Start of a resumed change run, after the registry check: drift first (main moved since S), then, when the PR head moved to a new
     /// approved commit S2, the full check of every built unit against S2 before the next unit. Returns how the run ends, or null to go on.

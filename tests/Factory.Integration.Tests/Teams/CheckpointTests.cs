@@ -218,7 +218,8 @@ public class CheckpointTests
         Assert.NotNull(result);
         Assert.Equal("checkpoint", result!.Status);
         Assert.Contains("unit u1 failed its gates", result.Detail);
-        Assert.Contains("Next: fix the design on change/orders-module, re-send, approve the new head on the PR, then re-run with --run-id " + Run, result.Detail);
+        Assert.Contains("Next: the task used all its verify attempts without passing; re-run with --run-id " + Run + " and a higher FACTORY_MAX_VERIFY_ATTEMPTS", result.Detail);
+        Assert.DoesNotContain("fix the design on change", result.Detail);
         Assert.DoesNotContain("unit drop", result.Detail);
         var row = Assert.Single(h.Rows(LedgerKinds.Checkpoint));
         Assert.Equal("unit", row.Outcome);

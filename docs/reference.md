@@ -88,7 +88,7 @@ and the message names the missing relationship `From → To`.
   written when a unit's tasks end, and the PR is titled `[factory] change/<name>: N units` with a table of unit, Jira,
   gates and outcome. When a unit's gates fail the run ends as a `checkpoint` (exit 3, no PR opened): the unit, its findings and the next
   step ("fix the design on change/<id>, re-send, approve the new head on the PR, then re-run with --run-id <id>"). A unit that failed because a task stalled ("not making progress") says instead that the
-  pipeline stalled, the design does not need to change, and to start again with a new run id.
+  pipeline stalled, the design does not need to change, and to start again with a new run id. A unit that failed because a task used up its turns or verify attempts says instead to re-run with the same run id and a higher `FACTORY_MAX_TURNS` or `FACTORY_MAX_VERIFY_ATTEMPTS`; `explain` gives the same advice (cause `turn_budget` or `verify_budget`).
   There is no ship-without: earlier units stay on the branch and a resume under the re-approved design builds the rest.
   A resume asks the PR host again. If the PR head moved and is approved (S2), the run is re-pinned to S2, the handover
   is re-read from it, a `registry_reapproved {from, to}` row is written and the full check of every built unit runs before
