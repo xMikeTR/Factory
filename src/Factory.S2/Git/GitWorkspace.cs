@@ -304,6 +304,48 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return r;
     }
 
+    /// The subject every Factory commit of frozen acceptance specs carries (AcceptanceSeed writes it).
+    public const string AcceptanceSeedSubject = "factory: seed acceptance specs for ";
+
+    /// Whether the copy of `path` in a worktree is one the Factory seeded earlier, judged from git history alone (what any clone holds), never
+    /// from .factory or the ledger, which exist on one machine only. Evidence the Factory wrote these exact bytes: the file is committed and has
+    /// no uncommitted change; every non-merge commit that ever touched the path has the Factory's seed subject and touches nothing outside
+    /// tests/acceptance/; and the committed bytes are exactly what one of those commits wrote. Git's own view is used, not the file in the
+    /// folder, so a CRLF checkout of an untouched file is untouched. Anything less (a squash merge that rewrote the message, a later edit,
+    /// a shallow clone) is `WhyNot`, with the reason in plain words. `Unchanged`: the committed copy already equals `frozenHash`.
+    public async Task<(bool Unchanged, string? WhyNot)> SeededCopyAsync(string worktree, string path, string frozenHash, CancellationToken ct)
+    {
+        var spec = $":(literal){path}";
+        if (!(await GitAsync(worktree, ct, check: false, "ls-files", "--error-unmatch", "--", spec)).Succeeded)
+            return (false, "it is in the folder but not committed, so nothing shows the Factory wrote it");
+        if ((await GitAsync(worktree, ct, "status", "--porcelain=v1", "--", spec)).Output.Trim().Length > 0)
+            return (false, "it has changes that are not committed (changed after the Factory wrote it, or not written by it)");
+        var head = await GitAsync(worktree, ct, check: false, "show", $"HEAD:{path}");
+        if (head.Succeeded && Factory.Harness.Registry.DesigncHandoverReader.Hash16(head.Output) == frozenHash) return (true, null);
+
+        var headBlob = (await GitAsync(worktree, ct, "rev-parse", $"HEAD:{path}")).Output.Trim();
+        var log = await GitAsync(worktree, ct, "log", "--full-history", "--no-merges", "--format=%H%x09%s", "--", spec);
+        var commits = log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Split('\t', 2)).Where(c => c.Length == 2).Select(c => (Sha: c[0], Subject: c[1].Trim())).ToList();
+        var seeds = new List<string>();
+        string? foreign = null, mixed = null;
+        foreach (var c in commits)
+        {
+            if (!c.Subject.StartsWith(AcceptanceSeedSubject, StringComparison.Ordinal) || c.Subject.Length == AcceptanceSeedSubject.Length) { foreign ??= $"{c.Sha[..7]} \"{c.Subject}\""; continue; }
+            var files = (await GitAsync(worktree, ct, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "-z", c.Sha)).Output
+                .Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (files.Any(f => !f.StartsWith("tests/acceptance/", StringComparison.Ordinal))) { mixed ??= c.Sha[..7]; continue; }
+            var blob = await GitAsync(worktree, ct, check: false, "rev-parse", $"{c.Sha}:{path}");
+            if (blob.Succeeded) seeds.Add(blob.Output.Trim());
+        }
+        if (seeds.Count == 0 && foreign is not null && mixed is null)
+            return (false, $"the Factory did not write it (the commit that added it is {foreign}, not a Factory seed commit)");
+        if (foreign is not null) return (false, $"the Factory wrote an earlier version, but it was changed after: {foreign}");
+        if (mixed is not null) return (false, $"commit {mixed} has the Factory's message but also changed other files, so it is not clearly the Factory's");
+        if (!seeds.Contains(headBlob)) return (false, "no Factory commit holds exactly these contents, so it was changed after the Factory wrote it");
+        return (false, null);
+    }
+
     /// The (path, hash) of every file under tests/acceptance on the commit this run's integration branch was cut from: where it
     /// leaves `baseBranch`, which stays put however far the base branch moves later (a feature merged since is not on it). Empty when
     /// there is no such commit. Read from git objects, not a worktree, so it is the same on a resumed run.

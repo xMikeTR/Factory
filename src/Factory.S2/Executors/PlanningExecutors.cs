@@ -262,7 +262,10 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         if (!uiHandover.AcceptanceSpecs.IsEmpty)
         {
             var specGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-            await AcceptanceSeed.SeedAsync(specGit, msg.RunId, specGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
+            var replaced = await AcceptanceSeed.SeedAsync(specGit, msg.RunId, specGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
+            if (replaced.Count > 0)
+                await svc.LogAsync(msg.RunId, "dispatch", LedgerKinds.AcceptanceReplaced, outcome: "replaced",
+                    payload: System.Text.Json.JsonSerializer.Serialize(new { paths = replaced, reason = "an earlier Factory run seeded exactly these files (git history)" }), ct: cancellationToken);
         }
         await NextAsync(msg.RunId, 0, dispatch, context, cancellationToken);
     }
