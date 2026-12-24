@@ -168,8 +168,17 @@ public static class RunExplainer
                 [$"the pipeline stalled, so the design does not need to change; start again with a new run id (the same id, {runId}, does not retry an abandoned task)"]);
         }
 
-        // Verification failed: which check, and the output tail where the ledger keeps one.
+        // A task that used up its turns or its verify attempts: neither is a design problem, and the same run id carries on with a higher limit.
         var failed = FailedChecks(rows, task, status);
+        if (BudgetAdvice.Kind(detail ?? CheckpointText(rows)) is { } budget && status is not ("parked" or "cancelled"))
+        {
+            ev.Add(Clean(detail ?? CheckpointText(rows) ?? "", 200));
+            ev.AddRange(failed.SelectMany(f => f.Lines).Take(6));
+            return (budget == "turns" ? "turn_budget" : "verify_budget", "setup",
+                $"The task{(task is null ? "" : " " + task)} used up its {(budget == "turns" ? "turns" : "verify attempts")} before it passed.", ev, [BudgetAdvice.NextStep(budget, runId)]);
+        }
+
+        // Verification failed: which check, and the output tail where the ledger keeps one.
         if (failed.Count > 0 && status is not ("parked" or "cancelled"))
         {
             // A ui check can fail on a request three ways (RequestParity): one the spec does not list ("unlisted request"), one the page

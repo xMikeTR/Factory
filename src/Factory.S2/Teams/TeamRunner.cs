@@ -400,8 +400,7 @@ internal sealed partial class TaskLoop(
         }
 
         RestartStallOnPhaseChange(phase); await EnsureContextAsync(phase.IsTestAuthor, ct);
-        var decision = await svc.Configurator.DecideAsync(new TurnContext(
-            _taskId, progress.Turns, progress.VerifyAttempts, _approachNote is not null, _lastVerifyFailed, _turnsWithoutChange), ct);
+        var decision = await DecideAsync(progress, ct);
         await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "configurator", LedgerKinds.Configurator,
             TaskId: _taskId, TeamId: _teamId, Outcome: decision.Kind.ToString(), Model: decision.Tier.ToString(),
             Payload: JsonSerializer.Serialize(new { decider = decision.DecidedBy, reason = decision.Reason, confidence = decision.Confidence })), ct);

@@ -11,14 +11,16 @@ public enum TurnKind { Plan, Act, Escalate }
 public sealed record ConfiguratorDecision(TurnKind Kind, ModelTier Tier, string Reason, string DecidedBy = "heuristic", double? Confidence = null);
 
 /// What the configurator sees before each turn. All of it comes from the ledger and git,
-/// never from the agent's own account of how it is doing.
+/// never from the agent's own account of how it is doing. PlannedSinceVerify (a plan turn ran since the last verify,
+/// review or reopen) is for in-process configurators only: it is not sent to the HTTP router, whose contract is unchanged.
 public sealed record TurnContext(
     string TaskId,
     int TurnsTaken,
     int VerifyAttempts,
     bool HasApproachNote,
     bool LastVerifyFailed,
-    int TurnsWithoutChange);
+    int TurnsWithoutChange,
+    [property: System.Text.Json.Serialization.JsonIgnore] bool PlannedSinceVerify = false);
 
 /// The System III role: routes each turn (plan, act, escalate) and picks a model tier.
 /// It suggests; the task state machine still owns budgets. Jev or an HTTP router go behind this interface.
@@ -39,7 +41,8 @@ public sealed class HeuristicConfigurator(int stallTurns = 2) : IConfigurator
                 new(TurnKind.Escalate, ModelTier.Frontier, $"{n} turns with no change to the worktree"),
             { HasApproachNote: false } =>
                 new(TurnKind.Plan, ModelTier.Frontier, "no approach note yet"),
-            { LastVerifyFailed: true, VerifyAttempts: >= 2 } =>
+            // One re-plan per failed verify: a plan turn changes neither count, so without this every later turn would plan too.
+            { LastVerifyFailed: true, VerifyAttempts: >= 2, PlannedSinceVerify: false } =>
                 new(TurnKind.Plan, ModelTier.Frontier, "verify failed repeatedly; re-plan"),
             { LastVerifyFailed: true } =>
                 new(TurnKind.Act, ModelTier.Frontier, "verify failed; stronger model for the fix"),

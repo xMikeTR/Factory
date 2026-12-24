@@ -128,6 +128,7 @@ It prints the outcome, where it stopped, the cause, what to do next, a short tim
 | `needs_decision` | The run is parked on a question. Answer it in designc, then re-run with the same `--run-id` |
 | `tests_failed`, `review_open`, `codegen_failed`, `cancelled` | Fix the failing check or the open review finding, then re-run with the same `--run-id` |
 | `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress` | A task stalled and was abandoned. The design does not need to change. Start again with a **new** `--run-id` |
+| `turn_budget`, `verify_budget` | A task used all its turns (`FACTORY_MAX_TURNS`, default 8) or verify attempts (`FACTORY_MAX_VERIFY_ATTEMPTS`, default 3) before it passed. Re-run with the same `--run-id` and a higher limit: it carries on and keeps its uncommitted changes |
 | `drift` | Registry main moved after approval. In designc bring main into the change branch and send it again, approve the new commit on the registry PR, then re-run with the same `--run-id` |
 | `none` | The run ended well. Nothing to fix |
 | `in_progress` | The run has no recorded end. It is still running, **or the process was crashed or killed**. See below |

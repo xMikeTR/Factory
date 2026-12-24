@@ -180,8 +180,8 @@ factory-s2 run --handover &lt;handover&gt; --repo . --registry &lt;registry&gt; 
 <table>
 <tr><th>Variable</th><th>Default</th><th>Meaning</th></tr>
 <tr><td><code>FACTORY_MAX_PLANNER_ATTEMPTS</code></td><td>3</td><td>Planner retries before giving up.</td></tr>
-<tr><td><code>FACTORY_MAX_TURNS</code></td><td>8</td><td>Turns per task.</td></tr>
-<tr><td><code>FACTORY_MAX_VERIFY_ATTEMPTS</code></td><td>3</td><td>Verify attempts per task.</td></tr>
+<tr><td><code>FACTORY_MAX_TURNS</code></td><td>8</td><td>Turns per task. If a task runs out, re-run with the same <code>--run-id</code> and a higher value.</td></tr>
+<tr><td><code>FACTORY_MAX_VERIFY_ATTEMPTS</code></td><td>3</td><td>Verify attempts per task. Same advice when they run out.</td></tr>
 <tr><td><code>FACTORY_COMMANDS</code></td><td>dotnet build;dotnet test;dotnet format</td><td>Command prefixes the agent may run (a command must equal a prefix or start with it and a space; a refusal lists them). Node repo: <code>npm test;npx vitest;node --test</code>. <code>factory-s2 setup --section commands</code> suggests one from the repo; <code>config show</code> and <code>doctor</code> report it, and <code>doctor</code> warns on a Node-only repo with a dotnet-only list.</td></tr>
 <tr><td><code>FACTORY_BASE_BRANCH</code></td><td>main</td><td>Branch to merge into.</td></tr>
 <tr><td><code>FACTORY_STATE_DIR</code></td><td>&lt;repo&gt;/.factory</td><td>Where runs are kept.</td></tr>
