@@ -221,7 +221,7 @@ internal sealed class TaskLoop(
             green = await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, conventionCommand: svc.Settings.Verify?.Command);
             // P2P on the tests this task names (and the ones its change affects): exit codes, so it runs without a JUnit-writing suite too.
             if (green.Count > 0 && green.All(o => o.ExitCode == 0)
-                && await svc.Verify.P2pAsync(runId, _teamId, task, attempt, TestPlan.ofHandover(handover, task)?.Value, svc.Git, worktree, ct) is { } named)
+                && await svc.Verify.P2pAsync(runId, _teamId, task, attempt, TestPlan.ofHandover(handover, task)?.Value, svc.Git, worktree, ct, UiPageTests.Excludes(handover, task)) is { } named)
                 green.Add(named);
             // A task whose tests the handover names is checked on those (P2P above); the whole suite waits for the full check.
             var ownTests = TestPlan.ofHandover(handover, task)?.Value is { } own && !TestPlan.isEmpty(own);
@@ -230,7 +230,7 @@ internal sealed class TaskLoop(
                 && await svc.Verify.RegressionAsync(runId, _teamId, task, baseline, suite.Item, worktree, ct) is { } regressed)
                 green.Add(regressed); // P2P: a test that passed before fails now, so this is not green
         }
-        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && UiPageStatic.TaskOutcome(handover, task, ListModule.OfSeq(PlanTasks()), worktree) is { } pageCode) green.Add(pageCode);
+        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && (UiPageStatic.TaskOutcome(handover, task, ListModule.OfSeq(PlanTasks()), worktree) ?? await svc.Verify.PagePathsAsync(runId, _teamId, handover, task, ListModule.OfSeq(PlanTasks()), attempt, worktree, ct)) is { } pageCode) green.Add(pageCode);
         await using var reads = NewReads(ct);
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await QualityOutcomeAsync(attempt, reads, ct) is { } quality)
             green.Add(quality); // block mode: a ratchet violation is not green

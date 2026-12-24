@@ -34,6 +34,7 @@
     <Compile Include="UiPolicyFactsTests.fs" />
     <Compile Include="RequestParityTests.fs" />
     <Compile Include="TestPlanTests.fs" />
+    <Compile Include="P2pResultsTests.fs" />
     <Compile Include="ProbeTests.fs" />
     <Compile Include="PlanPreflightTests.fs" />
     <Compile Include="RunnableChecksTests.fs" />

@@ -52,6 +52,7 @@
     <Compile Include="Learning.fs" />
     <Compile Include="Trace.fs" />
     <Compile Include="TestPlan.fs" />
+    <Compile Include="P2pResults.fs" />
     <Compile Include="Probe.fs" />
     <Compile Include="UiRegistry.fs" />
     <Compile Include="UiRoutes.fs" />

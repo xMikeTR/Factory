@@ -22,55 +22,79 @@ public sealed partial class VerifyRunner
     /// A command that already fails on the integration branch (baseline) is logged `baseline_red` and never blocks. Returns a failing outcome
     /// when a command that was green on the baseline fails now, which joins the green outcomes so the task is not green; null otherwise.
     /// Rows (kind verify): stage `p2p_baseline` {command, sha, exit}, once per command, reused; stage `p2p`, outcome
-    /// passed | failed | baseline_red | timed_out | none, payload {command, tests, affected, exit, baseline_exit, attempt}.
+    /// passed | failed | baseline_red | timed_out | none, payload {command, tests, affected, exit, baseline_exit, attempt, baseline_red,
+    /// already_red, per_test_unavailable}. A command red on the baseline is judged per test when its runner prints them (vitest): a test red
+    /// on the baseline is ignored and listed in `already_red`, one that is red now and was not is a regression; where per-test results cannot
+    /// be read the command is `baseline_red` as before, with the reason in `per_test_unavailable`. `skipTests` are `vitest related --exclude` globs.
     public async Task<VerifyOutcome?> P2pAsync(
-        string runId, string teamId, PlannedTask task, int attempt, TaskTests? named, GitWorkspace workspace, string worktree, CancellationToken ct)
+        string runId, string teamId, PlannedTask task, int attempt, TaskTests? named, GitWorkspace workspace, string worktree, CancellationToken ct,
+        IReadOnlyList<string>? skipTests = null)
     {
         var tests = (named is null ? [] : named.PassToPass.ToList()).Where(t => t.Command?.Value is not null).ToList();
         var commands = tests.Select(t => t.Command!.Value).Distinct().ToList();
-        (AffectedTests? affected, string? reason, List<string> extra) = await AffectedAsync(runId, teamId, workspace, worktree, tests.Select(t => t.Path).ToHashSet(), ct);
+        (AffectedTests? affected, string? reason, List<string> extra) = await AffectedAsync(runId, teamId, workspace, worktree, tests.Select(t => t.Path).ToHashSet(), skipTests ?? [], ct);
         foreach (var c in extra) if (!commands.Contains(c)) commands.Add(c);
         var paths = tests.Select(t => t.Path).Concat(affected?.Dotnet ?? []).Concat(affected?.Vitest ?? []).ToList();
 
-        async Task Row(string outcome, string? command, int? exit, int? baselineExit, object? redCommands = null) =>
+        async Task Row(string outcome, string? command, int? exit, int? baselineExit, object? redCommands = null, object? alreadyRed = null, object? unavailable = null) =>
             await ledger.AppendAsync(new LedgerEvent(runId, "S2", "p2p", LedgerKinds.Verify, TaskId: task.Id.Value, TeamId: teamId, Outcome: outcome,
                 Payload: JsonSerializer.Serialize(new
                 {
                     command, tests = paths, affected = affected is null ? null : new { dotnet = affected.Dotnet, vitest = affected.Vitest },
-                    reason, exit, baseline_exit = baselineExit, attempt, baseline_red = redCommands
+                    reason, exit, baseline_exit = baselineExit, attempt, baseline_red = redCommands, already_red = alreadyRed, per_test_unavailable = unavailable
                 })), ct);
 
         if (commands.Count == 0) { await Row("none", null, null, null); return null; }
 
         var baselines = await BaselinesAsync(runId, teamId, commands, workspace, ct);
-        var green = commands.Where(c => baselines[c] == 0).ToList();
-        var red = commands.Where(c => baselines[c] != 0).ToList();
-        if (green.Count == 0)
+        var green = commands.Where(c => baselines[c].Exit == 0).ToList();
+        var red = commands.Where(c => baselines[c].Exit != 0).ToList();
+        var perTest = red.Where(c => baselines[c].Failed is not null).ToList();
+        var unavailable = red.Where(c => baselines[c].Failed is null).ToDictionary(c => c, c => baselines[c].Note);
+        if (green.Count == 0 && perTest.Count == 0)
         {
-            await Row("baseline_red", TestPlan.shellLine(FList(commands)), null, baselines[commands[0]], red);
+            await Row("baseline_red", TestPlan.shellLine(FList(commands)), null, baselines[commands[0]].Exit, red, null, unavailable.Count == 0 ? null : unavailable);
             return null;
         }
 
-        var line = TestPlan.shellLine(FList(green));
+        var line = green.Count == 0 ? "" : TestPlan.shellLine(FList(green));
         await using var sandbox = await sandboxes.ForTeamAsync(teamId, worktree, ct);
-        var r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p", () => sandbox.RunAsync(line, worktree, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
-        var outcome = r.TimedOut ? "timed_out" : r.ExitCode == 0 ? "passed" : "failed";
-        await Row(outcome, line, r.TimedOut ? 124 : r.ExitCode, 0, red.Count == 0 ? null : red);
+        ProcessResult? r = null;
+        if (green.Count > 0)
+            r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p", () => sandbox.RunAsync(line, worktree, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
+        var results = new List<PerTest>();
+        foreach (var c in perTest) results.Add(await RunPerTestAsync(sandbox, runId, c, worktree, baselines[c].Failed!, ct));
+        var already = results.SelectMany(x => x.AlreadyRed).ToList();
+        var shown = string.Join("\n", new[] { line }.Concat(perTest).Where(x => x.Length > 0));
+
+        var timedOut = (r?.TimedOut ?? false) ? r : results.FirstOrDefault(x => x.Outcome == "timed_out")?.Run;
+        var failedPerTest = results.Where(x => x.Outcome == "failed").ToList();
+        var greenFailed = r is { TimedOut: false, ExitCode: not 0 };
+        var outcome = timedOut is not null ? "timed_out" : greenFailed || failedPerTest.Count > 0 ? "failed" : "passed";
+        var exit = outcome == "timed_out" ? 124 : greenFailed ? r!.ExitCode : failedPerTest.FirstOrDefault()?.Exit ?? 0;
+        await Row(outcome, shown, exit, 0, red.Count == 0 ? null : red, already.Count == 0 ? null : already, unavailable.Count == 0 ? null : unavailable);
         if (outcome == "passed") return null;
-        if (outcome == "timed_out") return ToOutcome("p2p", r);
-        return new VerifyOutcome("p2p", 1, (long)r.Duration.TotalMilliseconds,
-            "These tests passed before this task and fail now:\n" + line + "\n" + r.Tail(2000));
+        if (outcome == "timed_out") return ToOutcome("p2p", timedOut!);
+        var text = new List<string>();
+        if (greenFailed) text.Add(line + "\n" + r!.Tail(2000));
+        text.AddRange(failedPerTest.Select(x => x.Text));
+        return new VerifyOutcome("p2p", 1, (long)(r?.Duration ?? results[0].Run.Duration).TotalMilliseconds,
+            "These tests passed before this task and fail now:\n" + string.Join("\n", text));
     }
 
     /// Exit code of each command on the integration branch, run once per command text (sha256) and read back from the ledger after that.
-    private async Task<Dictionary<string, int>> BaselinesAsync(string runId, string teamId, List<string> commands, GitWorkspace workspace, CancellationToken ct)
+    /// A red vitest command also records which tests were red (`failed_tests`), or why that could not be read (`per_test`).
+    private async Task<Dictionary<string, Baseline>> BaselinesAsync(string runId, string teamId, List<string> commands, GitWorkspace workspace, CancellationToken ct)
     {
-        var known = new Dictionary<string, int>();
+        var known = new Dictionary<string, Baseline>();
         await foreach (var e in ledger.ReadAsync(runId, ct))
             if (e is { Kind: LedgerKinds.Verify, Stage: "p2p_baseline", Payload: not null })
             {
                 using var doc = JsonDocument.Parse(e.Payload);
-                known[doc.RootElement.GetProperty("sha").GetString()!] = doc.RootElement.GetProperty("exit").GetInt32();
+                var root = doc.RootElement;
+                var failed = root.TryGetProperty("failed_tests", out var f) && f.ValueKind == JsonValueKind.Array ? f.EnumerateArray().Select(x => x.GetString()!).ToHashSet() : null;
+                var note = root.TryGetProperty("per_test", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+                known[root.GetProperty("sha").GetString()!] = new Baseline(root.GetProperty("exit").GetInt32(), failed, failed is null ? note ?? "recorded without per-test results: judged by exit code" : null);
             }
         var missing = commands.Where(c => !known.ContainsKey(Sha(c))).ToList();
         if (missing.Count > 0)
@@ -79,11 +103,13 @@ public sealed partial class VerifyRunner
             await using var sandbox = await sandboxes.ForTeamAsync($"{teamId}-p2p-baseline", checkout.Path, ct);
             foreach (var c in missing)
             {
-                var r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p baseline", () => sandbox.RunAsync(c, checkout.Path, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
+                var r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p baseline", () => sandbox.RunAsync(BaselineCommand(c), checkout.Path, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
                 var exit = r.TimedOut ? 124 : r.ExitCode;
-                known[Sha(c)] = exit;
+                var (failed, note) = ReadBaseline(c, checkout.Path, exit, r);
+                known[Sha(c)] = new Baseline(exit, failed, note);
                 await ledger.AppendAsync(new LedgerEvent(runId, "S2", "p2p_baseline", LedgerKinds.Verify, TeamId: teamId,
-                    Outcome: exit == 0 ? "recorded" : "baseline_red", Payload: JsonSerializer.Serialize(new { command = c, sha = Sha(c), exit })), ct);
+                    Outcome: exit == 0 ? "recorded" : "baseline_red",
+                    Payload: JsonSerializer.Serialize(new { command = c, sha = Sha(c), exit, failed_tests = failed?.Order().ToList(), per_test = note })), ct);
             }
         }
         return commands.ToDictionary(c => c, c => known[Sha(c)]);
@@ -93,7 +119,7 @@ public sealed partial class VerifyRunner
 
     /// The tests the task's change reaches: (affected, reason when it could not be had, extra commands to run). Never throws on a tool problem.
     private async Task<(AffectedTests? Affected, string? Reason, List<string> Commands)> AffectedAsync(
-        string runId, string teamId, GitWorkspace workspace, string worktree, HashSet<string> alreadyNamed, CancellationToken ct)
+        string runId, string teamId, GitWorkspace workspace, string worktree, HashSet<string> alreadyNamed, IReadOnlyList<string> skipTests, CancellationToken ct)
     {
         if (!P2pAffected) return (null, "FACTORY_P2P_AFFECTED=off", []);
         var changed = (await workspace.TaskPathsAsync(worktree, runId, ct)).Select(p => p.Replace('\\', '/')).ToList();
@@ -119,7 +145,7 @@ public sealed partial class VerifyRunner
         var packages = new List<Tuple<string, string>>();
         foreach (var p in files.Where(f => f == "package.json" || f.EndsWith("/package.json", StringComparison.Ordinal)))
             packages.Add(Tuple.Create(p, await File.ReadAllTextAsync(Path.Combine(worktree, p), ct)));
-        foreach (var (dir, relatedFiles, command) in Affected.vitestRelated(FList(packages), FList(changed)))
+        foreach (var (dir, relatedFiles, command) in Affected.vitestRelatedWith(FList(skipTests), FList(packages), FList(changed)))
         {
             vitest.AddRange(relatedFiles.Select(f => dir.Length == 0 ? f : $"{dir}/{f}"));
             commands.Add(command);
