@@ -45,11 +45,17 @@ type Core =
     /// Also with the bound pages whose approved placements are not in the repo today (page file -> placement ids), read by the caller.
     /// A page listed here must be written by at least one task. Null or empty leaves the page rule off.
     static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[], pagesMissing: System.Collections.Generic.IReadOnlyDictionary<string, string[]>) : PlanValidation =
+        Core.ValidatePlan(handover, planJson, knownRepos, pagesMissing, null, 0)
+
+    /// Also with the existing files at or near the file-size limit (path -> lines) and the limit: a task that writes one of them as an
+    /// exact path with no write path for a sibling beside it is refused, as a split would be. Null or limit 0 leaves the rule off.
+    static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[], pagesMissing: System.Collections.Generic.IReadOnlyDictionary<string, string[]>, nearLimit: System.Collections.Generic.IReadOnlyDictionary<string, int>, fileLimit: int) : PlanValidation =
+        let sizes = if isNull nearLimit then [] else nearLimit |> Seq.map (fun kv -> kv.Key, kv.Value) |> List.ofSeq
         let pages = if isNull pagesMissing then [] else pagesMissing |> Seq.map (fun kv -> kv.Key, List.ofArray kv.Value) |> List.ofSeq
         match Json.parsePlan planJson with
         | Error es -> PlanValidation(null, es |> List.map (fun e -> "Plan JSON: " + e) |> Array.ofList)
         | Ok plan ->
-            match PlanValidator.validateWithPages (List.ofArray knownRepos) pages handover plan with
+            match PlanValidator.validateWithFiles (List.ofArray knownRepos) pages sizes fileLimit handover plan with
             | Ok vp -> PlanValidation(vp, [||])
             | Error es -> PlanValidation(null, es |> List.map PlanError.describe |> Array.ofList)
 

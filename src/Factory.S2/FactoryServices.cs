@@ -239,6 +239,12 @@ public sealed class FactoryServices(
         return missing;
     }
 
+    /// Existing files at or near the file-size limit, for the plan check (null when the rule does not block).
+    public async Task<IReadOnlyDictionary<string, int>?> NearLimitFilesAsync(string runId, CancellationToken ct) =>
+        Settings.FileSizeRule.Mode == QualityMode.Block
+            ? await Quality.FileSizeGate.NearLimitAsync(RepoGits.Values.Append(Git), runId, Settings.BaseBranch, Settings.FileSizeRule.MaxLines, ct)
+            : null;
+
     /// The workspace a page file lives in: the repo of the element whose code areas cover it, else the repo named Ui (where the
     /// integrated page check reads it), else the primary repo.
     private GitWorkspace PageGit(Handover handover, string file) =>

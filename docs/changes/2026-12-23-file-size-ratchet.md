@@ -12,6 +12,10 @@ Date: 2026-12-23
 - The rule is pure code in Factory.Core (`FileSize`), with unit tests. The task loop's quality methods moved to `TaskLoop.Quality.cs` so `TeamRunner.cs` got smaller, not larger.
 - The UI registry no longer tells agents to build an overlay inside the page file: each overlay is its own component file beside the page and imported by it, unless the task writes do not cover a sibling.
 - The planner prompt prefers folder or stem globs for write paths so a split is allowed; the implementer prompt names the limit.
+- Plan check: a task that writes one exact-path file at 90% of the limit or more, with no write path for a new file beside it, is refused before any model call (`SplitHasNowhereToGo`), with the fix named: a folder or stem glob in the same code area. The write rules themselves are unchanged; the planner widens the path, not the gate.
+- A skipped folder or suffix name exempts only a file that was already there under that name at base. A new file, or one moved into `vendor/`, `fixtures/`, `generated/` and the like, is measured.
+- UI mutants are applied in the file that holds the element, following the page's relative imports, so a split page is mutated in its child files; the `ui_mutants` row lists the files covered, and a mutant whose element is in none of them says how many files were searched. How a page is split is not decided here.
+- Baseline and new line counts use one rule; tested with and without a trailing newline, CRLF, an empty file and exactly 1000 / 1001 lines.
 
 ## Why
 

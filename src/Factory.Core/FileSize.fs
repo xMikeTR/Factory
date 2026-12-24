@@ -35,17 +35,41 @@ module FileSize =
             let n = text |> Seq.sumBy (fun c -> if c = '\n' then 1 else 0)
             if text.EndsWith '\n' then n else n + 1
 
-    /// Hand-written source or test code in a language the gate covers. Not generated (the codegen
-    /// manifest paths come in as `generated`), not vendored, not built output, not a data fixture.
-    let isMeasured (generated: string list) (path: string) : bool =
+    /// The name alone says "not hand-written": a skipped folder (vendor, build output, fixtures) or a skipped suffix (.d.ts, .g.cs).
+    let private exemptByName (path: string) : bool =
         let p = path.Replace('\\', '/')
         let lower = p.ToLowerInvariant()
         let segments = p.Split('/') |> Array.toList
         let folders = if segments.IsEmpty then [] else List.take (segments.Length - 1) segments
-        covered |> List.exists lower.EndsWith
-        && not (skippedSuffixes |> List.exists lower.EndsWith)
-        && not (folders |> List.exists (fun f -> List.contains f skippedFolders))
+        (skippedSuffixes |> List.exists lower.EndsWith) || (folders |> List.exists (fun f -> List.contains f skippedFolders))
+
+    /// Code in a language the gate covers, not generated (the codegen manifest paths come in as `generated`).
+    let isCovered (generated: string list) (path: string) : bool =
+        let p = path.Replace('\\', '/')
+        covered |> List.exists (p.ToLowerInvariant().EndsWith)
         && not (generated |> List.exists (fun g -> g.Replace('\\', '/') = p))
+
+    /// Hand-written source or test code the brief should warn about: covered, not generated, and not exempt by name.
+    let isMeasured (generated: string list) (path: string) : bool =
+        isCovered generated path && not (exemptByName path)
+
+    /// What the gate measures for a file the task changed. `basePath` is where the file was at the baseline (its own
+    /// path, or the path it was renamed from), None when it is new. A name is only an exemption for a file that was
+    /// already there under an exempt name: a file the task creates, or moves into a folder called `vendor`, `fixtures`
+    /// or `generated` (or names `.d.ts`), is measured, so the name is no way round the limit.
+    let isMeasuredChange (generated: string list) (path: string) (basePath: string option) : bool =
+        isCovered generated path
+        && (not (exemptByName path) || (match basePath with Some b -> not (exemptByName b) | None -> true))
+
+    /// Where a sibling of `path` would be written: beside it in its folder, under a stem-glob name (`Foo*.cs`) or a free one.
+    let siblingProbes (path: string) : string list =
+        let p = path.Replace('\\', '/')
+        let i = p.LastIndexOf '/'
+        let dir = if i >= 0 then p.Substring(0, i + 1) else ""
+        let name = p.Substring(i + 1)
+        let dot = name.LastIndexOf '.'
+        let stem, ext = if dot > 0 then name.Substring(0, dot), name.Substring dot else name, ""
+        [ dir + "split-part" + ext; dir + stem + "Part" + ext ]
 
     /// The ratchet. At or under the limit is always fine. Over it: a new file or a file that was under
     /// the limit fails; a file already over it may stay the same size or shrink.

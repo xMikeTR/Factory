@@ -68,6 +68,9 @@ type PlanError =
     | NoUnit of TaskId
     /// A bound page has approved placements that are not in the repo today, and no task writes the page file: nothing could add them.
     | PageNotWritten of file: string * placements: string list
+    /// A task writes one exact file that is at or near the file-size limit and no write path covers a sibling file beside it, so a
+    /// split (the only way to stay under the limit) would be refused. Widen the writes to a folder or stem glob inside the code area.
+    | SplitHasNowhereToGo of TaskId * file: string * lines: int * limit: int
 
 [<RequireQualifiedAccess>]
 module PlanError =
@@ -85,6 +88,8 @@ module PlanError =
         | PageNotWritten(f, ps) ->
             let names = String.Join(", ", ps)
             $"The page '{f}' has approved placements that are not in the repo yet ({names}), and no task writes it. Add a task that writes '{f}' and builds every one of them; tasks that only build data or components the page uses do not deliver the page. That task must depend on those tasks so it runs last."
+        | SplitHasNowhereToGo(t, f, n, limit) ->
+            $"Task {t.Value} writes '{f}' ({n} lines, limit {limit}) as one exact path, and none of its write paths covers a new file beside it. The file may not grow past the limit, so the task has to put new code in a new file: make the path a folder or stem glob inside the same code area (for example 'folder/**' or 'folder/Stem*.ext'), or add the sibling file's path."
         | NoUnit t -> $"Task {t.Value} belongs to no unit of this change: none of the units touches, names or has in scope any of its elements. Link the task to the elements of one unit."
         | UnknownDependency(t, d) -> $"Task {t.Value} depends on {d.Value}, which does not exist."
         | DependencyCycle ids -> "Tasks depend on each other in a cycle: " + String.Join(" -> ", ids |> List.map (fun (TaskId v) -> v))
@@ -348,10 +353,23 @@ module PlanValidator =
         [ for file, ids in pagesMissing do
               if not ids.IsEmpty && PageWriters.answerers plan.Tasks file |> List.isEmpty then PageNotWritten(file, ids) ]
 
+    /// A task's exact-path file that is at or near the file-size limit, with no write path of the same kind (writes or testWrites)
+    /// that covers a sibling beside it. `sizes` is (path, lines) of existing files near or over the limit; empty or limit 0 is off.
+    let private splitErrors (sizes: (string * int) list) (limit: int) (plan: Plan) =
+        let sizeOf = dict (sizes |> List.map (fun (p, n) -> p.Replace('\\', '/'), n))
+        [ if limit > 0 && not sizes.IsEmpty then
+              for t in plan.Tasks do
+                  for group in [ t.Writes; t.TestWrites ] do
+                      for w in group do
+                          if PathPattern.isExact w && sizeOf.ContainsKey(w.Value.Replace('\\', '/')) && sizeOf[w.Value.Replace('\\', '/')] * 10 >= limit * 9 then
+                              let probes = FileSize.siblingProbes w.Value
+                              if not (group |> List.exists (fun g -> probes |> List.exists (PathPattern.matches g))) then
+                                  SplitHasNowhereToGo(t.Id, w.Value, sizeOf[w.Value.Replace('\\', '/')], limit) ]
+
     /// `knownRepos` is the repo names the run was given (--repo Name=path). Empty means "not checked": a single-repo run.
     /// `pagesMissing` is (page file, approved placement ids that are not in the repo today) for each bound page: the caller reads
     /// the repo, this stays pure. A page with missing placements must be written by at least one task.
-    let validateWithPages (knownRepos: string list) (pagesMissing: (string * string list) list) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
+    let validateWithFiles (knownRepos: string list) (pagesMissing: (string * string list) list) (sizes: (string * int) list) (limit: int) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
         match Units.apply handover plan with
         | Error unclaimed -> Error(unclaimed |> List.map NoUnit)
         | Ok plan ->
@@ -359,9 +377,12 @@ module PlanValidator =
             let decisions = handover.Decisions |> List.map (fun d -> d.Id, d) |> Map.ofList
             let taskIds = plan.Tasks |> List.map (fun t -> t.Id) |> Set.ofList
 
-            match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan @ pageErrors pagesMissing plan with
+            match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan @ pageErrors pagesMissing plan @ splitErrors sizes limit plan with
             | [] -> Ok(ValidatedPlan(plan, handover))
             | errors -> Error errors
+
+    let validateWithPages (knownRepos: string list) (pagesMissing: (string * string list) list) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
+        validateWithFiles knownRepos pagesMissing [] 0 handover plan
 
     let validateWithRepos (knownRepos: string list) (handover: Handover) (plan: Plan) : Result<ValidatedPlan, PlanError list> =
         validateWithPages knownRepos [] handover plan

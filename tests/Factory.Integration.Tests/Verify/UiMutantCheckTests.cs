@@ -53,6 +53,29 @@ public sealed class UiMutantCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task A_split_page_is_mutated_in_its_child_file_and_the_row_names_the_files_it_covered()
+    {
+        var s = await SeedAsync();
+        var page = Path.Combine(s.Integration, "src", "BordereauxList.tsx");
+        var original = await File.ReadAllTextAsync(page);
+        await File.WriteAllTextAsync(Path.Combine(s.Integration, "src", "Child.tsx"), original);
+        await File.WriteAllTextAsync(page, "import { Child } from './Child';\nexport const BordereauxList = () => <Child />;\n");
+        await ProcessRunner.RunAsync("git", ["add", "-A"], s.Integration, TimeSpan.FromSeconds(30));
+        await ProcessRunner.RunAsync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "split"], s.Integration, TimeSpan.FromSeconds(30));
+        var ledger = new MemoryLedger();
+
+        var result = await new UiMutantCheck(ledger, new LocalSandboxFactory(), "x", 40).RunAsync("r1", s.Handover, s.Handover.DesignTokens, s.Git, TimeSpan.FromMinutes(1), default);
+
+        // Without the image nothing runs, but no mutant is skipped as "not in the page": each was found in the child.
+        Assert.DoesNotContain(result["bordereaux"], r => r.Status == "skipped" && r.Reason!.Contains("placement not found"));
+        Assert.All(result["bordereaux"], r => Assert.Equal("could_not_run", r.Status));
+        var row = Assert.Single(ledger.Events, e => e.Stage == "ui_mutants" && e.Outcome == "could_not_run");
+        var files = Payload(row).GetProperty("files").EnumerateArray().Select(f => f.GetString()).ToList();
+        Assert.Equal("src/BordereauxList.tsx", files[0]);
+        Assert.Contains("src/Child.tsx", files);
+    }
+
+    [Fact]
     public async Task The_cap_cuts_in_generate_order_and_the_cut_is_logged()
     {
         var s = await SeedAsync();
