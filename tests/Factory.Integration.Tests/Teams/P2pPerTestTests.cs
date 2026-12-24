@@ -167,7 +167,7 @@ public sealed class P2pPerTestTests
 
         Assert.Equal(TeamStatus.Passed, result.Status);
         var row = Assert.Single(h.Rows(LedgerKinds.Verify), e => e.Stage == "p2p");
-        Assert.Equal("passed", row.Outcome);
+        Assert.Equal("unproven", row.Outcome); // only unproven results: recorded as such, never as passed
         Assert.Contains("unproven", row.Payload);
         Assert.Contains("no per-test report", row.Payload);
     }

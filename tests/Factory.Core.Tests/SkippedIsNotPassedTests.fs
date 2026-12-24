@@ -24,4 +24,14 @@ let tests: (string * (unit -> unit)) list =
           | Ok r ->
               equal 1 r.Passed.Count "passed"
               equal 1 r.Failed.Count "failed"
-          | Error e -> raise (AssertFailed e) ]
+          | Error e -> raise (AssertFailed e)
+
+      "p2p outcome: a row whose only results are unproven is unproven, never passed", fun () ->
+          equal "unproven" (P2pOutcome.decide false 0 false [ "unproven" ]) "all unproven"
+          equal "unproven" (P2pOutcome.decide false 0 false [ "unproven"; "unproven" ]) "all unproven, two"
+          equal "passed" (P2pOutcome.decide false 0 false [ "unproven"; "passed" ]) "a real pass in the mix"
+          equal "passed" (P2pOutcome.decide false 1 false [ "unproven" ]) "a green command passed"
+          equal "passed" (P2pOutcome.decide false 0 false []) "nothing ran"
+          equal "failed" (P2pOutcome.decide false 0 false [ "unproven"; "failed" ]) "a failure wins"
+          equal "failed" (P2pOutcome.decide false 1 true [ "unproven" ]) "green failed"
+          equal "timed_out" (P2pOutcome.decide true 0 false [ "unproven" ]) "timeout wins" ]

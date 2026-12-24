@@ -20,3 +20,13 @@ module TestCounts =
             match counts with
             | Some c when provedNothing c -> "unproven"
             | _ -> "passed"
+
+/// The outcome recorded for a p2p row. A row whose only results are `unproven` (each red command could not be told from a regression)
+/// proved nothing: it is `unproven`, not `passed`. It still never blocks. Any command that passed, or a per-test result that passed, keeps `passed`.
+[<RequireQualifiedAccess>]
+module P2pOutcome =
+    let decide (timedOut: bool) (greenCommands: int) (greenFailed: bool) (perTest: string list) : string =
+        if timedOut then "timed_out"
+        elif greenFailed || List.contains "failed" perTest then "failed"
+        elif greenCommands = 0 && not perTest.IsEmpty && perTest |> List.forall (fun o -> o = "unproven") then "unproven"
+        else "passed"
