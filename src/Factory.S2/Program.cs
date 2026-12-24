@@ -117,6 +117,7 @@ try
             };
             var runId = opts.GetValueOrDefault("run-id") ?? (repairOf is null ? $"{DateTime.UtcNow:yyyyMMdd-HHmmss}" : $"{repairOf}-r1");
             Directory.CreateDirectory(settings.StateDir);
+            using var alive = RunLiveness.Hold(settings.RunDir(runId)); // a newer run for the same change checks this before it takes the branch
             if (settings.Repos is { Count: > 1 } named)
             {
                 Directory.CreateDirectory(settings.RunDir(runId));

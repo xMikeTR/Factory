@@ -63,18 +63,87 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     public string IntegrationPath(string runId) => Path.Combine(RunRoot(runId), "integration");
     public string TeamPath(string runId, string teamId) => Path.Combine(RunRoot(runId), teamId);
 
+    /// A change's branch (`change/<name>`) is one branch for every run of that change, so a new run id continues it, but git allows a branch in
+    /// one worktree only. The older run's integration worktree is then detached where it stands: same commit, same files, nothing deleted or
+    /// reset, uncommitted work stays in its folder. A run that is still alive is never touched (see RunLiveness), and neither is a checkout
+    /// that is not a Factory run folder. The detached run cannot be resumed (two runs cannot both move the branch): it says so and names its successor.
     public async Task<string> EnsureIntegrationAsync(string runId, string baseBranch, CancellationToken ct)
     {
         var path = IntegrationPath(runId);
-        if (Directory.Exists(path)) return path;
+        if (Directory.Exists(path)) return await ResumeIntegrationAsync(runId, path, ct);
         await using var _ = await WorktreeGate.EnterAsync(repoPath, ct);
         if (Directory.Exists(path)) return path; // another caller made it while this one waited
         var branch = IntegrationBranch(runId);
         if (await BranchExistsAsync(branch, ct))
+        {
+            await FreeBranchAsync(runId, branch, baseBranch, ct);
             await GitAsync(repoPath, ct, "worktree", "add", path, branch);
+        }
         else
             await GitAsync(repoPath, ct, "worktree", "add", "-b", branch, path, baseBranch);
         return path;
+    }
+
+    private async Task<string> ResumeIntegrationAsync(string runId, string path, CancellationToken ct)
+    {
+        if ((await GitAsync(path, ct, check: false, "symbolic-ref", "-q", "HEAD")).Succeeded) return path;
+        var branch = IntegrationBranch(runId);
+        var successor = (await BranchHolderAsync(branch, ct)) is { } holder ? RunOfIntegration(holder) : null;
+        var loose = (await ChangedPathsAsync(path, ct)).Take(5).ToList();
+        throw new Factory.Core.FactoryRejectedException($"run {runId} cannot be resumed: a newer run took over the branch {branch}",
+        [
+            $"only one run can move {branch}, and its commits are all still on it; run {runId}'s folder {path} is kept as it was",
+            .. loose.Count > 0 ? [$"files not committed in that folder (kept there): {string.Join(", ", loose)}"] : Array.Empty<string>(),
+            successor is { } next ? $"continue with run {next}: re-run with --run-id {next}" : $"continue with the newer run (re-run it with its own --run-id), or start again with a new run id",
+        ]);
+    }
+
+    /// Makes `branch` free to check out in a new worktree: reads which worktree holds it (inside the worktree gate) and, when that is an older,
+    /// not-running Factory run, detaches it. Throws, changing nothing, when the holder is alive, is not a Factory run folder, or cannot be detached.
+    private async Task FreeBranchAsync(string runId, string branch, string baseBranch, CancellationToken ct)
+    {
+        var holder = await BranchHolderAsync(branch, ct);
+        if (holder is { } h && !Directory.Exists(h))
+        {
+            await GitAsync(repoPath, ct, "worktree", "prune"); // a run folder deleted by hand: git still lists it
+            holder = await BranchHolderAsync(branch, ct);
+        }
+        if (holder is not { } held) return;
+        var other = RunOfIntegration(held);
+        if (other is null || other == runId)
+            throw new Factory.Core.FactoryRejectedException($"cannot start run {runId}: the branch {branch} is already checked out in {held}",
+                ["that folder is not one of this run's Factory folders, so the Factory leaves it alone",
+                 $"switch that folder to another branch (for example git switch {baseBranch}), or remove it with git worktree remove, then start again"]);
+        if (RunLiveness.IsAlive(Path.Combine(stateDir, "runs", other)))
+            throw new Factory.Core.FactoryRejectedException($"cannot start run {runId}: run {other} is still running and has the branch {branch} checked out",
+                [$"wait for run {other} to finish, or stop it (Ctrl+C in its terminal), then start again with a new run id"]);
+        var detach = await GitAsync(held, ct, check: false, "checkout", "--detach");
+        if (!detach.Succeeded)
+            throw new Factory.Core.FactoryRejectedException($"cannot start run {runId}: the branch {branch} is held by the earlier run {other} and could not be released",
+                [$"git said: {detach.Tail()}", $"nothing was changed; fix or commit the work in {held}, then start again with a new run id"]);
+    }
+
+    /// The worktree that has `branch` checked out, if any.
+    private async Task<string?> BranchHolderAsync(string branch, CancellationToken ct)
+    {
+        var listed = await GitAsync(repoPath, ct, "worktree", "list", "--porcelain");
+        string? current = null;
+        foreach (var line in listed.Output.Split('\n'))
+        {
+            if (line.StartsWith("worktree ", StringComparison.Ordinal)) current = line["worktree ".Length..].TrimEnd('\r');
+            else if (current is not null && line.TrimEnd('\r') == $"branch refs/heads/{branch}") return current;
+        }
+        return null;
+    }
+
+    /// The run whose integration worktree this is, or null for any other folder.
+    private string? RunOfIntegration(string worktreePath)
+    {
+        var root = Path.GetFullPath(Path.Combine(stateDir, "worktrees")) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(worktreePath);
+        if (!full.StartsWith(root, PathComparison)) return null;
+        var run = full[root.Length..].Split(Path.DirectorySeparatorChar)[0];
+        return run.Length > 0 && string.Equals(full, IntegrationPath(run), PathComparison) ? run : null;
     }
 
     public async Task<string> EnsureTeamAsync(string runId, string teamId, CancellationToken ct)

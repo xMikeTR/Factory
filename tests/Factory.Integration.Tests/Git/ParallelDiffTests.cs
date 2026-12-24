@@ -54,7 +54,7 @@ public class ParallelDiffTests
         Assert.Equal(indexBefore, await File.ReadAllBytesAsync(index));
         Assert.Equal(listBefore, (await h.GitIn(wt, "ls-files", "-s")).Output);
         Assert.False(File.Exists(index + ".lock"));
-        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(index)!, "index*").Where(f => f != index));
+        Assert.Equal([index], Directory.GetFiles(Path.GetDirectoryName(index)!, "index*"));
     }
 
     [Fact]
