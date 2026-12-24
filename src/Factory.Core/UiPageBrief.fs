@@ -10,17 +10,20 @@ open System.Text.Json
 [<RequireQualifiedAccess>]
 module UiPageBrief =
 
-    /// True when the popup's spec says `host.mode` is `modal`.
-    let isModal (popup: UiScreen) : bool =
+    /// The popup's `host.mode` (`modal` or `anchored`) from its spec; None when the spec has none (an old handover) or another value.
+    let hostMode (popup: UiScreen) : string option =
         try
             use d = JsonDocument.Parse popup.Spec.Text
             match d.RootElement.TryGetProperty "host" with
             | true, h when h.ValueKind = JsonValueKind.Object ->
                 match h.TryGetProperty "mode" with
-                | true, m -> m.ValueKind = JsonValueKind.String && m.GetString() = "modal"
-                | _ -> false
-            | _ -> false
-        with :? JsonException -> false
+                | true, m when m.ValueKind = JsonValueKind.String && (m.GetString() = "modal" || m.GetString() = "anchored") -> Some(m.GetString())
+                | _ -> None
+            | _ -> None
+        with :? JsonException -> None
+
+    /// True when the popup's spec says `host.mode` is `modal`.
+    let isModal (popup: UiScreen) : bool = hostMode popup = Some "modal"
 
     let private stem (pattern: string) =
         let name = pattern.Replace('\\', '/').Split('/') |> Array.last
@@ -59,6 +62,16 @@ module UiPageBrief =
             let ms = String.Join(", ", cs |> List.map (fun c -> $"`{manifestPath c}`"))
             $"- Popup `{popup.Screen}` is modal. The pack provides the modal behaviour: use the component described by {ms} as its manifest says (import, props), rather than hand-writing a backdrop or overlay."
 
+    /// What the popup's own task is told about the role of its outermost element. The approved outline shows the contents only, so without
+    /// this an agent following it leaves the role out and the page walk (which finds a popup by role) fails later in the page's task.
+    let private roleLine (popup: UiScreen) =
+        match hostMode popup with
+        | Some mode ->
+            let roles = if mode = "modal" then UiBrief.modalRoles else UiBrief.anchoredRoles
+            let backdrop = if mode = "modal" then ", also when the backdrop is left out" else ""
+            Some $"- Popup `{popup.Screen}` ({mode}): its outermost element must carry {roles}. The approved outline shows the popup's contents only, so this role on the wrapper is required and is not a deviation from it{backdrop}. If the wrapper comes from a pack component or template layout that already provides the role, use that and do not add a second one."
+        | None -> None
+
     /// The block for a task that writes a page (`pages`) or builds popups (`popups`); None when it does neither.
     /// A page's modal popups are told to its writer too, so the page does not wrap them in a backdrop of its own.
     let section (all: UiScreen list) (pages: UiScreen list) (popups: UiScreen list) : string option =
@@ -71,4 +84,8 @@ module UiPageBrief =
             if not modal.IsEmpty then
                 sb.AppendLine().AppendLine("Modal popups:") |> ignore
                 for p in modal do sb.AppendLine(modalLine p : string) |> ignore
+            let roles = popups |> List.choose roleLine
+            if not roles.IsEmpty then
+                sb.AppendLine().AppendLine("Popup roles (the page's tests find a popup by its role):") |> ignore
+                for l in roles do sb.AppendLine l |> ignore
             Some(sb.ToString())

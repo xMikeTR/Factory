@@ -80,6 +80,32 @@ let tests : (string * (unit -> unit)) list =
           equal [ "confirm" ] (UiPageBrief.popupsBuiltBy [ host; p ] [ "ConfirmDialog" ] [] |> List.map (fun s -> s.Screen)) "by element"
           equal [ "confirm" ] (UiPageBrief.popupsBuiltBy [ host; p ] [] [ "src/dialogs/ConfirmDialog.tsx" ] |> List.map (fun s -> s.Screen)) "by file"
           equal [] (UiPageBrief.popupsBuiltBy [ host; p ] [ "Other" ] [ "src/OrdersPage.tsx" ]) "not this task's"
+      "popup brief: a modal popup built by its own task is told the dialog role, also without a backdrop, and that the outline is contents only", fun () ->
+          let p = popup "invoice-delete" "DeleteInvoiceConfirm" """{"host":{"mode":"modal"}}""" "{}" []
+          let s = (sectionOf [] [ p ] [ p ]).Value
+          check (s.Contains "Popup `invoice-delete` (modal): its outermost element must carry `role=\"dialog\"` with `aria-modal=\"true\"`") s
+          check (s.Contains "shows the popup's contents only, so this role on the wrapper is required and is not a deviation from it, also when the backdrop is left out") s
+          check (s.Contains "do not add a second one") s
+          check (s.Contains "leave the backdrop out") "the no-provider line stays"
+          let withProvider = popup "invoice-delete" "DeleteInvoiceConfirm" """{"host":{"mode":"modal"}}""" "{}" [ text "Dialog" ]
+          let s2 = (sectionOf [] [ withProvider ] [ withProvider ]).Value
+          check (s2.Contains "must carry `role=\"dialog\"`") s2
+          check (s2.Contains "rather than hand-writing a backdrop") s2
+      "popup brief: an anchored popup built by its own task is told menu, listbox or dialog", fun () ->
+          let p = popup "status-menu" "StatusMenu" """{"host":{"mode":"anchored"}}""" "{}" []
+          let s = (sectionOf [] [ p ] [ p ]).Value
+          check (s.Contains "Popup `status-menu` (anchored): its outermost element must carry `role=\"menu\"`, or `listbox` or `dialog`.") s
+          check (not (s.Contains "aria-modal")) "no modal wording"
+      "popup brief: the role wording is the one the page's overlay rules use", fun () ->
+          let rules = UiBrief.overlayRules [ "status-menu" ]
+          check (rules.Contains UiBrief.modalRoles) "modal"
+          check (rules.Contains UiBrief.anchoredRoles) "anchored"
+      "popup brief: a popup without a mode and the page's writer get no role line", fun () ->
+          let p = popup "invoice-delete" "DeleteInvoiceConfirm" "{}" "{}" []
+          check (not ((sectionOf [] [ p ] [ p ]).Value.Contains "Popup roles")) "no mode"
+          let m = popup "invoice-delete" "DeleteInvoiceConfirm" """{"host":{"mode":"modal"}}""" "{}" []
+          let host = page [ "invoice-delete" ]
+          check (not ((sectionOf [ host ] [] [ host; m ]).Value.Contains "Popup roles")) "page writer"
       "task state: a passed task sent back becomes ready for the implementer with fresh progress", fun () ->
           match TaskState.replay limits (passedEvents @ [ Reopened "the page found inline-style in your file" ]) with
           | Ok(Ready(p, Implementer r)) ->
