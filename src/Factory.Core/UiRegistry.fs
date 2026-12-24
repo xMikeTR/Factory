@@ -234,6 +234,11 @@ module UiBrief =
 
     let private fileName (p: string) = p.Replace('\\', '/').Split('/') |> Array.last
 
+    /// The roles an overlay's outermost element needs, by mode. One wording, shared by the page's rules below and by the brief of the task
+    /// that builds the popup (`UiPageBrief`); the page walk finds a popup by these roles (`popupSelector` of the generated path test).
+    let modalRoles = "`role=\"dialog\"` with `aria-modal=\"true\"`"
+    let anchoredRoles = "`role=\"menu\"`, or `listbox` or `dialog`"
+
     /// What the implementer must do for a page that hosts new-style overlays (designc docs/ui-state-graph.md "Overlays"). The Factory's generated
     /// path tests check each of these (`UiOverlayPathTest`): the rules here and the checks there are the same list.
     let overlayRules (overlays: string list) : string =
@@ -243,8 +248,8 @@ module UiBrief =
             "- Render each overlay from the `overlay` region: when the machine is in `overlay.<overlay screen>/<state>`, show that overlay (its spec's slots and states) over the page; when it is in `overlay.closed`, show none. Overlay events are named `<overlay screen>/<EVENT>`; opening from the page is the placement's click event."
             "- Enforce `from`: an event in `machine.states.overlay.states.closed.meta.events[KEY].from` (when it lists page states) opens the overlay ONLY in those page states. Plain JSON cannot guard it, so do not send the event, or do not show the control, in any other page state."
             "- Escape and a click outside change nothing and have no transition in the spec: the machine below has one added event, `DISMISS`, on every overlay state (to `closed`). Send it for Escape and for a click outside; the spec's own Cancel is its own event."
-            "- A `modal` overlay (`meta.mode`) renders `role=\"dialog\"` with `aria-modal=\"true\"`, moves focus inside it when it opens and keeps focus inside (Tab and Shift+Tab wrap), makes the page behind inert, and closes on Escape and on Cancel, both without changing anything."
-            "- An `anchored` overlay renders a popup under its anchor (`role=\"menu\"`, or `listbox` or `dialog`); a click outside it closes it without changing anything."
+            $"- A `modal` overlay (`meta.mode`) renders {modalRoles}, moves focus inside it when it opens and keeps focus inside (Tab and Shift+Tab wrap), makes the page behind inert, and closes on Escape and on Cancel, both without changing anything."
+            $"- An `anchored` overlay renders a popup under its anchor ({anchoredRoles}); a click outside it closes it without changing anything."
             "- A page state with `meta.unsaved: true` registers a `beforeunload` handler while the page is in it (call `event.preventDefault()` and set `event.returnValue`), and removes it when the page leaves that state. A page state that is not unsaved must not warn."
             "- An overlay transition with `sends` makes the page handle that event (the page's transitions on it are already in the machine); `closes: true` closes the overlay after it. Only a transition that commits (the page state's pending request, e.g. Save) sends a write request: staging, Apply, Cancel and Revert change the machine's state and what is shown, and never call the API."
             "- The overlay screens' own specs (below) are components the page renders. They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either. They are not pages: do not give them a route or a machine of their own, and the page still owns the one machine and `useMachine`."

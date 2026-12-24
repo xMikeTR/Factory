@@ -31,8 +31,50 @@ public static class UiPopupFiles
             var hosts = handover.Ui.Where(s => s.Overlays.Contains(popup.Screen));
             var manifests = UiPageStatic.Manifests(popup).Concat(hosts.SelectMany(UiPageStatic.Manifests)).Distinct().ToList();
             result.AddRange(UiPageFindings.OfFile(path, code, manifests).Select(f => ((UiScreen?)null, f)));
+            if (MissingRole(popup, path, code) is { } missing) result.Add(((UiScreen?)null, missing));
         }
         return result;
+    }
+
+    /// The popup's outermost element needs a role from its mode (`UiBrief.modalRoles` / `anchoredRoles`), or the page walk finds no popup.
+    /// Judged only on the popup's own component file, and only when the element that component returns is clearly a plain lowercase HTML tag
+    /// (a native `<dialog>` included: the walk selects `[role=dialog]`) with no spread, and the file sets no `role` anywhere. Anything else
+    /// (a component or fragment as root, a ternary, a helper file, a spec without `host.mode`) stays silent: the role may come from elsewhere.
+    public static PageFinding? MissingRole(UiScreen popup, string path, string code)
+    {
+        var mode = UiPageBrief.hostMode(popup);
+        if (mode is null || PlainRootTag(popup.Component, code) is not { } tag) return null;
+        if (Regex.IsMatch(code, @"\brole\s*[=:]")) return null;
+        var need = mode.Value == "modal" ? "role=\"dialog\" with aria-modal=\"true\"" : "role=\"menu\", \"listbox\" or \"dialog\"";
+        return new PageFinding("popup-role",
+            $"popup '{popup.Screen}' ({mode.Value}) has no {need} on its outermost element (<{tag}>), so the page walk cannot find it; add the role to the wrapper (the approved outline shows the contents only)", path, null);
+    }
+
+    /// The tag of the element the component `name` returns, when it is a lowercase HTML tag without a spread; null when unsure. Only a
+    /// `return <` or `=> <` outside any call's parentheses and at most one brace deep counts, so a mapped inner callback is never the root.
+    private static string? PlainRootTag(string name, string code)
+    {
+        var decl = Regex.Match(code, @"\b(?:function|const|let|class)\s+" + Regex.Escape(name) + @"\b");
+        if (!decl.Success) return null;
+        int paren = 0, brace = 0;
+        for (var i = decl.Index + decl.Length; i < code.Length; i++)
+        {
+            var c = code[i];
+            if (c is '"' or '\'' or '`') { i = code.IndexOf(c, i + 1); if (i < 0) return null; continue; }
+            if (c == '(') paren++; else if (c == ')') paren--; else if (c == '{') brace++; else if (c == '}') brace--;
+            if (paren != 0 || brace > 1 || (c == 'r' && i > 0 && (char.IsLetterOrDigit(code[i - 1]) || code[i - 1] == '_'))) continue;
+            var m = Regex.Match(code.Substring(i), @"^(?:return|=>)\s*\(?\s*<([A-Za-z][\w.]*)?");
+            if (!m.Success) continue;
+            var tag = m.Groups[1].Value;
+            if (!Regex.IsMatch(tag, "^[a-z][a-z0-9]*$")) return null;
+            int j = i + m.Length, depth = 0;
+            for (; j < code.Length && !(code[j] == '>' && depth == 0); j++)
+            {
+                if (code[j] == '{') depth++; else if (code[j] == '}') depth--;
+            }
+            return code.Substring(i + m.Length, Math.Max(0, j - i - m.Length)).Contains("...") ? null : tag;
+        }
+        return null;
     }
 
     private static bool IsPopupFile(UiScreen popup, string path, string code) =>
