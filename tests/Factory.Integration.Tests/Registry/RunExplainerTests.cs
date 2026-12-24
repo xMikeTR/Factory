@@ -524,6 +524,68 @@ public class RunExplainerTests
         Assert.Contains("no ledger rows for run nope", missing.Err);
     }
 
+    // ---- parked only for a person ----
+
+    private static LedgerEvent MergeRow(int s, string outcome, string payload) => At(s, new(Run, "S2", "merge", LedgerKinds.Merge, Outcome: outcome, Payload: payload));
+
+    [Fact]
+    public void A_run_parked_for_the_merge_answer_is_waiting_not_failed()
+    {
+        var rows = new List<LedgerEvent>
+        {
+            Started(0), MergeRow(1, WaitAdvice.MergeOutcome, """{"url":"https://example.test/o/r/pull/7","head":"abc1234"}"""),
+            Ended(2, "parked", WaitAdvice.MergeMessage("https://example.test/o/r/pull/7", "re-run with --run-id " + Run)),
+        };
+        var e = RunExplainer.Explain(rows);
+        Assert.Equal("awaiting_merge", e.Cause);
+        Assert.Contains("Not a failure", e.Summary);
+        Assert.Contains("pull request: https://example.test/o/r/pull/7", e.Evidence);
+        Assert.Contains(WaitAdvice.MergeNext("re-run with --run-id " + Run), e.Next);
+    }
+
+    [Fact]
+    public void A_run_parked_for_pr_approval_is_waiting_not_failed()
+    {
+        var rows = new List<LedgerEvent> { Started(0), Ended(1, "parked", "awaiting_approval https://example.test/o/r/pull/7 (2 more /approve from ana, bo). Comment on the PR: /approve abc1234 <reason>") };
+        var e = RunExplainer.Explain(rows);
+        Assert.Equal("awaiting_approval", e.Cause);
+        Assert.Contains("Not a failure", e.Summary);
+        Assert.Contains("--run-id " + Run, e.Next.Single());
+        Assert.Contains(e.Evidence, x => x.Contains("/approve abc1234"));
+    }
+
+    [Fact]
+    public void A_run_parked_for_a_manual_check_names_the_verify_command()
+    {
+        var rows = new List<LedgerEvent>
+        {
+            Started(0),
+            Ended(1, "parked", "waiting on a manual check: T-002: print preview (open it and look)\nRecord it with: factory-s2 verify --repo /x/y --run-id " + Run + " --check \"T-002: print preview\" --by <you>, then run again"),
+        };
+        var e = RunExplainer.Explain(rows);
+        Assert.Equal("awaiting_manual_check", e.Cause);
+        Assert.Contains("Not a failure", e.Summary);
+        Assert.Contains("waiting on: T-002: print preview", e.Evidence);
+        Assert.Contains(e.Next, n => n.Contains("factory-s2 verify --run-id " + Run + " --check \"T-002: print preview\" --by <you>"));
+        Assert.DoesNotContain(e.Next, n => n.Contains("/x/y"));
+    }
+
+    [Fact]
+    public void A_run_that_waited_and_then_ended_another_way_is_not_explained_as_waiting()
+    {
+        var rows = new List<LedgerEvent>
+        {
+            Started(0), MergeRow(1, WaitAdvice.MergeOutcome, """{"url":"u","head":"h"}"""), Ended(2, "parked", WaitAdvice.MergeMessage("u", "x")),
+            Started(3), Ended(4, "merged", "u"),
+        };
+        Assert.Equal("none", RunExplainer.Explain(rows).Cause);
+        rows.RemoveAt(4);
+        rows.Add(Ended(4, "error", "something odd happened"));
+        Assert.Equal("unknown", RunExplainer.Explain(rows).Cause);
+        rows.RemoveAt(4);
+        Assert.Equal("in_progress", RunExplainer.Explain(rows).Cause);
+    }
+
     [Theory]
     [InlineData("failed", true)]
     [InlineData("parked", true)]
