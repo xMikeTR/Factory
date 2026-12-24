@@ -91,6 +91,9 @@ public static class RunExplainer
                 [$"after the limit resets, resume the same run: {ResumeCommand.Line(rows, runId)}"]);
         }
 
+        // Parked only because a person has to act: not a failure. Decided by the end row's own text, so a run that waited and then went on is explained by how it ended.
+        if (status == "parked" && Waiting(rows, runId, detail) is { } wait) return wait;
+
         // Git's own message when two worktrees were added at once in one repository (Factory now serialises them; a run from an older build can still end this way).
         if (detail is not null && detail.Contains("failed to read", StringComparison.Ordinal) && detail.Contains("worktrees/", StringComparison.Ordinal))
         {
@@ -228,6 +231,31 @@ public static class RunExplainer
         if (rows.LastOrDefault(r => r.Kind == LedgerKinds.UnitGate && r.Outcome == "failed") is { } gate && Text(Doc(gate.Payload), "failure") is { } failure) ev.Add("unit gate: " + Clean(failure, 300));
         ev.AddRange(LastRows(rows));
         return ("unknown", "unknown", $"Cause not recognised (the run ended {status}).", ev, ["read the evidence and the raw ledger rows for this run"]);
+    }
+
+    /// The three parks that wait for a person (merge answer with no terminal, PR approval, manual check). Null when the end row is none of them.
+    private static (string, string, string, List<string>, List<string>)? Waiting(IReadOnlyList<LedgerEvent> rows, string runId, string? detail)
+    {
+        if (detail is null) return null;
+        var resume = ResumeCommand.Line(rows, runId);
+        if (detail.StartsWith(WaitAdvice.MergeOutcome, StringComparison.Ordinal))
+        {
+            var url = rows.LastOrDefault(r => r.Kind == LedgerKinds.Merge && r.Outcome == WaitAdvice.MergeOutcome) is { } m ? Text(Doc(m.Payload), "url") : null;
+            return ("awaiting_merge", "unknown", "Not a failure: the build is finished and every check passed. It is waiting for a person to answer the merge question, and this run had no terminal to ask on. Nothing was merged.",
+                [url is null ? "the merge answer is missing" : "pull request: " + url], [WaitAdvice.MergeNext(resume)]);
+        }
+        if (detail.StartsWith(WaitAdvice.ApprovalOutcome + " ", StringComparison.Ordinal))
+            return ("awaiting_approval", "unknown", "Not a failure: the build is finished and passed. The run is waiting for a person to approve the pull request before it merges. Nothing was merged.",
+                [Clean(detail, 300)], [$"approve the pull request as the evidence says, then resume the same run: {resume}"]);
+        if (detail.StartsWith(WaitAdvice.ManualPrefix, StringComparison.Ordinal))
+        {
+            var checks = detail.Split('\n').Where(l => l.StartsWith(WaitAdvice.ManualPrefix, StringComparison.Ordinal))
+                .Select(l => l[WaitAdvice.ManualPrefix.Length..]).Select(l => l.Contains(" (", StringComparison.Ordinal) ? l[..l.IndexOf(" (", StringComparison.Ordinal)] : l).ToList();
+            return ("awaiting_manual_check", "unknown", $"Not a failure: the build is finished and passed. The run is waiting for {(checks.Count == 1 ? "a manual check" : "manual checks")} to be recorded by a person. Nothing was merged.",
+                checks.Select(c => "waiting on: " + Clean(c, 160)).ToList(),
+                [$"do the check, then record it: {WaitAdvice.RecordCheckCommand(null, runId, checks[0])}", $"then resume the same run: {resume}"]);
+        }
+        return null;
     }
 
     private static (string? Resets, string Next)? LastUsageLimit(IReadOnlyList<LedgerEvent> rows)

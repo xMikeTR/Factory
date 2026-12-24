@@ -9,7 +9,7 @@ namespace Factory.S2;
 /// A resume that finds the same commit goes straight to the merge question instead of verifying everything again.
 internal static class MergeWait
 {
-    public const string Outcome = "awaiting_merge";
+    public const string Outcome = WaitAdvice.MergeOutcome;
 
     public static async Task<RunFinished> ParkAsync(FactoryServices svc, string runId, CancellationToken ct)
     {
@@ -20,9 +20,7 @@ internal static class MergeWait
         return new RunFinished(runId, "parked", Message(url, ResumeCommand.Line(rows, runId)));
     }
 
-    public static string Message(string? url, string command) =>
-        $"awaiting_merge{(url is null ? "" : " " + url)}: the build is finished and every check passed; nothing failed. A person must approve the merge, and this run has no terminal to ask on. " +
-        $"Nothing was merged. To answer, run this where you can type: {command}. It goes straight to the merge question; nothing is built again.";
+    public static string Message(string? url, string command) => WaitAdvice.MergeMessage(url, command);
 
     /// True when the last merge outcome of the run is `awaiting_merge` and the integration branch is still at the commit that was verified.
     public static async Task<bool> StillWaitingAsync(FactoryServices svc, string runId, CancellationToken ct)

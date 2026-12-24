@@ -742,7 +742,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     if (!p.Approved)
                     {
                         await context.SendMessageAsync(new RunFinished(runId, "parked",
-                            p.PolicyMissing ? $"policy_missing {url}: {p.Why}" : $"awaiting_approval {url}: Azure DevOps policies are not satisfied at {head}: {p.Why}. Approve the PR on Azure DevOps, then re-run with --run-id."), cancellationToken: cancellationToken);
+                            p.PolicyMissing ? $"policy_missing {url}: {p.Why}" : $"{WaitAdvice.ApprovalOutcome} {url}: Azure DevOps policies are not satisfied at {head}: {p.Why}. Approve the PR on Azure DevOps, then re-run with --run-id."), cancellationToken: cancellationToken);
                         break;
                     }
                     by = ["azure devops policy"];
@@ -754,7 +754,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     {
                         var stale = a.Stale > 0 ? $"; {a.Stale} earlier /approve named another commit, so it no longer counts" : "";
                         await context.SendMessageAsync(new RunFinished(runId, "parked",
-                            $"awaiting_approval {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)}{stale}). Comment on the PR: {Core.ApproveLine(head)}"), cancellationToken: cancellationToken);
+                            $"{WaitAdvice.ApprovalOutcome} {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)}{stale}). Comment on the PR: {Core.ApproveLine(head)}"), cancellationToken: cancellationToken);
                         break;
                     }
                     by = [.. a.By];
@@ -818,9 +818,9 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var instructions = teams.SelectMany(t => t.Tasks).SelectMany(t => t.Verify.OfType<VerifyEntry.Manual>()
             .Select(m => ($"{t.Id.Value}: {m.Item.Name}", m.Item.Instructions))).ToDictionary(x => x.Item1, x => x.Instructions);
         var checks = pending.OfType<MergeBlock.ManualVerifyPending>().Select(b => b.check).ToList();
-        var lines = checks.Select(c => $"waiting on a manual check: {c} ({instructions.GetValueOrDefault(c, "no instructions")})");
+        var lines = checks.Select(c => $"{WaitAdvice.ManualPrefix}{c} ({instructions.GetValueOrDefault(c, "no instructions")})");
         return string.Join("\n", lines) +
-            $"\nRecord it with: factory-s2 verify --repo {svc.Settings.RepoPath} --run-id {runId} --check \"{checks[0]}\" --by <you> [--outcome deferred --note \"why\"], then run again with --run-id {runId}";
+            $"\nRecord it with: {WaitAdvice.RecordCheckCommand(svc.Settings.RepoPath, runId, checks[0])}, then run again with --run-id {runId}";
     }
 
     private async ValueTask HandleApprovalAsync(MergeApprovalResponse msg, IWorkflowContext context, CancellationToken cancellationToken = default)
