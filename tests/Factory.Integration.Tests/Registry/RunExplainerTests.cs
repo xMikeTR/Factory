@@ -66,6 +66,19 @@ public class RunExplainerTests
     }
 
     [Fact]
+    public void A_turn_ended_by_repeated_checks_says_so_in_the_timeline()
+    {
+        var rows = Tags2();
+        rows.Insert(5, At(5, new(Run, "S2", "act", LedgerKinds.Turn, TaskId: "T-001", Payload: "{\"role\":\"implementer\",\"tool_calls\":2,\"files\":[\"A.cs\"],\"repeat_capped\":true}")));
+        rows.Insert(6, At(6, new(Run, "S2", "act", LedgerKinds.Turn, TaskId: "T-001", Payload: "{\"role\":\"implementer\",\"tool_calls\":2,\"files\":[],\"exempt_capped\":true}")));
+
+        var e = RunExplainer.Explain(rows);
+
+        Assert.Contains(e.Timeline, t => t.Text.Contains("kept checking code that had not changed"));
+        Assert.Contains(e.Timeline, t => t.Text.Contains("too many free checks"));
+    }
+
+    [Fact]
     public void An_unproven_p2p_row_is_shown_as_unproven_and_is_not_a_gate()
     {
         var rows = Tags2();

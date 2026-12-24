@@ -7,7 +7,7 @@ namespace Factory.Harness.Sandbox;
 /// Projects: every project file on disk (live5: a project outside the sln was never restored).
 /// Refusals: changes since HEAD to the files `dotnet restore` reads that are off the
 /// ProjectFileChange allow-list, and project paths the restore command cannot carry safely.
-public sealed record RestorePlan(IReadOnlyList<string> Projects, IReadOnlyList<string> Refusals, IReadOnlyList<string>? NpmDirectories = null)
+public sealed record RestorePlan(IReadOnlyList<string> Projects, IReadOnlyList<string> Refusals, IReadOnlyList<string>? NpmDirectories = null, string? Stamp = null)
 {
     /// Directories whose package.json and lockfile `npm i` restores.
     public IReadOnlyList<string> NpmDirs => NpmDirectories ?? [];
@@ -36,6 +36,7 @@ public static partial class RestoreGate
                     refusals.Add($"{tracked}: this task deleted it; the npm restore uses HEAD's .npmrc, because it outranks the login's own settings");
         var outside = new List<string>();
         var inputs = Inputs(worktree, worktree, outside).ToList();
+        var stamp = new System.Text.StringBuilder();
         refusals.AddRange(outside.Select(d => $"{d}: a link to a folder outside the worktree; the restore does not read through it"));
         foreach (var path in inputs)
         {
@@ -46,6 +47,7 @@ public static partial class RestoreGate
             }
             var before = await HeadAsync(worktree, path, ct);
             var after = await File.ReadAllTextAsync(Path.Combine(worktree, path), ct);
+            stamp.Append(path).Append('\0').Append(after).Append('\0');
             var errors = feed is null
                 ? Factory.Core.Core.ReviewRestoreInput(path, before, after)
                 : Factory.Core.Core.ReviewRestoreInput(path, before, after, (await HeadRegistriesAsync(worktree, path, ct)).Concat(person).Select(r => Tuple.Create(r.Scope, r.Url)));
@@ -75,7 +77,7 @@ public static partial class RestoreGate
         if (feed is not null)
             foreach (var (file, text) in await HeadNpmrcsAsync(worktree, npm, ct))
                 refusals.AddRange(NpmFeed.RegistryProblems(file, text));
-        return new RestorePlan(projects, refusals, npm);
+        return new RestorePlan(projects, refusals, npm, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stamp.ToString()))));
     }
 
     /// One restore per project, sources pinned: the image's config lists nuget.org only, and the

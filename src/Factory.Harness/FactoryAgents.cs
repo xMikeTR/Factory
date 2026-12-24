@@ -229,6 +229,12 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
                 await LogToolCallAsync(scope, tier, name, args, "refusal_capped", "turn refusal limit reached", ct);
                 return "DENIED: this turn's limit of refused calls is reached. The turn is over.";
             }
+            if (budget.RepeatsExhausted || budget.ExemptExhausted)
+            {
+                var which = budget.RepeatsExhausted ? "repeat_capped" : "exempt_capped";
+                await LogToolCallAsync(scope, tier, name, args, which, "turn ended by the bound on free calls", ct);
+                return "DENIED: this turn's bound on repeated checks is reached. The turn is over.";
+            }
             await LogToolCallAsync(scope, tier, name, args, "capped", "turn tool-call limit reached", ct);
             return "DENIED: this turn's tool-call limit is reached. The turn is over.";
         }
@@ -248,12 +254,17 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         else
         {
             refusals.Clear();
-            await LogToolCallAsync(scope, tier, name, args, "allowed", decision.Reason, ct);
+            await LogToolCallAsync(scope, tier, name, args, "allowed", decision.Reason, ct, answer: AnswerOf(name, text));
         }
 
         if (!refused && budget?.Completed(name) is { } note)
             result = text is not null ? text + note : result;
         if (budget?.Exhausted == true || budget?.IdleHandoff == true) context.Terminate = true;
+        if (!refused && budget is { RepeatsExhausted: true } or { ExemptExhausted: true })
+        {
+            context.Terminate = true;
+            await LogToolCallAsync(scope, tier, name, args, budget.RepeatsExhausted ? "repeat_capped" : "exempt_capped", "turn ended by the bound on free calls", ct);
+        }
         return result;
     }
 
@@ -277,10 +288,16 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         return refusals[key] >= RepeatRefusalCap;
     }
 
-    private ValueTask LogToolCallAsync(AgentScope scope, ModelTier tier, string tool, Dictionary<string, object?> args, string outcome, string? reason, CancellationToken ct) =>
+    private ValueTask LogToolCallAsync(AgentScope scope, ModelTier tier, string tool, Dictionary<string, object?> args, string outcome, string? reason, CancellationToken ct, string? answer = null) =>
         ledger.AppendAsync(new LedgerEvent(scope.RunId, "S2", scope.Role, LedgerKinds.ToolCall,
             TaskId: scope.TaskId, TeamId: scope.TeamId, Outcome: outcome, Model: tier.ToString(),
-            Payload: JsonSerializer.Serialize(new { tool, args = Summarise(args), reason })), ct);
+            Payload: answer is null ? JsonSerializer.Serialize(new { tool, args = Summarise(args), reason }) : JsonSerializer.Serialize(new { tool, args = Summarise(args), reason, answer })), ct);
+
+    /// What a check answered, kept so a loop can be diagnosed from the ledger: the first lines only, never a whole file.
+    public const int AnswerChars = 600;
+
+    private static string? AnswerOf(string tool, string? text) =>
+        tool == "check_quality" && text is not null ? (text.Length <= AnswerChars ? text : text[..AnswerChars] + $"…({text.Length} chars)") : null;
 
     // Tool arguments can be whole files; the ledger keeps the shape, not the content.
     private static Dictionary<string, string> Summarise(Dictionary<string, object?> args) =>

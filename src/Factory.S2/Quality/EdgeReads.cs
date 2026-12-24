@@ -33,13 +33,27 @@ public sealed class EdgeReads(ISandboxFactory sandboxes, GitWorkspace git, strin
 
     private async Task<IReadOnlyList<CodeEdge>> TsBaselineAsync() => await TsGate.EdgesAsync(sandboxes, "ts-baseline", (await Checkout()).Path, ct);
 
+    private readonly List<Task> _dropped = [];
+
+    /// The code changed: the reads of the current worktree are read again on the next ask. The baseline reads stay (the baseline does not move
+    /// during a turn). A read of the old state still running is left to finish and is awaited at dispose.
+    public void ResetCurrent()
+    {
+        lock (_gate)
+        {
+            foreach (var t in new Task?[] { _builtCurrent, _tsCurrent }) if (t is not null) _dropped.Add(t);
+            _builtCurrent = null;
+            _tsCurrent = null;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         Task<BaselineCheckout>? checkout;
         lock (_gate) checkout = _checkout;
         _cts.Cancel(); // a read still running (a check that ran out of budget) stops here instead of holding the caller
         // let reads still in flight finish before the checkout they read is removed
-        foreach (var t in new Task?[] { _builtCurrent, _tsCurrent, _builtBaseline, _tsBaseline }) { if (t is not null) try { await t; } catch { } }
+        foreach (var t in new Task?[] { _builtCurrent, _tsCurrent, _builtBaseline, _tsBaseline }.Concat(_dropped)) { if (t is not null) try { await t; } catch { } }
         if (checkout is not null) try { await (await checkout).DisposeAsync(); } catch { }
         _cts.Dispose();
     }
