@@ -190,7 +190,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return r.Output;
     }
 
-    /// The task's files that exist now and differ from the integration branch, as (path, path at the base). A file git sees as
+    /// The task's files that exist now and differ from where it was cut, as (path, path at the base). A file git sees as
     /// renamed or moved (-M) carries its old path; a new file has none. Same staging dance as TaskDiffAsync.
     public async Task<List<(string Path, string? From)>> TaskChangesAsync(string worktree, string runId, CancellationToken ct)
     {
@@ -227,10 +227,11 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return files;
     }
 
-    /// A file as the integration branch has it; null when the branch does not have it.
+    /// A file as it was where the task was cut (the base `TaskDiffAsync` and `TaskChangesAsync` measure from, not the integration tip a sibling
+    /// has moved since); null when it did not exist there.
     public async Task<string?> BaseFileAsync(string worktree, string runId, string path, CancellationToken ct)
     {
-        var r = await GitAsync(worktree, ct, check: false, "show", $"{IntegrationBranch(runId)}:{path}");
+        var r = await GitAsync(worktree, ct, check: false, "show", $"{await TaskBaseAsync(runId, worktree, ct)}:{path}");
         return r.Succeeded ? r.Output : null;
     }
 
