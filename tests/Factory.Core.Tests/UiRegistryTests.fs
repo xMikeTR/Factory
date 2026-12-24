@@ -191,7 +191,7 @@ let tests : (string * (unit -> unit)) list =
           equal [ { Path = "path 2: loading > error"; Detail = "AssertionError: aria drift in error" } ] (UiReport.pathFailures "bordereaux" report) "named"
           equal 2 (UiReport.pathExecuted "bordereaux" report) "executed"
           equal 1 (UiReport.executed "bordereaux" report) "the page tests do not count path tests"
-      "ui overlays: the brief gives the combined machine, the overlay rules, and says overlays are built inside their page", fun () ->
+      "ui overlays: the brief gives the combined machine, the overlay rules, and leaves the overlay's file to the task", fun () ->
           let screen name overlays m : UiScreen =
               { Screen = name; Component = "OrdersGrid"; File = "src/OrdersGrid.tsx"
                 Spec = { Path = $"ui/specs/{name}.json"; Sha256 = ""; Text = "{}" }
@@ -210,8 +210,9 @@ let tests : (string * (unit -> unit)) list =
           has "a click outside it closes it without changing anything" text "anchored"
           has "`beforeunload` handler while the page is in it" text "unsaved"
           has "Only a transition that commits" text "only commit writes"
-          has "built INSIDE this page's file" text "inside the page"
-          has "Overlay `orders-grid-tags-menu` (component `TagsMenu`, built inside `src/OrdersGrid.tsx`)" text "overlay line"
+          has "in the page's file or in a component file beside it that the page imports; the file-size limit applies to either" text "overlay location is left to the task"
+          has "do not give them a route or a machine of their own" text "still not a page"
+          has "Overlay `orders-grid-tags-menu` (component `TagsMenu`, rendered by the page `src/OrdersGrid.tsx`)" text "overlay line"
           has "\"type\": \"parallel\"" text "machine given"
           has "\"DISMISS\": \"closed\"" text "DISMISS added"
           // a page without overlays gets none of it

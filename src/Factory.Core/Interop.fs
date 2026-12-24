@@ -9,11 +9,14 @@ type FactoryRejectedException(what: string, errors: string[]) =
     member _.Errors = errors
 
 [<Sealed>]
-type PlanValidation(plan: ValidatedPlan, errors: string[]) =
+type PlanValidation(plan: ValidatedPlan, errors: string[], warnings: string[]) =
+    new(plan: ValidatedPlan, errors: string[]) = PlanValidation(plan, errors, [||])
     member _.IsValid = not (isNull plan)
     /// null when invalid
     member _.Plan = plan
     member _.Errors = errors
+    /// Things that did not stop the plan but the run should show (empty when none).
+    member _.Warnings = warnings
 
 /// Where a task is, for designc's Build view (the `progress` of a designc `task` row). Phase is "tests" or "implementing" while the
 /// task is in flight and null once it has ended; the counts are the task's Progress (HasCounts false for a passed task, which
@@ -45,12 +48,23 @@ type Core =
     /// Also with the bound pages whose approved placements are not in the repo today (page file -> placement ids), read by the caller.
     /// A page listed here must be written by at least one task. Null or empty leaves the page rule off.
     static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[], pagesMissing: System.Collections.Generic.IReadOnlyDictionary<string, string[]>) : PlanValidation =
+        Core.ValidatePlan(handover, planJson, knownRepos, pagesMissing, null, 0)
+
+    /// Also with the existing files at or near the file-size limit (path -> lines) and the limit: a task that writes one of them as an
+    /// exact path with no write path for a sibling beside it is refused, as a split would be. Null or limit 0 leaves the rule off.
+    static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[], pagesMissing: System.Collections.Generic.IReadOnlyDictionary<string, string[]>, nearLimit: System.Collections.Generic.IReadOnlyDictionary<string, int>, fileLimit: int) : PlanValidation =
+        let sizes = if isNull nearLimit then [] else nearLimit |> Seq.map (fun kv -> kv.Key, kv.Value) |> List.ofSeq
         let pages = if isNull pagesMissing then [] else pagesMissing |> Seq.map (fun kv -> kv.Key, List.ofArray kv.Value) |> List.ofSeq
         match Json.parsePlan planJson with
         | Error es -> PlanValidation(null, es |> List.map (fun e -> "Plan JSON: " + e) |> Array.ofList)
         | Ok plan ->
-            match PlanValidator.validateWithPages (List.ofArray knownRepos) pages handover plan with
-            | Ok vp -> PlanValidation(vp, [||])
+            match PlanValidator.validateWithFiles (List.ofArray knownRepos) pages sizes fileLimit handover plan with
+            | Ok vp ->
+                let warnings =
+                    PlanValidator.splitWarnings sizes fileLimit handover vp.Plan
+                    |> List.map (fun (t, f) -> $"{t}: {f} is near the file-size limit and the design's code area for its elements leaves no room for a file beside it, so the plan was let through; the agent must raise a decision to ask for a wider code area if the file has to be split")
+                    |> Array.ofList
+                PlanValidation(vp, [||], warnings)
             | Error es -> PlanValidation(null, es |> List.map PlanError.describe |> Array.ofList)
 
     /// The baseline probe's checks: (element, checks) pairs, every in-scope element listed (see Probe.checks).

@@ -19,6 +19,7 @@ Rules the plan is checked against (a plan that breaks any of them is rejected):
 - If the package lists generated API tests (a brief section "Generated API tests", under `generated/contracts/api-tests/`), the first task of the serving repo creates or wires the test project and implements `IScenarioAdapter` once. That task `writes` the test project, never `generated/`; the generated tests are read-only and must pass in integration verify.
 - Keep `writes` as narrow as the task allows. Tasks whose writes overlap are run one after
   another by the same team; narrow writes are what let work run in parallel.
+- Files are limited in size (the brief's "File size" section), and an agent must split a file that would get too big into a new file beside it. So write a folder or a stem glob (`src/Orders/**`, `src/OrdersGrid*.tsx`), not one exact file, when the file is large or the task may add to it; a write path that covers no sibling makes a split impossible.
 - `dependsOn` only when a task needs another's code to exist. No cycles.
 - A bound UI page (the brief's UI section names its file) is built by one task that writes that file and delivers every
   placement of its spec. When the page needs data or components built by other tasks, make the page task `dependsOn` them,

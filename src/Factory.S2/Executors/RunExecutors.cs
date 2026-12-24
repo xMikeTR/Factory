@@ -222,7 +222,8 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         var timeout = TimeSpan.FromMinutes(30);
 
         var frozen = svc.LoadHandover(msg.RunId).AcceptanceSpecs;
-        if (await FrozenSpecsChangedAsync(msg.RunId, integration, frozen, cancellationToken) is { } changed)
+        var specGit = split && svc.RepoGits.GetValueOrDefault("Ui") is { } specRepo ? specRepo : svc.Git;
+        if (await FrozenSpecsChangedAsync(msg.RunId, integration, frozen, specGit, cancellationToken) is { } changed)
         {
             await context.SendMessageAsync(changed, cancellationToken: cancellationToken);
             return;
@@ -350,10 +351,12 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
 
     /// The frozen acceptance specs are not the coding agent's to touch: any difference from the
     /// handover's hashes is a hard fail, ledgered, before anything else runs. Null means they are unchanged.
-    private async Task<RunFinished?> FrozenSpecsChangedAsync(string runId, string integration, FSharpList<AcceptanceSpec> frozen, CancellationToken ct)
+    private async Task<RunFinished?> FrozenSpecsChangedAsync(string runId, string integration, FSharpList<AcceptanceSpec> frozen, Git.GitWorkspace git, CancellationToken ct)
     {
         if (frozen.IsEmpty) return null;
-        var drift = AcceptanceSpecs.drift(frozen, ListModule.OfSeq(AcceptanceFiles.Hashes(integration).Select(h => Tuple.Create(h.Path, h.Hash))));
+        // Specs an earlier feature merged are on the run's base commit and not in this handover: unchanged, they are not drift.
+        var onBase = ListModule.OfSeq((await git.AcceptanceOnBaseAsync(runId, svc.Settings.BaseBranch, ct)).Select(f => Tuple.Create(f.Path, f.Hash)));
+        var drift = AcceptanceSpecs.driftFromBase(frozen, onBase, ListModule.OfSeq(AcceptanceFiles.Hashes(integration).Select(h => Tuple.Create(h.Path, h.Hash))));
         if (drift.IsEmpty) return null;
         var lines = drift.Select(AcceptanceSpecs.describe).ToList();
         await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "acceptance_specs_modified",

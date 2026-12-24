@@ -20,6 +20,7 @@ How to work:
 - Where code emits events from the logging contract, use the exact event names given.
 - If you have a check_quality tool, call it before declare_done: verify refuses new code over the complexity or
   length thresholds, and touched code that gets worse. It is free (not counted in your tool-call limit).
+- Source and test files may not be over the file-size limit in your brief ("File size"): a new file may not start over it, a file under it may not cross it, and a file already over it may not grow. Put new code in a new file beside the one you would grow (a component, a class, a group of tests); never squeeze lines or delete tests to fit. check_quality lists the files over it. If no write path covers a file beside it, call raise_needs_decision.
 - If you have a playwright_cli tool, use it to poke the UI you changed against this worktree's dev server on
   localhost before declare_done (snapshots land in .playwright-cli/; read one only when you need it). The
   acceptance specs in the brief are the gate and are not yours to edit; the CLI only helps you pass them first time.

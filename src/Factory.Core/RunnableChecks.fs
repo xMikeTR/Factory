@@ -71,7 +71,7 @@ module RunnableChecks =
                 if playwright && not (configCandidates |> List.exists hasFile) then
                     [ { What = "there is no playwright.config.* at the repo root, so the runner has no base URL and nothing serves the app"
                         Checks = checks
-                        Install = "add playwright.config.ts with a webServer that starts the app and use.baseURL (npm init playwright@latest writes a starting point)" } ]
+                        Install = "add playwright.config.ts with a webServer that starts the app and use.baseURL (npm init playwright@latest writes a starting point). If the app is served by Vite, also set optimizeDeps.entries and optimizeDeps.include (runtime packages) in its vite config, so a cold dependency cache in a fresh worktree does not re-optimise and reload the page mid-test" } ]
                 else []
             // Every file or package a frozen file imports: a relative import must be another frozen file, a bare one a declared package.
             let imports =

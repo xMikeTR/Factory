@@ -948,6 +948,7 @@ let tests: (string * (unit -> unit)) list =
     @ Factory.Core.Tests.ApiScenariosTests.tests
     @ Factory.Core.Tests.PropertyTestsTests.tests
     @ Factory.Core.Tests.UnitsTests.tests
+    @ Factory.Core.Tests.FileSizeTests.tests
     @ Factory.Core.Tests.GeneratedBoundaryTests.tests
     @ Factory.Core.Tests.TraceTests.tests
     @ Factory.Core.Tests.ProofTests.tests

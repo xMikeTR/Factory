@@ -1,5 +1,6 @@
 using Factory.Core;
 using Factory.Harness;
+using Factory.Harness.Policy;
 using Factory.Harness.Sandbox;
 using Factory.Harness.Telemetry;
 using Factory.S2.Verify;
@@ -46,6 +47,26 @@ public static class Doctor
 
         var env = ctx.Effective(file);
         string Get(string n) => env.GetValueOrDefault(n) ?? "";
+
+        // The file-size ratchet: the effective mode and limit, and where each came from (the repo's policy.yaml beats the setting).
+        void FileSizeCheck()
+        {
+            var bad = false;
+            foreach (var n in new[] { FileSizePolicy.ModeVariable, FileSizePolicy.LinesVariable })
+                if (Get(n).Length > 0 && SettingsCatalog.Refusal(n, Get(n)) is { } why)
+                {
+                    bad = true;
+                    Problem(why, n == FileSizePolicy.ModeVariable ? $"factory-s2 config set {n} block" : $"factory-s2 config set {n} {FileSizePolicy.Default.MaxLines}");
+                }
+            if (bad) return;
+            QualityPolicy? file = null;
+            try { file = QualityPolicyFile.Load(ctx.RepoDir); }
+            catch (FactoryRejectedException) { } // the policy check above names it
+            var fs = FileSizePolicy.Resolve(file, Get(FileSizePolicy.ModeVariable), Get(FileSizePolicy.LinesVariable));
+            Ok($"file size: {fs.Mode.ToString().ToLowerInvariant()}, limit {fs.MaxLines} lines per source file "
+                + $"({FileSizePolicy.ModeVariable} from {FileSizePolicy.Source(file, Get(FileSizePolicy.ModeVariable), true)}, {FileSizePolicy.LinesVariable} from {FileSizePolicy.Source(file, Get(FileSizePolicy.LinesVariable), false)}); "
+                + "change with: factory-s2 setup --section file-size");
+        }
 
         if (!unconfigured) try
         {
@@ -142,6 +163,8 @@ public static class Doctor
         var contracts = Get("FACTORY_CONTRACTS");
         if (contracts.Length > 0 && SettingsCatalog.Refusal("FACTORY_CONTRACTS", contracts) is { } contractsWhy)
             Problem(contractsWhy, "factory-s2 config set FACTORY_CONTRACTS warn");
+
+        FileSizeCheck();
 
         var pobserveLogs = Get("FACTORY_POBSERVE_LOGS") is { Length: > 0 } pl ? pl : PObserveRun.DefaultLogs;
         Note($"PObserve logs folder: {pobserveLogs} (inside each run's worktree, so it is checked at the run)");
