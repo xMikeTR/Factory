@@ -53,4 +53,5 @@ public sealed record DecisionAnswer(string TaskId, string? DecisionId, string? N
 /// Merge executor -> "merge-approval" port, for tiers that need a human.
 public sealed record MergeApprovalRequest(string RunId, string PullRequestUrl, string Tier, string[] Reasons);
 
-public sealed record MergeApprovalResponse(string RunId, bool Merged, string? ApprovedBy);
+/// `NoAnswer`: nobody could be asked (no terminal, input already ended). That is not a "no": the run parks and waits (see MergeWait).
+public sealed record MergeApprovalResponse(string RunId, bool Merged, string? ApprovedBy, bool NoAnswer = false);

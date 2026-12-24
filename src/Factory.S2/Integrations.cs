@@ -238,14 +238,18 @@ public interface IHumanChannel
     Task<MergeApprovalResponse> ApproveAsync(MergeApprovalRequest request, CancellationToken ct);
 }
 
-public sealed class ConsoleHumanChannel : IHumanChannel
+public sealed class ConsoleHumanChannel(Func<string?>? readLine = null) : IHumanChannel
 {
+    private readonly Func<string?> _readLine = readLine ?? Console.ReadLine;
+
     public Task<MergeApprovalResponse> ApproveAsync(MergeApprovalRequest request, CancellationToken ct)
     {
         Console.WriteLine($"\n[merge-approval] {request.Tier}: {request.PullRequestUrl}");
         foreach (var r in request.Reasons) Console.WriteLine($"  - {r}");
         Console.Write("  Type 'merged <your name>' once approved and merged, anything else to stop: ");
-        return Task.FromResult(Answer(request.RunId, Console.ReadLine() ?? ""));
+        // No line at all (no terminal, or the input has ended) means nobody answered: that is not a "no".
+        var typed = _readLine();
+        return Task.FromResult(typed is null ? new MergeApprovalResponse(request.RunId, false, null, NoAnswer: true) : Answer(request.RunId, typed));
     }
 
     /// `merged` alone, or `merged <name>`. A word that only starts with it ("mergedd", "merged-not-yet") stops the run.

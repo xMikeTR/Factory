@@ -189,7 +189,7 @@ public class S2WorkflowTests
         return json.ToJsonString();
     }
 
-    private static Task<RunFinished?> RunT001(TeamHarness h, ScriptedChatClient model, ApprovingHuman human, Func<string, string>? plan = null)
+    private static Task<RunFinished?> RunT001(TeamHarness h, ScriptedChatClient model, IHumanChannel human, Func<string, string>? plan = null)
     {
         model.Enqueue(
             SubmitPlan((plan ?? (p => p))(PlanFor(h.Handover))), Say("submitted"),
@@ -398,6 +398,75 @@ public class S2WorkflowTests
         Assert.Contains("Manual checks deferred", prBody);
         Assert.Contains("- T-001: eyeball the enum, deferred by alice: no Godot project yet", prBody);
         Assert.Contains("\"deferred\":[\"T-001: eyeball the enum, deferred by alice: no Godot project yet\"]", h.Rows(LedgerKinds.Merge).Last(e => e.Payload!.Contains("\"tier\"")).Payload);
+    }
+
+    /// Nobody to ask: no terminal, the input already ended.
+    private sealed class NoTerminal : IHumanChannel
+    {
+        public Task<MergeApprovalResponse> ApproveAsync(MergeApprovalRequest request, CancellationToken ct) =>
+            new ConsoleHumanChannel(() => null).ApproveAsync(request, ct);
+    }
+
+    [Fact]
+    public async Task With_no_terminal_a_finished_passing_build_parks_for_the_merge_answer_and_a_resume_asks_only_that()
+    {
+        var model = new ScriptedChatClient();
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), mergePolicy: Policy(MergeEnforcement.Auto));
+
+        var parked = await RunT001(h, model, new NoTerminal());
+
+        Assert.Equal("parked", parked?.Status);
+        Assert.Equal(3, RunOutcome.ExitCodeOf(parked!.Status));
+        Assert.StartsWith("awaiting_merge ", parked.Detail);
+        Assert.Contains("every check passed; nothing failed", parked.Detail);
+        Assert.Contains("A person must approve the merge", parked.Detail);
+        Assert.Contains("re-run with --run-id " + TeamHarness.RunId, parked.Detail); // no recorded start line in this harness: the fallback command
+        Assert.Single(h.Rows(LedgerKinds.Merge), e => e.Outcome == "awaiting_merge");
+        Assert.DoesNotContain(h.Rows(LedgerKinds.Merge), e => e.Outcome is "merged" or "not_merged");
+        var verifiedBefore = h.Rows(LedgerKinds.RunStage).Count(e => e.Outcome == "integration");
+
+        var human = new ApprovingHuman();
+        var resumed = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), human, default);
+
+        Assert.Equal("merged", resumed?.Status);
+        Assert.Single(human.Approvals);
+        Assert.Equal(0, model.Remaining);
+        Assert.Equal(verifiedBefore, h.Rows(LedgerKinds.RunStage).Count(e => e.Outcome == "integration")); // the full check did not run again
+    }
+
+    [Fact]
+    public async Task A_person_typing_no_ends_not_merged_and_a_resume_verifies_again()
+    {
+        var model = new ScriptedChatClient();
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), mergePolicy: Policy(MergeEnforcement.Auto));
+
+        var no = await RunT001(h, model, new RefusingHuman());
+
+        Assert.Equal("not_merged", no?.Status);
+        Assert.Equal(1, RunOutcome.ExitCodeOf(no!.Status));
+        Assert.DoesNotContain(h.Rows(LedgerKinds.Merge), e => e.Outcome == "awaiting_merge");
+        var verifiedBefore = h.Rows(LedgerKinds.RunStage).Count(e => e.Outcome == "integration");
+
+        await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), new ApprovingHuman(), default);
+
+        Assert.Equal(verifiedBefore + 1, h.Rows(LedgerKinds.RunStage).Count(e => e.Outcome == "integration"));
+    }
+
+    [Fact]
+    public async Task A_failing_human_channel_is_a_failure_not_a_wait()
+    {
+        var model = new ScriptedChatClient();
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), mergePolicy: Policy(MergeEnforcement.Auto));
+
+        await Assert.ThrowsAsync<IOException>(() => RunT001(h, model, new BrokenTerminal()));
+
+        Assert.DoesNotContain(h.Rows(LedgerKinds.Merge), e => e.Outcome == "awaiting_merge");
+    }
+
+    private sealed class BrokenTerminal : IHumanChannel
+    {
+        public Task<MergeApprovalResponse> ApproveAsync(MergeApprovalRequest request, CancellationToken ct) =>
+            new ConsoleHumanChannel(() => throw new IOException("the terminal broke")).ApproveAsync(request, ct);
     }
 
     /// A GitHub stand-in: PR comments are whatever the test posts; merges are counted.

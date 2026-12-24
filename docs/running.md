@@ -163,6 +163,13 @@ earlier approvals went stale. The Factory also reads the PR head from GitHub: if
 to record a manual check as done. Too few approvals parks the run (`parked: awaiting_approval
 <url>`, exit 3); re-run with `--run-id` after commenting. Without `--github` the console asks.
 
+The console question (no PR host, or a dry run) is the only merge step that needs a terminal. Answer `merged <your name>` once you
+have merged and approved; anything else ends the run `not_merged` (exit 1). If there is no terminal (input redirected and already
+ended), nobody was asked, so the run is not a failure: it parks (`parked: awaiting_merge <url>`, exit 3, an `awaiting_merge` row on
+the Merge ledger kind naming the integration commit) and the message says the build passed, nothing was merged, and the command to
+run where you can type. That resume, when the integration branch is still at the same commit, goes straight to the merge question
+and does not run the full check again. Any other resume verifies as before.
+
 `--azdo` uses Azure DevOps Repos through the az CLI: install `az` with the `azure-devops`
 extension and log in (`az login`, or `AZURE_DEVOPS_EXT_PAT`). The organisation, project and repo
 come from the repo's `origin` remote, so nothing about them is configured here. Runs push the
