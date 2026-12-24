@@ -329,10 +329,24 @@ public static class RunExplainer
             {
                 lines.Add($"check {name} failed" + (p is not null && Prop(p, "ExitCode") is { ValueKind: JsonValueKind.Number } n ? $" (exit {n.GetInt32()})" : ""));
                 lines.AddRange(TailLines(Text(p, "tail")));
+                if (name.StartsWith("ui:", StringComparison.Ordinal)) lines.AddRange(UiFindings(rows, name[3..], p));
             }
             found.Add(new FailedCheck(name, lines));
         }
         return found;
+    }
+
+    /// What a failed `ui:<screen>` check found (its `ui_check_failed` rows: the code, request, scenario and path findings), the tasks it blamed,
+    /// and what it did not run because of them. The verify row alone only says the check failed.
+    private static IEnumerable<string> UiFindings(IReadOnlyList<LedgerEvent> rows, string screen, JsonElement? verify)
+    {
+        var mine = rows.Where(r => r.Kind == LedgerKinds.UiCheckFailed && Text(Doc(r.Payload), "screen") == screen).ToList();
+        foreach (var d in mine.Select(r => (Kind: Text(Doc(r.Payload), "kind"), Detail: Text(Doc(r.Payload), "detail"))).Where(x => x.Detail is not null).Distinct().Take(8))
+            yield return $"  {d.Kind}: {Clean(d.Detail!, 200)}";
+        var blamed = mine.Select(r => r.TaskId).Where(t => t is not null).Distinct().ToList();
+        if (blamed.Count > 0) yield return "  blamed: " + string.Join(", ", blamed);
+        if (verify is { } v && Prop(v, "skipped") is { ValueKind: JsonValueKind.Array } sk && sk.EnumerateArray().Any(x => x.GetString() == "request"))
+            yield return "  not run: the request check (code findings come first), nor the holdout checks (they run only when every visible check passes)";
     }
 
     private static bool Holdout(string s) => s.Contains("holdout", StringComparison.OrdinalIgnoreCase);

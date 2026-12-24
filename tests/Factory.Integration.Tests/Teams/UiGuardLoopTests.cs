@@ -120,7 +120,10 @@ public class UiGuardLoopTests
 
     private const string SpecPage = "src/Fares.Data/BordereauxList.tsx";
     private static readonly string[] SpecIds = ["hdr", "export", "premium", "filters", "table", "detail"];
-    private static string PageWith(IEnumerable<string> ids) => "export const P = () => <>" + string.Concat(ids.Select(i => $"<Slot data-ui-id=\"{i}\" />")) + "</>;\n";
+    private static readonly Dictionary<string, string> SpecComponents = new() { ["hdr"] = "PageHeader", ["export"] = "Button", ["premium"] = "MetricCard", ["filters"] = "FilterBar", ["table"] = "DataTable", ["detail"] = "DetailPanel" };
+    /// A page the static page check accepts for the spec: each placement on its spec component, imported from the pack's module.
+    private static string PageWith(IEnumerable<string> ids) =>
+        "import { PageHeader, Button, MetricCard, FilterBar, DataTable, DetailPanel } from \"@your-org/ui\";\nexport const P = () => <>" + string.Concat(ids.Select(i => $"<{SpecComponents[i]} data-ui-id=\"{i}\" />")) + "</>;\n";
 
     /// A handover that binds the fixture's bordereaux screen to a page this task writes.
     private static async Task<(TeamHarness H, Handover Handover)> SpecHarnessAsync(ScriptedChatClient model)

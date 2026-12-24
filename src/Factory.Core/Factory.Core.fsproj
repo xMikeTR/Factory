@@ -56,6 +56,7 @@
     <Compile Include="UiRegistry.fs" />
     <Compile Include="UiRoutes.fs" />
     <Compile Include="UiDriveJs.fs" />
+    <Compile Include="UiPageIds.fs" />
     <Compile Include="UiSpec.fs" />
     <Compile Include="UiFeedback.fs" />
     <Compile Include="UiMutants.fs" />

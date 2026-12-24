@@ -118,6 +118,20 @@ public sealed class UiPageCheckTests : IDisposable
         Assert.Empty(PlannedFailures(s));
     }
 
+    [Fact]
+    public async Task A_code_failure_blames_only_the_task_that_writes_the_page()
+    {
+        var s = await SeedAsync();
+        File.Delete(Path.Combine(s.Integration, "src", "BordereauxList.tsx"));
+        var outcomes = await RunAsync(s, new LocalSandboxFactory(), Writer("T-1", "src/BordereauxList.tsx"), Writer("T-2", "src/other/**"));
+
+        var o = Assert.Single(outcomes);
+        Assert.Equal(1, o.ExitCode);
+        Assert.All(s.Ledger.Events.Where(e => e.Kind == LedgerKinds.UiCheckFailed), r => Assert.Equal("T-1", r.TaskId));
+        Assert.Contains(s.Ledger.Events, e => e.Kind == LedgerKinds.UiCheckFailed);
+        // the other-task-links-the-element half of the blame rule is UiSpecTests ("ui blame")
+    }
+
     private static async Task<Dictionary<string, byte[]>> RenderApprovedAsync()
     {
         var designc = UiPreviewFixture.DesigncDir()!;
