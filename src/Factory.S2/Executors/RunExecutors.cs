@@ -215,6 +215,12 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
     private async ValueTask HandleAsync(IntegrationReady msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
         var s = svc.Settings;
+        // Parked only for the merge question, same commit: nothing is verified again, the question is asked straight away.
+        if (await MergeWait.StillWaitingAsync(svc, msg.RunId, cancellationToken))
+        {
+            await context.SendMessageAsync(new IntegrationVerified(msg.RunId), cancellationToken: cancellationToken);
+            return;
+        }
         await svc.StageAsync(msg.RunId, "integration", "verifying the integrated result", ct: cancellationToken);
         // A split project verifies each repo; what judges the UI (acceptance specs, tokens, QA) belongs to the Ui repo.
         var split = svc.RepoGits.Count > 0;
@@ -819,6 +825,12 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
 
     private async ValueTask HandleApprovalAsync(MergeApprovalResponse msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
+        if (msg.NoAnswer)
+        {
+            // Nobody could be asked: the build is done and passed, so the run parks and says how to answer (never a merge, never a failure).
+            await context.SendMessageAsync(await MergeWait.ParkAsync(svc, msg.RunId, cancellationToken), cancellationToken: cancellationToken);
+            return;
+        }
         await svc.LogAsync(msg.RunId, "merge", LedgerKinds.Merge, outcome: msg.Merged ? "merged" : "not_merged",
             payload: JsonSerializer.Serialize(new { msg.ApprovedBy }), ct: cancellationToken);
         await context.SendMessageAsync(new RunFinished(msg.RunId, msg.Merged ? "merged" : "not_merged", msg.ApprovedBy ?? ""),
