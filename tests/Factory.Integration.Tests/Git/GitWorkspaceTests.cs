@@ -176,6 +176,25 @@ public class GitWorkspaceTests
         Assert.Equal("", await git.DiffSinceAsync(wt, tree, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task A_task_diff_leaves_out_what_a_sibling_team_merged_after_this_task_was_cut()
+    {
+        using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(3, 2));
+        var git = h.Services.Git;
+        var wtA = await git.EnsureTeamAsync(TeamHarness.RunId, "team-a", CancellationToken.None);
+        var wtB = await git.EnsureTeamAsync(TeamHarness.RunId, "team-b", CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(wtA, "src/Fares.Data/Sibling.cs"), "// sibling\n");
+        Assert.True(await git.CommitAllAsync(wtA, "sibling work", CancellationToken.None));
+        await git.MergeTeamAsync(TeamHarness.RunId, "team-a", CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(wtB, "src/Fares.Data/Booking.cs"), "// changed\n");
+
+        var diff = await git.TaskDiffAsync(wtB, TeamHarness.RunId, CancellationToken.None);
+        Assert.Contains("Booking.cs", diff);
+        Assert.DoesNotContain("Sibling.cs", diff);
+        var changes = await git.TaskChangesAsync(wtB, TeamHarness.RunId, CancellationToken.None);
+        Assert.Equal(["src/Fares.Data/Booking.cs"], changes.Select(c => c.Path));
+    }
+
     private static void WriteHook(string path, string marker)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

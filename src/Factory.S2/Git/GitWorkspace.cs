@@ -183,8 +183,9 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     /// included (staged as intent-to-add for git to see them, then unstaged). Factory state is left out.
     public async Task<string> TaskDiffAsync(string worktree, string runId, CancellationToken ct)
     {
+        var from = await TaskBaseAsync(runId, worktree, ct); // not the tip: a sibling's merged files are not this task's deletions
         await GitAsync(worktree, ct, ["add", "-A", "-N", "--", .. Work]);
-        var r = await GitAsync(worktree, ct, ["diff", IntegrationBranch(runId), "--", .. Work, ":(exclude).factory"]);
+        var r = await GitAsync(worktree, ct, ["diff", from, "--", .. Work, ":(exclude).factory"]);
         await GitAsync(worktree, ct, "reset", "-q"); // an index entry would make RevertPathsAsync think a new file is tracked
         return r.Output;
     }
@@ -193,8 +194,9 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     /// renamed or moved (-M) carries its old path; a new file has none. Same staging dance as TaskDiffAsync.
     public async Task<List<(string Path, string? From)>> TaskChangesAsync(string worktree, string runId, CancellationToken ct)
     {
+        var from = await TaskBaseAsync(runId, worktree, ct);
         await GitAsync(worktree, ct, ["add", "-A", "-N", "--", .. Work]);
-        var r = await GitAsync(worktree, ct, ["diff", "-M", "--name-status", "-z", IntegrationBranch(runId), "--", .. Work, ":(exclude).factory"]);
+        var r = await GitAsync(worktree, ct, ["diff", "-M", "--name-status", "-z", from, "--", .. Work, ":(exclude).factory"]);
         await GitAsync(worktree, ct, "reset", "-q");
         var e = r.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var changes = new List<(string, string?)>();
