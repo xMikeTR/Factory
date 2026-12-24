@@ -175,7 +175,7 @@ public sealed class P2pPerTestTests
     private static UiScreen PageOf(string file) =>
         new("orders", "Page", file, new UiText("orders.json", "00", "{}"), new UiText("t.tsx", "00", ""), Core.ToList<UiText>([]), Core.ToList<Tuple<string, string>>([]),
             Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]),
-            Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList<string>([]));
+            Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList<string>([]), Core.ToList<UiText>([]));
 
     /// Through the team runner with a small UI handover: the page the task writes has its generated page tests left to the page check, and the p2p row says so.
     [Fact]

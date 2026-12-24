@@ -68,21 +68,21 @@ module UiPageIds =
             if not (found.ContainsKey id) then found[id] <- ResizeArray()
             found[id].Add tag
             let allowed = match Map.tryFind id declared with Some(k, _) -> max k 1 | None -> 1
-            if found[id].Count > allowed then add "duplicate-id" $"duplicate data-ui-id '{id}'"
+            if found[id].Count > allowed then add (PageRule.name DuplicateId) $"duplicate data-ui-id '{id}'"
         for id in order do
             let k, comps = declared[id]
             match found.TryGetValue id with
             | true, tagsOf ->
                 let ok = if k = 1 then List.contains tagsOf[0] comps else tagsOf |> Seq.exists (fun t -> List.contains t comps)
                 let want = String.Join(">, <", comps)
-                if not ok then add "placement-component" $"'{id}' should be <{want}>, code has <{tagsOf[0]}>"
+                if not ok then add (PageRule.name PlacementComponent) $"'{id}' should be <{want}>, code has <{tagsOf[0]}>"
             | _ ->
                 let what = String.Join("/", comps)
                 if not (lenient && not (pageIds.Contains id)) then
-                    add "placement-missing" $"spec placement '{id}' ({what}) has no element with data-ui-id=\"{id}\""
+                    add (PageRule.name PlacementMissing) $"spec placement '{id}' ({what}) has no element with data-ui-id=\"{id}\""
         for kv in found do
             let first = kv.Value[0]
-            if not (declared.ContainsKey kv.Key) then add "unspecified-id" $"<{first} data-ui-id=\"{kv.Key}\"> is not in the spec"
+            if not (declared.ContainsKey kv.Key) then add (PageRule.name UnspecifiedId) $"<{first} data-ui-id=\"{kv.Key}\"> is not in the spec"
         List.ofSeq problems
 
     let private codeExts = [ ".tsx"; ".ts"; ".jsx"; ".js" ]
@@ -107,9 +107,9 @@ module UiPageIds =
     /// imports (followed through other local files too): every reached file that carries a literal `data-ui-id="x"` joins the text the check reads.
     /// A file with none (a mock or kit that only forwards the `data-ui-id` prop, a hook, a utility) is followed but never judged. Returns the text, and whether some local import
     /// could not be read (an alias such as `@/x`, or a file that is not there).
-    let withPopupFiles (read: string -> string option) (pageFile: string) (pageCode: string) : string * bool =
+    let reachedFiles (read: string -> string option) (pageFile: string) (pageCode: string) : (string * string) list * bool =
         let seen = HashSet<string>([ pageFile.Replace('\\', '/') ])
-        let texts = ResizeArray<string>()
+        let texts = ResizeArray<string * string>()
         let mutable unresolved = false
         let rec visit (file: string) (code: string) =
             for m in Regex.Matches(code, """(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']""") do
@@ -119,9 +119,14 @@ module UiPageIds =
                         match joinRel file spec |> Option.bind (fun b -> candidates b |> List.tryPick (fun c -> read c |> Option.map (fun t -> c, t))) with
                         | Some(path, text) ->
                             if seen.Add path && seen.Count <= 200 then
-                                if Regex.IsMatch(text, """data-ui-id=\{?["'][\w-]+["']""") then texts.Add text
+                                if Regex.IsMatch(text, """data-ui-id=\{?["'][\w-]+["']""") then texts.Add(path, text)
                                 visit path text
                         | None -> unresolved <- true
                 elif spec.StartsWith "@/" || spec.StartsWith "~/" || spec.StartsWith "#" then unresolved <- true
         visit (pageFile.Replace('\\', '/')) pageCode
-        String.Join("\n", pageCode :: List.ofSeq texts), unresolved
+        (pageFile.Replace('\\', '/'), pageCode) :: List.ofSeq texts, unresolved
+
+    /// The text the page-wide rules read: the page and the popup files it reaches, joined.
+    let withPopupFiles (read: string -> string option) (pageFile: string) (pageCode: string) : string * bool =
+        let files, unresolved = reachedFiles read pageFile pageCode
+        String.Join("\n", files |> List.map snd), unresolved

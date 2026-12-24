@@ -30,7 +30,7 @@ public static class UiContractSeed
         foreach (var screen in handover.Ui)
         {
             await Put($"ui-contract/specs/{screen.Screen}.json", screen.Spec.Text);
-            foreach (var c in screen.Components)
+            foreach (var c in screen.Components.Concat(screen.ModalComponents))
                 await Put($"ui-contract/manifests/{Path.GetFileName(c.Path)}", c.Text);
             // The template tells the implementer which layout to use; screens sharing one template write the same bytes to the same file.
             await Put($"ui-contract/templates/{Path.GetFileName(screen.Template.Path)}", screen.Template.Text);

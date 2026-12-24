@@ -71,13 +71,15 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                 foreach (var p in problems) failures.Add((null, null, "code", $"{p.Rule}: {p.Detail}", null, null));
 
             // A component the handover marked planned must exist as a real built component by now (the app's registry, or a real pack manifest).
-            if (!screen.Planned.IsEmpty)
+            // A planned modal provider of a hosted popup is built before the page passes, like a planned component of the page.
+            var planned = screen.Planned.Concat(screen.Overlays.SelectMany(o => handover.Ui.Where(x => x.Screen == o).SelectMany(x => x.Planned))).Distinct().ToList();
+            if (planned.Count > 0)
             {
                 string? appRegistry = new[] { "registry.ts", "registry.tsx", "registry.js", "registry.jsx" }
                     .Select(f => Path.Combine(integration, "ui-contract", f)).Where(File.Exists).Select(File.ReadAllText).FirstOrDefault();
                 var packDir = Path.Combine(integration, "ui", "pack", "components");
                 var pack = Directory.Exists(packDir) ? Directory.EnumerateFiles(packDir, "*.json").Select(File.ReadAllText).ToList() : [];
-                foreach (var name in UiPlanned.unbuilt(screen.Planned, appRegistry is null ? FSharpOption<string>.None : FSharpOption<string>.Some(appRegistry), ListModule.OfSeq(pack)))
+                foreach (var name in UiPlanned.unbuilt(ListModule.OfSeq(planned), appRegistry is null ? FSharpOption<string>.None : FSharpOption<string>.Some(appRegistry), ListModule.OfSeq(pack)))
                     failures.Add((null, null, "code", UiPlanned.problem(name), null, null));
             }
 

@@ -1,0 +1,74 @@
+namespace Factory.Core
+
+open System
+open System.IO
+open System.Text
+open System.Text.Json
+
+/// What an agent is told before it writes a page or a popup: the rules the static page check applies (`PageRule`), and for a modal
+/// popup whether the pack provides the modal behaviour. Built from the same rule list as the check, so the two cannot drift.
+[<RequireQualifiedAccess>]
+module UiPageBrief =
+
+    /// True when the popup's spec says `host.mode` is `modal`.
+    let isModal (popup: UiScreen) : bool =
+        try
+            use d = JsonDocument.Parse popup.Spec.Text
+            match d.RootElement.TryGetProperty "host" with
+            | true, h when h.ValueKind = JsonValueKind.Object ->
+                match h.TryGetProperty "mode" with
+                | true, m -> m.ValueKind = JsonValueKind.String && m.GetString() = "modal"
+                | _ -> false
+            | _ -> false
+        with :? JsonException -> false
+
+    let private stem (pattern: string) =
+        let name = pattern.Replace('\\', '/').Split('/') |> Array.last
+        Path.GetFileNameWithoutExtension name
+
+    /// The popups (overlay screens) this task builds: one of its elements is named like the popup's component, or one of its write
+    /// paths is a file named like it. Popups have no file of their own in the handover, so this is how the task is recognised.
+    let popupsBuiltBy (all: UiScreen list) (elementNames: string list) (writes: string list) : UiScreen list =
+        let overlays = UiOverlay.names all
+        all |> List.filter (fun s ->
+            overlays.Contains s.Screen
+            && (List.contains s.Component elementNames || writes |> List.exists (fun w -> stem w = s.Component)))
+
+    let private fileName (p: string) = p.Replace('\\', '/').Split('/') |> Array.last
+    let private manifestPath (c: UiText) = "ui-contract/manifests/" + fileName c.Path
+
+    /// True when the popup's template copy says `provides: ["modal"]` and has a `layout` (the template is then the modal's provider).
+    let templateProvidesModal (popup: UiScreen) : bool =
+        try
+            use d = JsonDocument.Parse popup.Template.Text
+            match d.RootElement.TryGetProperty "provides" with
+            | true, p when p.ValueKind = JsonValueKind.Array ->
+                (p.EnumerateArray() |> Seq.exists (fun x -> x.ValueKind = JsonValueKind.String && x.GetString() = "modal"))
+                && (UiBrief.layoutOf popup.Template.Text).IsSome
+            | _ -> false
+        with :? JsonException -> false
+
+    let private modalLine (popup: UiScreen) =
+        match popup.ModalComponents, UiBrief.layoutOf popup.Template.Text with
+        | [], Some(i, e) when templateProvidesModal popup ->
+            let how = if e = "default" then "its default export" else $"its export `{e}`"
+            $"- Popup `{popup.Screen}` is modal. Its template (`ui-contract/templates/{fileName popup.Template.Path}`) provides the modal behaviour: use the `layout` component (`{i}`, {how}) as its template says, rather than hand-writing a backdrop or overlay."
+        | [], _ ->
+            $"- Popup `{popup.Screen}` is modal, but nothing in the pack provides modal behaviour. Do not hand-write a backdrop or overlay (no inline styles): leave the backdrop out, build the popup's content from the pack components within the rules above, and report that the pack has no modal provider."
+        | cs, _ ->
+            let ms = String.Join(", ", cs |> List.map (fun c -> $"`{manifestPath c}`"))
+            $"- Popup `{popup.Screen}` is modal. The pack provides the modal behaviour: use the component described by {ms} as its manifest says (import, props), rather than hand-writing a backdrop or overlay."
+
+    /// The block for a task that writes a page (`pages`) or builds popups (`popups`); None when it does neither.
+    /// A page's modal popups are told to its writer too, so the page does not wrap them in a backdrop of its own.
+    let section (all: UiScreen list) (pages: UiScreen list) (popups: UiScreen list) : string option =
+        let hosted = pages |> List.collect (fun p -> p.Overlays) |> List.choose (fun o -> all |> List.tryFind (fun s -> s.Screen = o))
+        let modal = (popups @ hosted) |> List.distinctBy (fun s -> s.Screen) |> List.filter isModal
+        if pages.IsEmpty && popups.IsEmpty then None
+        else
+            let sb = StringBuilder()
+            sb.AppendLine("## Page rules (fixed; checked after your tests pass)").AppendLine().AppendLine(PageRule.section () : string) |> ignore
+            if not modal.IsEmpty then
+                sb.AppendLine().AppendLine("Modal popups:") |> ignore
+                for p in modal do sb.AppendLine(modalLine p : string) |> ignore
+            Some(sb.ToString())

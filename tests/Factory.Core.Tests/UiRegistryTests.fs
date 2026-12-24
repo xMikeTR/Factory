@@ -162,7 +162,7 @@ let tests : (string * (unit -> unit)) list =
               { Screen = "bordereaux"; Component = "BordereauxList"; File = "src/BordereauxList.tsx"
                 Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
                 Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = "{}" }
-                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = []; Overlays = [] }
+                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = []; Overlays = []; ModalComponents = [] }
           let with' = (UiBrief.section [ screen (Some machine) ]).Value
           has "useMachine(createMachine(machine))" with' "useMachine"
           has machine with' "machine verbatim"
@@ -196,7 +196,7 @@ let tests : (string * (unit -> unit)) list =
               { Screen = name; Component = "OrdersGrid"; File = "src/OrdersGrid.tsx"
                 Spec = { Path = $"ui/specs/{name}.json"; Sha256 = ""; Text = "{}" }
                 Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = "{}" }
-                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = []; Overlays = overlays }
+                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = m; Paths = []; Overlays = overlays; ModalComponents = [] }
           let page = screen "orders-grid" [ "orders-grid-tags-menu" ] (Some combined)
           let overlay = { screen "orders-grid-tags-menu" [] None with Component = "TagsMenu"; File = "" }
           let text = (UiBrief.sectionWith [ page; overlay ] [ page ]).Value
@@ -270,7 +270,7 @@ let tests : (string * (unit -> unit)) list =
       "ui overlays: overlay screens are not pages", fun () ->
           let s name overlays : UiScreen =
               { Screen = name; Component = "C"; File = "f"; Spec = { Path = ""; Sha256 = ""; Text = "{}" }; Template = { Path = ""; Sha256 = ""; Text = "{}" }
-                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = overlays }
+                Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = overlays; ModalComponents = [] }
           let all = [ s "page" [ "ov" ]; s "ov" []; s "other" [] ]
           equal [ "page"; "other" ] (UiOverlay.pages all |> List.map (fun x -> x.Screen)) "pages"
       "ui brief: no owned screen means no section, so such a task's brief is unchanged", fun () ->
@@ -281,7 +281,7 @@ let tests : (string * (unit -> unit)) list =
                 Spec = { Path = "ui/specs/bordereaux.json"; Sha256 = ""; Text = "{}" }
                 Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = tpl }
                 Components = [ { Path = "ui/pack/components/Button.json"; Sha256 = ""; Text = "{}" } ]
-                Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = [] }
+                Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = []; ModalComponents = [] }
           let plain = (UiBrief.section [ screen plainTemplate ]).Value
           has "`src/BordereauxList.tsx`, component `BordereauxList`" plain "page"
           has "`ui-contract/specs/bordereaux.json`" plain "spec"

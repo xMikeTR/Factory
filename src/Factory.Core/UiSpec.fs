@@ -61,24 +61,24 @@ module UiCodeCheck =
                 if catalogued.Contains tag then
                     if not (List.contains md own) then
                         let expectedMods = String.Join(" | ", own)
-                        add "import" $"{tag} imported from '{md}', expected {expectedMods}"
+                        add (PageRule.name Import) $"{tag} imported from '{md}', expected {expectedMods}"
                     else
                         // `export` on the manifest says how the module exports the component. Absent stays lenient (default or named both pass).
                         let declared = ownManifests |> List.tryPick (fun (_, m, e) -> if m = md then e else None)
                         match exp, declared with
-                        | Some _, Some "default" -> add "import" $"<{tag}> is the default export of '{md}' (manifest export: default) but is imported by name"
-                        | None, Some "named" -> add "import" $"<{tag}> is a named export of '{md}' (manifest export: named) but is imported as a default"
-                        | Some e, _ when e <> tag -> add "import" $"<{tag}> is the export '{e}' imported as {tag} from '{md}', not {tag}"
+                        | Some _, Some "default" -> add (PageRule.name Import) $"<{tag}> is the default export of '{md}' (manifest export: default) but is imported by name"
+                        | None, Some "named" -> add (PageRule.name Import) $"<{tag}> is a named export of '{md}' (manifest export: named) but is imported as a default"
+                        | Some e, _ when e <> tag -> add (PageRule.name Import) $"<{tag}> is the export '{e}' imported as {tag} from '{md}', not {tag}"
                         | _ -> ()
                 elif List.contains md allowed then
-                    add "uncatalogued" $"<{tag}> comes from the UI library but has no approved manifest"
+                    add (PageRule.name Uncatalogued) $"<{tag}> comes from the UI library but has no approved manifest"
         let raws = Regex.Matches(code, @"<(button|table|input|select|h[1-6])\b") |> Seq.map (fun m -> m.Groups[1].Value) |> Seq.distinct |> Seq.toList
-        if not raws.IsEmpty then add "raw-element" ("raw elements: <" + String.Join(">, <", raws) + ">")
-        if Regex.IsMatch(code, @"style=\{\{") then add "inline-style" "inline style={{...}} found"
+        if not raws.IsEmpty then add (PageRule.name RawElement) ("raw elements: <" + String.Join(">, <", raws) + ">")
+        if Regex.IsMatch(code, @"style=\{\{") then add (PageRule.name InlineStyle) "inline style={{...}} found"
         let rawValues =
             Regex.Matches(code, """["'`](\d+(?:\.\d+)?px|#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))["'`]""")
             |> Seq.map (fun m -> m.Groups[1].Value) |> Seq.distinct |> Seq.toList
-        if not rawValues.IsEmpty then add "raw-value" "raw design values in the page: use tokens"
+        if not rawValues.IsEmpty then add (PageRule.name RawValue) "raw design values in the page: use tokens"
         List.ofSeq problems
 
     /// A page without popups, in one file: the check as it was.

@@ -132,6 +132,7 @@ module Json =
           Planned = (match o.["planned"] with null -> [] | _ -> strs p o "planned")
           Machine = (match o.["machine"] with null -> None | m -> Some(m.ToJsonString()))
           Overlays = (match o.["overlays"] with null -> [] | _ -> strs p o "overlays")
+          ModalComponents = (match o.["modalComponents"] with null -> [] | _ -> collect (arr p o "modalComponents") decodeUiText)
           Paths =
             (match o.["paths"] with
              | null -> []
@@ -465,6 +466,7 @@ module Json =
                                   if not s.Planned.IsEmpty then "planned", strArr s.Planned
                                   match s.Machine with Some m -> "machine", JsonNode.Parse m | None -> ()
                                   if not s.Overlays.IsEmpty then "overlays", strArr s.Overlays
+                                  if not s.ModalComponents.IsEmpty then "modalComponents", JsonArray(s.ModalComponents |> List.map text |> Array.ofList)
                                   if not s.Paths.IsEmpty then
                                       "paths",
                                       JsonArray(s.Paths |> List.map (fun p ->
@@ -721,6 +723,9 @@ module Json =
         | Abandon r ->
             set "type" (JsonValue.Create "abandon")
             set "reason" (JsonValue.Create r)
+        | Reopened feedback ->
+            set "type" (JsonValue.Create "reopened")
+            set "feedback" (JsonValue.Create feedback)
         o.ToJsonString()
 
     let decodeTaskEvent (text: string) : Result<TaskEvent, string list> =
@@ -768,4 +773,5 @@ module Json =
             | "review_accepted" -> ReviewAccepted(str "$" o "note", independenceOf "$.independence" (str "$" o "independence"))
             | "review_guided" -> ReviewGuided(str "$" o "guidance")
             | "abandon" -> Abandon(str "$" o "reason")
+            | "reopened" -> Reopened(str "$" o "feedback")
             | other -> fail $"$.type: unknown task event '{other}'")
