@@ -58,4 +58,28 @@ internal sealed partial class TaskLoop
             + "Write the files first (write_file), then read more only if you need to.";
         return true;
     }
+
+    private static bool IsWeak(Finding f) => f.Category.IsWeakTests;
+
+    /// What the next brief says after a blocking review. When the task's tests are frozen, the weak-tests findings cannot be
+    /// fixed by the implementer: they are listed apart, as staying open for a designer, and the rest are the work.
+    internal static string ReviewFailures(ReviewResult r)
+    {
+        const string head = "A reviewer who did not write this code found problems that must be fixed before the task can pass:\n";
+        if (!r.TestsFrozen || !r.Blocking.Any(IsWeak)) return head + FindingLines(r.Blocking);
+        return head + FindingLines(r.Blocking.Where(f => !IsWeak(f)))
+            + "\n\nThe reviewer also found the tests weak:\n" + FindingLines(r.Blocking.Where(IsWeak))
+            + "\nThose tests are frozen for this task (it has no testWrites): you cannot change them and need not. They stay open for a designer.";
+    }
+
+    /// The question a parked review asks. Weak tests on a frozen-tests task are the case no agent can fix: say so.
+    private string ParkQuestion(Progress p)
+    {
+        var weak = task.TestWrites.IsEmpty && p.OpenFindings.Any(IsWeak);
+        if (weak && p.OpenFindings.All(IsWeak))
+            return $"Task {_taskId} passed verify, but the reviewer found its tests weak, and they are frozen (the task has no testWrites), so no agent can change them. "
+                + $"Change the tests in the design, or accept the task with a note, or send it back with guidance for the implementation:\n{FindingLines(p.OpenFindings)}\nWhat now?";
+        return $"Task {_taskId} still has blocking review findings after {p.ReviewRounds} rounds:\n{FindingLines(p.OpenFindings)}\n"
+            + (weak ? "The weak-tests findings are about frozen tests (the task has no testWrites): they must be changed in the design.\n" : "") + "What now?";
+    }
 }

@@ -47,7 +47,7 @@ public class ResumeContextTests
         var green = L(Out("tests", 0));
         var (failures, verifyFailed) = Derive(Authored(), TaskEvent.NewTurnStarted(ModelTier.Standard), TaskEvent.TurnEnded, TaskEvent.VerifyRequested,
             TaskEvent.NewVerifyCompleted(green, L(Out("t", 1))),
-            TaskEvent.NewReviewCompleted(new ReviewResult(ListModule.OfSeq(new[] { finding }), FSharpList<Finding>.Empty, Independence.Independent)));
+            TaskEvent.NewReviewCompleted(new ReviewResult(ListModule.OfSeq(new[] { finding }), FSharpList<Finding>.Empty, Independence.Independent, false)));
         Assert.False(verifyFailed);
         Assert.Contains("src/Q.cs:4: wrong thing", failures);
     }

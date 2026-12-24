@@ -37,7 +37,7 @@ let red = match RedEvidence.Create([ outcome "a" 1 ], AssertionFailure) with Ok 
 let authored = TestsAuthored red
 let stashedRed = [ outcome "a" 1 ]
 let finding cat = { Category = cat; File = "src/Q.cs"; Line = 4; Message = "m" }
-let reviewed blocking advisory = ReviewCompleted { Blocking = blocking; Advisory = advisory; Independence = Independent }
+let reviewed blocking advisory = ReviewCompleted { Blocking = blocking; Advisory = advisory; Independence = Independent; TestsFrozen = false }
 let approved = reviewed [] []
 let verified = [ authored; TurnStarted Standard; TurnEnded; VerifyRequested; VerifyCompleted([ outcome "a" 0 ], stashedRed) ]
 
@@ -462,7 +462,7 @@ let tests: (string * (unit -> unit)) list =
                 NeedsDecisionRaised { Question = "q"; Elements = []; Source = "agent"; Options = abOptions; Recommended = Some "A" }
                 DecisionBound(DecisionId "D-1"); authored; ReturnedToTestAuthor "tests broken"; VerifyRequested; VerifyCompleted([ outcome "x" 0 ], stashedRed); Abandon "stop"
                 reviewed [ finding Security; finding WeakTests ] [ finding Design ]
-                ReviewCompleted { Blocking = []; Advisory = []; Independence = SameFamily }
+                ReviewCompleted { Blocking = []; Advisory = []; Independence = SameFamily; TestsFrozen = false }
                 ReviewAccepted("fine for now", SameFamily); ReviewGuided "use the repository, not a static" ]
           for e in evs do
               equal (Ok e) (Json.decodeTaskEvent (Json.encodeTaskEvent e)) "round trip"
@@ -976,6 +976,7 @@ let tests: (string * (unit -> unit)) list =
     @ Factory.Core.Tests.SkippedIsNotPassedTests.tests
     @ Factory.Core.Tests.StillWorksTests.tests
     @ Factory.Core.Tests.RunnableChecksTests.tests
+    @ Factory.Core.Tests.FrozenReviewTests.tests
 
 [<EntryPoint>]
 let main _ =

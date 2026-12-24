@@ -34,7 +34,7 @@ public static class ResumeContext
                             + "\n\nFix the tests inside your write paths. They must still fail against the current code.";
                     break;
                 case TaskEvent.ReviewCompleted rc when next.IsReady:
-                    failures = "A reviewer who did not write this code found problems that must be fixed before the task can pass:\n" + TaskLoop.FindingLines(rc.Item.Blocking);
+                    failures = TaskLoop.ReviewFailures(rc.Item);
                     break;
                 case TaskEvent.ReviewGuided g when state is TaskState.Reviewing rv:
                     failures = $"A designer read the open review findings and sends the task back: {g.guidance}\n\nOpen findings:\n{TaskLoop.FindingLines(rv.Item1.OpenFindings)}";

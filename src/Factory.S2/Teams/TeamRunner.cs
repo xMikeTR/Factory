@@ -290,8 +290,7 @@ internal sealed partial class TaskLoop(
     private async Task<TaskState> ReviewAsync(TaskState state, Progress progress, CancellationToken ct)
     {
         if (progress.ReviewRounds >= Core.MaxReviewRounds)
-            return await ApplyAsync(state, TaskEvent.NewNeedsDecisionRaised(ReviewDecision(
-                $"Task {_taskId} still has blocking review findings after {progress.ReviewRounds} rounds:\n{FindingLines(progress.OpenFindings)}\nWhat now?")), ct);
+            return await ApplyAsync(state, TaskEvent.NewNeedsDecisionRaised(ReviewDecision(ParkQuestion(progress))), ct);
 
         var round = progress.ReviewRounds + 1;
         var diff = await svc.Git.TaskDiffAsync(worktree, runId, ct);
@@ -326,7 +325,7 @@ internal sealed partial class TaskLoop(
         }
 
         var split = Review.split(accepted);
-        var result = new ReviewResult(split.Item1, split.Item2, svc.Reviewer.Independence);
+        var result = new ReviewResult(split.Item1, split.Item2, svc.Reviewer.Independence, task.TestWrites.IsEmpty);
         await LogReviewAsync(result.Blocking.IsEmpty ? "passed" : "blocked", round, tree, new
         {
             independence = result.Independence.ToString(),
@@ -336,8 +335,7 @@ internal sealed partial class TaskLoop(
         }, ct);
 
         state = await ApplyAsync(state, TaskEvent.NewReviewCompleted(result), ct);
-        if (state.IsReady)
-            _lastFailures = "A reviewer who did not write this code found problems that must be fixed before the task can pass:\n" + FindingLines(result.Blocking);
+        if (state.IsReady) _lastFailures = ReviewFailures(result);
         return state;
     }
 

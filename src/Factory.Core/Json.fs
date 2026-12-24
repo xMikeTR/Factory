@@ -710,6 +710,7 @@ module Json =
             set "blocking" (findingsNode r.Blocking)
             set "advisory" (findingsNode r.Advisory)
             set "independence" (JsonValue.Create(independenceName r.Independence))
+            if r.TestsFrozen then set "tests_frozen" (JsonValue.Create true) // absent means false, so older rows read as before
         | ReviewAccepted(note, independence) ->
             set "type" (JsonValue.Create "review_accepted")
             set "note" (JsonValue.Create note)
@@ -762,7 +763,8 @@ module Json =
                 ReviewCompleted
                     { Blocking = decodeFindings o "blocking"
                       Advisory = decodeFindings o "advisory"
-                      Independence = independenceOf "$.independence" (str "$" o "independence") }
+                      Independence = independenceOf "$.independence" (str "$" o "independence")
+                      TestsFrozen = (match o.["tests_frozen"] with null -> false | v -> (try v.GetValue<bool>() with _ -> fail "$.tests_frozen: expected a boolean")) }
             | "review_accepted" -> ReviewAccepted(str "$" o "note", independenceOf "$.independence" (str "$" o "independence"))
             | "review_guided" -> ReviewGuided(str "$" o "guidance")
             | "abandon" -> Abandon(str "$" o "reason")
