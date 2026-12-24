@@ -23,7 +23,8 @@ public static class Briefs
         string? approachNote, string? lastFailures, string? resolvedDecision,
         IReadOnlyList<PackFile>? context = null, ContextBundle? bundle = null,
         IReadOnlyList<(string Repo, string Path, string Source)>? generated = null,
-        string? referenceMapsFolder = null, IReadOnlyList<PlannedTask>? planTasks = null)
+        string? referenceMapsFolder = null, IReadOnlyList<PlannedTask>? planTasks = null,
+        int? fileLimit = null, IReadOnlyList<string>? nearLimit = null)
     {
         var elements = handover.Elements.Where(e => task.Elements.Contains(e.Id)).ToList();
         var decisions = handover.Decisions
@@ -101,6 +102,9 @@ public static class Briefs
         if (referenceMapsFolder is not null && ReferenceMaps.BriefSection(new ReferenceMapSource(referenceMapsFolder, handover.References)) is { } maps)
             sb.AppendLine().Append(maps);
 
+        // Told before the agent writes, with the other limits: the file-size rule (the gate that enforces it is FileSizeGate).
+        if (fileLimit is { } limit) sb.AppendLine().AppendLine("## File size").AppendLine(FileSizeModule.briefLine(limit));
+
         sb.AppendLine().AppendLine("## How this task is verified (fixed; you cannot change these)");
         foreach (var v in task.Verify)
         {
@@ -137,6 +141,9 @@ public static class Briefs
                 sb.AppendLine().AppendLine($"### `{f.Path}`{(why is null ? "" : $" ({why})")}").AppendLine("```").AppendLine(f.Text).AppendLine("```");
             }
         }
+
+        if (nearLimit is { Count: > 0 })
+            sb.AppendLine().AppendLine("## Files in your write paths near or over the size limit").AppendLine(string.Join("\n", nearLimit));
 
         if (approachNote is not null)
             sb.AppendLine().AppendLine("## Approach note from the planning turn").AppendLine(approachNote);

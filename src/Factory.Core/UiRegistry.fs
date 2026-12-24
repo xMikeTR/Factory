@@ -247,7 +247,7 @@ module UiBrief =
             "- An `anchored` overlay renders a popup under its anchor (`role=\"menu\"`, or `listbox` or `dialog`); a click outside it closes it without changing anything."
             "- A page state with `meta.unsaved: true` registers a `beforeunload` handler while the page is in it (call `event.preventDefault()` and set `event.returnValue`), and removes it when the page leaves that state. A page state that is not unsaved must not warn."
             "- An overlay transition with `sends` makes the page handle that event (the page's transitions on it are already in the machine); `closes: true` closes the overlay after it. Only a transition that commits (the page state's pending request, e.g. Save) sends a write request: staging, Apply, Cancel and Revert change the machine's state and what is shown, and never call the API."
-            "- The overlay screens' own specs (below) are built INSIDE this page's file, as components the page renders. They are not pages: do not give them a file, a route or a machine of their own."
+            "- The overlay screens' own specs (below) are components the page renders. They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either. They are not pages: do not give them a route or a machine of their own, and the page still owns the one machine and `useMachine`."
         ])
 
     /// Escape and a click outside an overlay change nothing, so the spec has no transition for them and designc's machine has no event. The
@@ -285,7 +285,7 @@ module UiBrief =
 
     let private overlayScreenLine (host: UiScreen) (o: UiScreen) =
         let manifests = String.Join(", ", o.Components |> List.map (fun c -> $"`ui-contract/manifests/{fileName c.Path}`"))
-        $"- Overlay `{o.Screen}` (component `{o.Component}`, built inside `{host.File}`): spec `ui-contract/specs/{o.Screen}.json`, template `ui-contract/templates/{fileName o.Template.Path}`" + (if manifests = "" then "" else $", manifests {manifests}") + "."
+        $"- Overlay `{o.Screen}` (component `{o.Component}`, rendered by the page `{host.File}`): spec `ui-contract/specs/{o.Screen}.json`, template `ui-contract/templates/{fileName o.Template.Path}`" + (if manifests = "" then "" else $", manifests {manifests}") + "."
 
     /// `all` is every screen of the handover: the overlay screens a page hosts are looked up there.
     let sectionWith (all: UiScreen list) (screens: UiScreen list) : string option =

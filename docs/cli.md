@@ -23,7 +23,7 @@ Add `--repo <dir>` to point at the code repo; it defaults to the current folder 
 Ask a few questions and write the config file (no secrets, no model call).
 
 ```
-factory-s2 setup [--section models|sandbox|contracts|pobserve|langfuse|npm|code-prs|commands] [flags] [--yes]
+factory-s2 setup [--section models|sandbox|contracts|pobserve|langfuse|npm|code-prs|commands|file-size] [flags] [--yes]
 factory-s2 setup profile <name>
 ```
 
@@ -33,6 +33,7 @@ factory-s2 setup profile <name>
 - `--model-frontier m, --model-standard m, --model-small m`: answer the model questions
 - `--reviewer-model m | --reviewer-same-family`: answer the reviewer question
 - `--code-prs host|local, --commands "<prefixes;...>", --repo <folder>`: code PRs and the commands an agent may run
+- `--file-size-mode off|report|block, --max-file-lines <n>`: file-size section (default block, 1000)
 - `--sandbox s, --designc-dir <designc app folder>`: sandbox section
 - `setup profile <name>`: save a run profile for `features`
 

@@ -189,6 +189,24 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return r.Output;
     }
 
+    /// The task's files that exist now and differ from the integration branch, as (path, path at the base). A file git sees as
+    /// renamed or moved (-M) carries its old path; a new file has none. Same staging dance as TaskDiffAsync.
+    public async Task<List<(string Path, string? From)>> TaskChangesAsync(string worktree, string runId, CancellationToken ct)
+    {
+        await GitAsync(worktree, ct, ["add", "-A", "-N", "--", .. Work]);
+        var r = await GitAsync(worktree, ct, ["diff", "-M", "--name-status", "-z", IntegrationBranch(runId), "--", .. Work, ":(exclude).factory"]);
+        await GitAsync(worktree, ct, "reset", "-q");
+        var e = r.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var changes = new List<(string, string?)>();
+        for (var i = 0; i < e.Length; i++)
+        {
+            var status = e[i][0];
+            if (status is 'R' or 'C' && i + 2 < e.Length) { changes.Add((e[i + 2], status == 'R' ? e[i + 1] : null)); i += 2; }
+            else if (i + 1 < e.Length) { if (status != 'D') changes.Add((e[i + 1], null)); i++; }
+        }
+        return changes;
+    }
+
     /// A file as the integration branch has it; null when the branch does not have it.
     public async Task<string?> BaseFileAsync(string worktree, string runId, string path, CancellationToken ct)
     {

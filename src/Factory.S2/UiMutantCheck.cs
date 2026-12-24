@@ -36,6 +36,7 @@ public sealed class UiMutantCheck(ILedger ledger, ISandboxFactory sandboxes, str
                 var cut = Math.Max(0, all.Count - max);
                 var mutants = all.Take(max).ToList();
                 var list = results[screen.Screen] = [];
+                List<string> covered = [];
                 if (notes.Any() || cut > 0)
                     await LogAsync(runId, "note", new { screen = screen.Screen, notes = notes.ToList(), cut }, ct);
                 if (mutants.Count == 0) continue;
@@ -48,15 +49,19 @@ public sealed class UiMutantCheck(ILedger ledger, ISandboxFactory sandboxes, str
                 }
                 else
                 {
-                    var original = await File.ReadAllTextAsync(pagePath, ct);
+                    var files = new List<(string File, string Text)>();
+                    foreach (var rel in UiPageFiles.Of(scratch.Path, screen.File))
+                        if (File.Exists(Path.Combine(scratch.Path, rel))) files.Add((rel, await File.ReadAllTextAsync(Path.Combine(scratch.Path, rel), ct)));
+                    covered = files.Select(f => f.File).ToList();
                     var states = UiSpecStates.ofSpec(screen.Spec.Text).Length;
                     sandbox ??= await sandboxes.ForTeamAsync("ui-mutants", scratch.Path, ct);
                     foreach (var m in mutants)
                     {
                         if (sandbox.Kind != "docker") { list.Add(new(m.Id, "could_not_run", Reason: "page tests need the runner image")); continue; }
-                        var applied = UiMutants.apply(original, m);
-                        if (applied.IsError) { list.Add(new(m.Id, "skipped", Reason: applied.ErrorValue)); continue; }
-                        list.Add(await TryAsync(runId, screen, m, applied.ResultValue, pagePath, original, scratch.Path, sandbox, states, timeout, ct));
+                        var (file, mutated, skipped) = UiPageFiles.Apply(files, m);
+                        if (file is null) { list.Add(new(m.Id, "skipped", Reason: skipped)); continue; }
+                        var target = Path.Combine(scratch.Path, file);
+                        list.Add(await TryAsync(runId, screen, m, mutated!, target, files.First(f => f.File == file).Text, scratch.Path, sandbox, states, timeout, ct));
                     }
                 }
 
@@ -66,7 +71,7 @@ public sealed class UiMutantCheck(ILedger ledger, ISandboxFactory sandboxes, str
                 var outcome = judged == 0 ? "could_not_run" : survived == 0 ? "all_killed" : "survivors";
                 await LogAsync(runId, outcome, new
                 {
-                    screen = screen.Screen, commit, score = judged == 0 ? (double?)null : Math.Round((double)killed / judged, 4),
+                    screen = screen.Screen, commit, files = covered, score = judged == 0 ? (double?)null : Math.Round((double)killed / judged, 4),
                     mutants = list.Select(r => new { id = r.Id, status = r.Status, killed_by = r.KilledBy, reason = r.Reason }),
                 }, ct);
             }

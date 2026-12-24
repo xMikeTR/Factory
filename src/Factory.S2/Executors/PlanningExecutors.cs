@@ -170,10 +170,11 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
                 """);
 
         var pagesMissing = await svc.PagesMissingPlacementsAsync(handover, runId, ct);
+        var nearLimit = await svc.NearLimitFilesAsync(runId, ct);
         var signals = new TurnSignals();
         var ws = new ScopedWorkspace(svc.Settings.RepoPath, [], [], [], signals, referenceMaps: mapSource);
         var agent = svc.Agents.Create(new AgentScope(runId, Roles.Planner), ModelTier.Frontier, Briefs.Prompt("planner"),
-            ws.PlannerTools(schema.RootElement, plan => Core.ValidatePlan(handover, plan, svc.Settings.RepoNames, pagesMissing).Errors), TurnBudget.ForPlanning("submit_plan"));
+            ws.PlannerTools(schema.RootElement, plan => Core.ValidatePlan(handover, plan, svc.Settings.RepoNames, pagesMissing, nearLimit, svc.Settings.FileSizeRule.MaxLines).Errors), TurnBudget.ForPlanning("submit_plan"));
         var response = await agent.RunAsync(brief, cancellationToken: ct);
 
         if (signals.SubmittedPlan is { } plan) await File.WriteAllTextAsync(svc.Settings.PlanPath(runId), plan, ct);
@@ -201,7 +202,7 @@ internal sealed class PlanValidatorExecutor(FactoryServices svc) : Executor("Pla
         var path = svc.Settings.PlanPath(msg.RunId);
         var handover = svc.LoadHandover(msg.RunId);
         var validation = File.Exists(path)
-            ? Core.ValidatePlan(handover, await File.ReadAllTextAsync(path, cancellationToken), svc.Settings.RepoNames, await svc.PagesMissingPlacementsAsync(handover, msg.RunId, cancellationToken))
+            ? Core.ValidatePlan(handover, await File.ReadAllTextAsync(path, cancellationToken), svc.Settings.RepoNames, await svc.PagesMissingPlacementsAsync(handover, msg.RunId, cancellationToken), await svc.NearLimitFilesAsync(msg.RunId, cancellationToken), svc.Settings.FileSizeRule.MaxLines)
             : new PlanValidation(null!, ["No plan was submitted: call submit_plan with the whole plan."]);
         // The probe's rule joins the validator's: a task only on satisfied elements needs a stated reason.
         if (validation.IsValid && BaselineProbe.PlanErrors(svc.Settings, msg.RunId, await File.ReadAllTextAsync(path, cancellationToken)) is { Length: > 0 } probeErrors)
@@ -210,6 +211,10 @@ internal sealed class PlanValidatorExecutor(FactoryServices svc) : Executor("Pla
         await svc.LogAsync(msg.RunId, "plan_validate", LedgerKinds.Plan,
             outcome: validation.IsValid ? "accepted" : "rejected",
             payload: JsonSerializer.Serialize(new { msg.Attempt, validation.Errors }), ct: cancellationToken);
+
+        if (validation.Warnings.Length > 0)
+            await svc.LogAsync(msg.RunId, "plan_validate", LedgerKinds.Plan, outcome: "file_size_code_area_too_narrow",
+                payload: JsonSerializer.Serialize(new { msg.Attempt, validation.Warnings }), ct: cancellationToken);
 
         object next = validation.IsValid
             ? new PlanAccepted(msg.RunId)

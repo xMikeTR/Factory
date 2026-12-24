@@ -81,10 +81,15 @@ public sealed record FactorySettings(
     IReadOnlyList<string>? CodegenTypescript = null,
     /// `codegen: { handWritten: off|report|block }`: how the `generated_boundary` stage treats hand-written clients and DTOs. Default report.
     QualityMode CodegenHandWritten = QualityMode.Report,
+    /// The file-size ratchet (block, 1000 lines unless set); see FileSizePolicy.
+    FileSizePolicy? FileSize = null,
     /// A change run's registry checked out (detached) at the approved commit, under the run folder; null for a single-item handover.
     /// Frozen inputs (P models, UI specs) are read from it; the registry's ledger and decisions stay in RegistryPath.
     string? ApprovedRegistry = null)
 {
+    /// The file-size ratchet in force (the default when none was resolved, as in tests that build settings by hand).
+    public FileSizePolicy FileSizeRule => FileSize ?? FileSizePolicy.Default;
+
     /// Where frozen design files are read from: the approved commit's worktree for a change run, else the registry folder.
     public string RegistryRead => ApprovedRegistry ?? RegistryPath;
 
@@ -119,6 +124,7 @@ public sealed record FactorySettings(
         CodegenCsharp: CodegenPolicyFile.Load(Path.GetFullPath(repo)).Csharp,
         CodegenTypescript: CodegenPolicyFile.Load(Path.GetFullPath(repo)).Typescript,
         CodegenHandWritten: CodegenPolicyFile.Load(Path.GetFullPath(repo)).HandWritten,
+        FileSize: FileSizePolicy.Resolve(QualityPolicyFile.Load(Path.GetFullPath(repo)), Environment.GetEnvironmentVariable(FileSizePolicy.ModeVariable), Environment.GetEnvironmentVariable(FileSizePolicy.LinesVariable)),
         TokenLintCommand: Environment.GetEnvironmentVariable("FACTORY_TOKEN_LINT_CMD"),
         PlaywrightCli: Environment.GetEnvironmentVariable("FACTORY_PLAYWRIGHT_CLI") != "0",
         ScreenshotCommand: Environment.GetEnvironmentVariable("FACTORY_SCREENSHOT_CMD"),
@@ -232,6 +238,12 @@ public sealed class FactoryServices(
         }
         return missing;
     }
+
+    /// Existing files at or near the file-size limit, for the plan check (null when the rule does not block).
+    public async Task<IReadOnlyDictionary<string, int>?> NearLimitFilesAsync(string runId, CancellationToken ct) =>
+        Settings.FileSizeRule.Mode == QualityMode.Block
+            ? await Quality.FileSizeGate.NearLimitAsync(RepoGits.Values.Append(Git), runId, Settings.BaseBranch, Settings.FileSizeRule.MaxLines, ct)
+            : null;
 
     /// The workspace a page file lives in: the repo of the element whose code areas cover it, else the repo named Ui (where the
     /// integrated page check reads it), else the primary repo.
