@@ -75,6 +75,7 @@ internal sealed class TaskLoop(
     private string? _approachNote;
     private Selection? _selection; // frozen at the approach turn; contents are read fresh each turn
     private string? _lastFailures;
+    private readonly StashCheckReuse _stashReuse = new(); // the last stash check answer, kept while the stashed tree stays the same
     private string? _handoff;
 
     /// Tool time after which a turn is handed off (FACTORY_IDLE_HANDOFF_SECONDS, default 200; 0 turns it off). The prompt
@@ -914,10 +915,9 @@ internal sealed class TaskLoop(
     /// vacuous verdict there is an implementation to take out) and the stash check after green.
     private async Task<List<VerifyOutcome>> RunWithImplStashedAsync(int attempt, string stage, CancellationToken ct)
     {
-        // Outside the stash, so the implementation it puts back counts as found.
-        await using (await svc.Git.LeaveAsFoundAsync(worktree, ct))
+        await using (await svc.Git.LeaveAsFoundAsync(worktree, ct)) // outside the stash, so the implementation it puts back counts as found
         await using (await svc.Git.StashImplAsync(worktree, await ImplPathsAsync(ct), StashKey, ct))
-            return await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, stage);
+            return stage == "stash_check" ? await _stashReuse.RunAsync(svc, runId, _teamId, task, attempt, worktree, ct) : await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, stage);
     }
 
     /// The implementation: changed paths under Writes.
