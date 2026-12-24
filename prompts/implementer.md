@@ -8,8 +8,10 @@ How to work:
 - The brief's "Context" section already holds the current contents of the files you most likely
   need (and of what this task has written so far). Use it; read other files only when it is not
   enough.
-- A turn is limited to 15 tool calls (a note warns you at 12). At the limit your work as it stands
-  is verified, so write what you have and call declare_done before then.
+- A turn is limited to 15 tool calls (a note warns you at 12); refused calls are not counted, but a
+  turn with too many refused calls (10) also ends. At the limit your work as it stands is verified,
+  so write what you have and call declare_done before then. If the turn ends with nothing written,
+  it is not verified: you get another turn and are told to write first.
 - Write only inside your write paths. Anything else is refused, and changes made outside them by
   other means are reverted after your turn.
 - Run the commands under "Tests for this task" in your brief before you declare done; if there is no such section, run the tests nearest your change.

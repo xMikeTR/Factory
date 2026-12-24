@@ -217,25 +217,33 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         if (!decision.Allowed)
         {
             await LogToolCallAsync(scope, tier, name, args, "denied", decision.Reason, ct);
-            if (RefusedAgain(refusals, name, args)) context.Terminate = true;
+            if (await RefusedAsync(scope, tier, budget, refusals, name, args, ct)) context.Terminate = true;
             return $"DENIED by policy: {decision.Reason}. This tool is not available to you; do not retry it.";
         }
 
         if (budget is not null && !budget.TryAdmit(name))
         {
             context.Terminate = true;
+            if (budget.RefusalsExhausted)
+            {
+                await LogToolCallAsync(scope, tier, name, args, "refusal_capped", "turn refusal limit reached", ct);
+                return "DENIED: this turn's limit of refused calls is reached. The turn is over.";
+            }
             await LogToolCallAsync(scope, tier, name, args, "capped", "turn tool-call limit reached", ct);
             return "DENIED: this turn's tool-call limit is reached. The turn is over.";
         }
 
         // The tool itself can still refuse (a path outside the role's writes, a protected path, a
         // command off the allow-list); that is a denial too and is ledgered as one.
-        var result = await next(context, ct);
+        object? result;
+        try { result = await next(context, ct); }
+        catch { budget?.Completed(name); throw; } // a call that blew up still ran
         var text = result switch { string str => str, JsonElement { ValueKind: JsonValueKind.String } j => j.GetString(), _ => null };
-        if (text is not null && text.StartsWith("DENIED", StringComparison.Ordinal))
+        var refused = text is not null && text.StartsWith("DENIED", StringComparison.Ordinal);
+        if (refused)
         {
             await LogToolCallAsync(scope, tier, name, args, "denied", text, ct);
-            if (RefusedAgain(refusals, name, args)) context.Terminate = true;
+            if (await RefusedAsync(scope, tier, budget, refusals, name, args, ct)) context.Terminate = true;
         }
         else
         {
@@ -243,10 +251,20 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
             await LogToolCallAsync(scope, tier, name, args, "allowed", decision.Reason, ct);
         }
 
-        if (budget?.Completed(name) is { } note)
+        if (!refused && budget?.Completed(name) is { } note)
             result = text is not null ? text + note : result;
         if (budget?.Exhausted == true || budget?.IdleHandoff == true) context.Terminate = true;
         return result;
+    }
+
+    /// Counts a refusal. True when the turn must end: the same call refused again and again, or too many refusals in the
+    /// turn (ledgered as `refusal_capped`, distinct from the tool-call cap).
+    private async ValueTask<bool> RefusedAsync(AgentScope scope, ModelTier tier, TurnBudget? budget, Dictionary<string, int> refusals, string name, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        var repeated = RefusedAgain(refusals, name, args);
+        var spent = budget?.Refused() == true;
+        if (spent) await LogToolCallAsync(scope, tier, name, args, "refusal_capped", "turn refusal limit reached", ct);
+        return repeated || spent;
     }
 
     /// The same call refused this many times in a row ends the turn: the agent is not learning from the refusal.

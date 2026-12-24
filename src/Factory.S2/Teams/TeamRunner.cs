@@ -290,8 +290,7 @@ internal sealed partial class TaskLoop(
     private async Task<TaskState> ReviewAsync(TaskState state, Progress progress, CancellationToken ct)
     {
         if (progress.ReviewRounds >= Core.MaxReviewRounds)
-            return await ApplyAsync(state, TaskEvent.NewNeedsDecisionRaised(ReviewDecision(
-                $"Task {_taskId} still has blocking review findings after {progress.ReviewRounds} rounds:\n{FindingLines(progress.OpenFindings)}\nWhat now?")), ct);
+            return await ApplyAsync(state, TaskEvent.NewNeedsDecisionRaised(ReviewDecision(ParkQuestion(progress))), ct);
 
         var round = progress.ReviewRounds + 1;
         var diff = await svc.Git.TaskDiffAsync(worktree, runId, ct);
@@ -326,7 +325,7 @@ internal sealed partial class TaskLoop(
         }
 
         var split = Review.split(accepted);
-        var result = new ReviewResult(split.Item1, split.Item2, svc.Reviewer.Independence);
+        var result = new ReviewResult(split.Item1, split.Item2, svc.Reviewer.Independence, task.TestWrites.IsEmpty);
         await LogReviewAsync(result.Blocking.IsEmpty ? "passed" : "blocked", round, tree, new
         {
             independence = result.Independence.ToString(),
@@ -336,8 +335,7 @@ internal sealed partial class TaskLoop(
         }, ct);
 
         state = await ApplyAsync(state, TaskEvent.NewReviewCompleted(result), ct);
-        if (state.IsReady)
-            _lastFailures = "A reviewer who did not write this code found problems that must be fixed before the task can pass:\n" + FindingLines(result.Blocking);
+        if (state.IsReady) _lastFailures = ReviewFailures(result);
         return state;
     }
 
@@ -392,6 +390,7 @@ internal sealed partial class TaskLoop(
     /// escalate) and it runs in the phase's role.
     private async Task<TaskState> NextTurnAsync(TaskState state, Progress progress, Phase phase, CancellationToken ct)
     {
+        if (phase.IsTestAuthor && task.TestWrites.IsEmpty) return await NoTestAuthorAsync(state, progress, ct); // frozen tests: nobody to write them
         if (_doneDeclared)
         {
             _doneDeclared = false;
@@ -400,7 +399,7 @@ internal sealed partial class TaskLoop(
             return await ApplyAsync(state, TaskEvent.VerifyRequested, ct);
         }
 
-        await EnsureContextAsync(phase.IsTestAuthor, ct);
+        RestartStallOnPhaseChange(phase); await EnsureContextAsync(phase.IsTestAuthor, ct);
         var decision = await svc.Configurator.DecideAsync(new TurnContext(
             _taskId, progress.Turns, progress.VerifyAttempts, _approachNote is not null, _lastVerifyFailed, _turnsWithoutChange), ct);
         await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "configurator", LedgerKinds.Configurator,
@@ -409,8 +408,7 @@ internal sealed partial class TaskLoop(
 
         return decision.Kind switch
         {
-            // A stall is pipeline trouble, not a question about the design: the task fails with what the harness saw,
-            // so no needs-decision reaches the registry's gate. A fresh run follows the fix.
+            // A stall is pipeline trouble, not a design question: the task fails with what the harness saw, no needs-decision. A fresh run follows the fix.
             TurnKind.Escalate => await ApplyAsync(state, TaskEvent.NewAbandon(StallReason(decision.Reason)), ct),
             TurnKind.Plan => await PlanTurnAsync(state, decision.Tier, ct),
             TurnKind.Act => await ActTurnAsync(state, decision.Tier, phase, ct),
@@ -509,7 +507,7 @@ internal sealed partial class TaskLoop(
             return await ApplyAsync(state, TaskEvent.NewReturnedToTestAuthor(problem), ct);
         }
 
-        _doneDeclared = (signals.DoneSummary is not null || signals.Capped) && reverted.Count == 0;
+        _doneDeclared = (signals.DoneSummary is not null || signals.Capped) && reverted.Count == 0 && !await CappedWithNothingWrittenAsync(signals, phase, ct);
         return await ApplyAsync(state, TaskEvent.TurnEnded, ct);
     }
 
@@ -542,10 +540,10 @@ internal sealed partial class TaskLoop(
                 + "Your edits are on the worktree; read what you need again and carry on, do not start over.";
         foreach (var (id, reason) in signals.DeclaredEquivalents)
             if (_lastMutants.TryGetValue(id, out var claimed)) _claims[MutantKey(claimed)] = reason; // a mutant of the last run only
-        // At the cap the turn counts as done: verify (or the red run) judges whatever is on the worktree.
-        if (budget.Exhausted) signals.Capped = true;
+        // At a cap the turn counts as done (verify or the red run judges the worktree) unless nothing was written; the row says which cap.
+        if (budget.Exhausted || budget.RefusalsExhausted) signals.Capped = true;
         await LogTurnAsync("act", role, tier, response.Usage,
-            new { role, tool_calls = budget.Calls, handoff = budget.IdleHandoff ? "idle" : null, browser = svc.Settings.BrowserVariant, files = signals.FilesWritten, done = signals.DoneSummary, capped = signals.Capped, needs_decision = signals.NeedsDecision?.Question, returned_to_test_author = signals.ReturnedToTestAuthor }, ct);
+            new { role, tool_calls = budget.Calls, handoff = budget.IdleHandoff ? "idle" : null, browser = svc.Settings.BrowserVariant, files = signals.FilesWritten, done = signals.DoneSummary, capped = budget.Exhausted, refusal_capped = budget.RefusalsExhausted, refused_calls = budget.Refusals, needs_decision = signals.NeedsDecision?.Question, returned_to_test_author = signals.ReturnedToTestAuthor }, ct);
     }
 
     /// The TestAuthor declared done: run its tests without the implementation. They must fail;

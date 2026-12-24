@@ -349,12 +349,21 @@ public sealed class ScopedWorkspace(
         $"exit 124 (timed out after {cap.TotalSeconds:0} s, including any wait for a free slot)\n{tail}\n"
         + "Commands that long are not run here: declare_done runs the verify checks outside your turn. Run a narrower command, or declare_done.";
 
+    private static readonly HashSet<string> FileLookingCommands = new(StringComparer.Ordinal)
+        { "ls", "dir", "pwd", "find", "tree", "cat", "head", "tail", "less", "more", "type", "grep", "rg", "stat", "wc", "file" };
+
+    /// A refused command that only looks at files: the tools that do that job. The allow-list itself stays as it is.
+    private static string LookingAtFilesHint(string cmd) =>
+        FileLookingCommands.Contains(cmd.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "")
+            ? ". To look at files use list_files (a folder) and read_file (a file)."
+            : "";
+
     [Description("Run an allow-listed build or test command from the repository root, e.g. 'dotnet test tests/X'. Returns exit code and the output tail.")]
     public async Task<string> RunCommand([Description("the command line")] string command, CancellationToken ct = default)
     {
         var cmd = command.Trim();
         if (!commandAllowList.Any(prefix => cmd == prefix || cmd.StartsWith(prefix + " ", StringComparison.Ordinal)))
-            return $"DENIED: only these commands are allowed: {string.Join(", ", commandAllowList)}";
+            return $"DENIED: only these commands are allowed: {string.Join(", ", commandAllowList)}{LookingAtFilesHint(cmd)}";
         // The same facts the policy layers use, so a command cannot be allowed here that they would deny.
         if (UiPolicyFacts.updatesSnapshots(cmd)) return $"DENIED: {UiContractRules.PreviewUpdate}.";
         if (UiPolicyFacts.touchesUiContract(cmd)) return $"DENIED: {UiContractRules.ContractShell}.";

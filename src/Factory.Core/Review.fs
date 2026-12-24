@@ -28,7 +28,9 @@ type Independence =
 type ReviewResult =
     { Blocking: Finding list
       Advisory: Finding list
-      Independence: Independence }
+      Independence: Independence
+      /// The task has no testWrites, so its tests are frozen and no test author can change them.
+      TestsFrozen: bool }
 
 /// Proof that a task was reviewed: the advice that stays on the PR, findings a designer accepted
 /// at the round limit, who reviewed, how many rounds it took.
@@ -42,6 +44,8 @@ type ReviewEvidence =
 type ReviewTarget =
     | ToTestAuthor
     | ToImplementer
+    /// Only weak tests were found and the tests are frozen: nobody can fix it, so a person decides.
+    | ToDesigner
 
 /// The new-side lines a unified diff shows: Visible = added + context lines of every hunk.
 type ParsedDiff =
@@ -145,6 +149,13 @@ module Review =
     /// the tests change first, because the implementation is judged against them.
     let route (blocking: Finding list) : ReviewTarget =
         if blocking |> List.exists (fun f -> f.Category = WeakTests) then ToTestAuthor else ToImplementer
+
+    /// `route`, for a task whose tests are frozen: weak tests cannot go to a test author. With other blocking findings the
+    /// implementer gets them (the weak ones stay open on the task); with only weak tests a designer decides.
+    let routeFor (testsFrozen: bool) (blocking: Finding list) : ReviewTarget =
+        if not testsFrozen then route blocking
+        elif blocking |> List.forall (fun f -> f.Category = WeakTests) then ToDesigner
+        else ToImplementer
 
     /// A re-review may add findings only on lines the fix changed; a finding that is the same
     /// category in the same file as one still open is that finding, not a new one.

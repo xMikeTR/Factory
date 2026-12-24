@@ -399,9 +399,11 @@ module TaskState =
                 let p' = { p with ReviewRounds = rounds; OpenFindings = blocking }
                 if rounds >= maxReviewRounds then Ok(Reviewing(p', ph, ev, None)) // a designer decides next
                 else
-                    match Review.route blocking with
+                    match Review.routeFor r.TestsFrozen blocking with
                     | ToTestAuthor -> Ok(Ready(fixable p', TestAuthor))
                     | ToImplementer -> Ok(Ready(fixable p', ph))
+                    // Parked exactly as when the rounds run out (so accept and guide work, and guidance buys fresh rounds).
+                    | ToDesigner -> Ok(Reviewing({ p' with ReviewRounds = maxReviewRounds }, ph, ev, None))
         | NeedsDecisionRaised n, None -> Ok(Reviewing(p, ph, ev, Some n)) // rounds ran out, or no usable review could be had
         | ReviewAccepted(note, independence), Some _ ->
             passed { Advisory = []; Accepted = p.OpenFindings; Independence = independence; Rounds = p.ReviewRounds; Note = Some note }
@@ -432,7 +434,9 @@ module TaskState =
     ///   Reviewing(p,ph,ev,None)    + ReviewCompleted r     -> Passed(ev, review) if nothing blocks; else ReviewRounds+1 and
     ///                                                         Ready(p, TestAuthor) for weak tests, Ready(p, ph) otherwise (both leave at least one
     ///                                                         verify attempt for the fix: VerifyAttempts capped at Max-1),
-    ///                                                         or, at maxReviewRounds, Reviewing awaiting a ND (not a turn)
+    ///                                                         or, at maxReviewRounds, Reviewing awaiting a ND (not a turn).
+    ///                                                         A frozen-tests review (TestsFrozen): weak tests go to the implementer with the other
+    ///                                                         findings, or, when they are the only ones, park like exhausted rounds
     ///   Reviewing(p,None)          + NeedsDecisionRaised n -> Reviewing(.., Some n) (rounds ran out, or no usable review)
     ///   Reviewing(.., Some _)      + ReviewAccepted        -> Passed(ev, open findings accepted)
     ///   Reviewing(.., Some _)      + ReviewGuided          -> Ready(p, ph); ReviewRounds reset only if they had run out
