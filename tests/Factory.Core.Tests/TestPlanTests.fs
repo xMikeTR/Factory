@@ -52,6 +52,24 @@ let tests: (string * (unit -> unit)) list =
           check (s.Contains "No existing test covers Engine; the tests you write are its only cover.") "unmapped line"
           check (not (s.Contains "Run before declare_done")) "no commands"
           equal None (TestPlan.briefSection (TestPlan.forTask None map (task [ "Nope" ]))) "none"
+      "test plan: a frozen task is not told its own tests are the only cover; a task with testWrites keeps the old line", fun () ->
+          let invoiceMap = { map with Unmapped = [ "InvoiceTotals", "no existing test references its code" ] }
+          let tt = TestPlan.forTask None invoiceMap (task [ "InvoiceTotals" ])
+          let open' = TestPlan.briefSectionFor false tt |> Option.get
+          equal "## Tests for this task\nNo existing test covers InvoiceTotals; the tests you write are its only cover." open' "unchanged"
+          equal (TestPlan.briefSection tt) (Some open') "default is the unfrozen text"
+          let frozen = TestPlan.briefSectionFor true tt |> Option.get
+          equal "## Tests for this task\nNo mapped existing test covers InvoiceTotals. This task may not write tests; the checks listed under \"How this task is verified\" judge it." frozen "frozen"
+          check (not (frozen.Contains "only cover")) "no only-cover claim"
+      "test plan: the frozen reviewer note says tests cannot be added, lists the checks and keeps behaviour bugs in scope", fun () ->
+          let n = TestPlan.frozenReviewNote [ "totals-add-up"; "rounding (manual)" ] [ "InvoiceList" ]
+          check (n.Contains "cannot add or edit tests") "cannot write"
+          check (n.Contains "missing test is not a defect") "not a defect"
+          check (n.Contains "real behaviour bugs") "bugs stay"
+          check (n.Contains "itself wrong or proves nothing") "checks can be wrong"
+          check (n.Contains "- totals-add-up") "verify name"
+          check (n.Contains "generated page test for screen `InvoiceList`") "page test"
+          check (not ((TestPlan.frozenReviewNote [] []).Contains "Checks that judge")) "no checks, no list"
       "test plan: commands become one shell line that runs all of them and fails if any failed", fun () ->
           equal "s=0; a || s=1; b || s=1; exit $s" (TestPlan.shellLine [ "a"; "b" ]) "line" ]
 

@@ -296,7 +296,7 @@ internal sealed partial class TaskLoop(
         var diff = await svc.Git.TaskDiffAsync(worktree, runId, ct);
         var tree = await svc.Git.SnapshotAsync(worktree, ct);
         var request = new ReviewRequest(runId, _teamId, _taskId, worktree,
-            Briefs.Task(handover, task, [], _approachNote, null, _resolvedDecision, planTasks: PlanTasks()).Text, diff, round, progress.OpenFindings.ToList());
+            ReviewBrief.Text(handover, task, Briefs.Task(handover, task, [], _approachNote, null, _resolvedDecision, planTasks: PlanTasks()).Text), diff, round, progress.OpenFindings.ToList());
 
         var verdict = await svc.Reviewer.ReviewAsync(request, ct);
         if (verdict is ReviewVerdict.Malformed)
