@@ -37,41 +37,44 @@ public static class UiPopupFiles
     }
 
     /// The popup's outermost element needs a role from its mode (`UiBrief.modalRoles` / `anchoredRoles`), or the page walk finds no popup.
-    /// Judged on the file's text, so it stays silent whenever the role could come from somewhere else: a `role={...}` expression, a
-    /// pack component the file uses that is the modal provider, the template's layout, or any used component whose manifest mentions a role.
-    /// A popup without `host.mode` (an old handover) is not judged.
+    /// Judged only on the popup's own component file, and only when the element that component returns is clearly a plain lowercase HTML tag
+    /// (a native `<dialog>` included: the walk selects `[role=dialog]`) with no spread, and the file sets no `role` anywhere. Anything else
+    /// (a component or fragment as root, a ternary, a helper file, a spec without `host.mode`) stays silent: the role may come from elsewhere.
     public static PageFinding? MissingRole(UiScreen popup, string path, string code)
     {
         var mode = UiPageBrief.hostMode(popup);
-        if (mode is null) return null;
-        var roles = mode.Value == "modal" ? new[] { "dialog", "alertdialog" } : new[] { "menu", "listbox", "dialog", "alertdialog" };
-        if (Regex.IsMatch(code, @"role\s*=\s*\{")) return null;
-        if (Regex.IsMatch(code, @"role\s*=\s*[""'](" + string.Join("|", roles) + @")[""']")) return null;
-        if (UsesProvider(popup, code)) return null;
+        if (mode is null || PlainRootTag(popup.Component, code) is not { } tag) return null;
+        if (Regex.IsMatch(code, @"\brole\s*[=:]")) return null;
         var need = mode.Value == "modal" ? "role=\"dialog\" with aria-modal=\"true\"" : "role=\"menu\", \"listbox\" or \"dialog\"";
         return new PageFinding("popup-role",
-            $"popup '{popup.Screen}' ({mode.Value}) has no {need} on its outermost element, so the page walk cannot find it; add the role to the wrapper (the approved outline shows the contents only), or use the pack component that provides it", path, null);
+            $"popup '{popup.Screen}' ({mode.Value}) has no {need} on its outermost element (<{tag}>), so the page walk cannot find it; add the role to the wrapper (the approved outline shows the contents only)", path, null);
     }
 
-    private static bool UsesProvider(UiScreen popup, string code)
+    /// The tag of the element the component `name` returns, when it is a lowercase HTML tag without a spread; null when unsure. Only a
+    /// `return <` or `=> <` outside any call's parentheses and at most one brace deep counts, so a mapped inner callback is never the root.
+    private static string? PlainRootTag(string name, string code)
     {
-        foreach (var m in popup.ModalComponents.Concat(popup.Components))
+        var decl = Regex.Match(code, @"\b(?:function|const|let|class)\s+" + Regex.Escape(name) + @"\b");
+        if (!decl.Success) return null;
+        int paren = 0, brace = 0;
+        for (var i = decl.Index + decl.Length; i < code.Length; i++)
         {
-            try
+            var c = code[i];
+            if (c is '"' or '\'' or '`') { i = code.IndexOf(c, i + 1); if (i < 0) return null; continue; }
+            if (c == '(') paren++; else if (c == ')') paren--; else if (c == '{') brace++; else if (c == '}') brace--;
+            if (paren != 0 || brace > 1 || (c == 'r' && i > 0 && (char.IsLetterOrDigit(code[i - 1]) || code[i - 1] == '_'))) continue;
+            var m = Regex.Match(code.Substring(i), @"^(?:return|=>)\s*\(?\s*<([A-Za-z][\w.]*)?");
+            if (!m.Success) continue;
+            var tag = m.Groups[1].Value;
+            if (!Regex.IsMatch(tag, "^[a-z][a-z0-9]*$")) return null;
+            int j = i + m.Length, depth = 0;
+            for (; j < code.Length && !(code[j] == '>' && depth == 0); j++)
             {
-                using var d = JsonDocument.Parse(m.Text);
-                var provides = popup.ModalComponents.Contains(m) || Regex.IsMatch(m.Text, @"""(role|provides)""", RegexOptions.IgnoreCase);
-                if (provides && d.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
-                    && Regex.IsMatch(code, @"<" + Regex.Escape(n.GetString()!) + @"\b")) return true;
+                if (code[j] == '{') depth++; else if (code[j] == '}') depth--;
             }
-            catch (JsonException) { }
+            return code.Substring(i + m.Length, Math.Max(0, j - i - m.Length)).Contains("...") ? null : tag;
         }
-        if (UiBrief.layoutOf(popup.Template.Text) is { } l)
-        {
-            var (import, export) = (l.Value.Item1, l.Value.Item2);
-            if (export != "default" ? Regex.IsMatch(code, @"<" + Regex.Escape(export) + @"\b") : code.Contains(import)) return true;
-        }
-        return false;
+        return null;
     }
 
     private static bool IsPopupFile(UiScreen popup, string path, string code) =>

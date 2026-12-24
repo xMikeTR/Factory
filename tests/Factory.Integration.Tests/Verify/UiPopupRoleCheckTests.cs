@@ -80,16 +80,38 @@ public sealed class UiPopupRoleCheckTests : IDisposable
         Assert.DoesNotContain(ok, x => x.Item2.Rule == "popup-role");
     }
 
+    private static string Src(string body) => "import { Button, Dialog } from \"@acme/ui\";\nexport const DeleteInvoiceConfirm = () => " + body + ";\n";
+
     [Fact]
-    public void A_role_from_an_imported_pack_component_or_an_expression_passes_and_a_spec_without_mode_is_not_judged()
+    public void A_component_root_a_spread_a_role_prop_or_an_unresolved_root_is_silent()
     {
-        const string Code = "import { Modal } from \"@acme/ui\";\nexport const DeleteInvoiceConfirm = () => <Modal><p data-ui-id=\"confirm\" /></Modal>;\n";
-        var provider = Modal("""{"name":"Modal","import":"@acme/ui","provides":["modal"],"role":"dialog"}""");
-        Assert.Null(UiPopupFiles.MissingRole(provider, ModalFile, Code));
-        Assert.NotNull(UiPopupFiles.MissingRole(Modal(), ModalFile, Code));
-        Assert.Null(UiPopupFiles.MissingRole(Modal(), ModalFile, "export const X = () => <div role={r} />;"));
+        var m = Modal();
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, Src("<Dialog><Button data-ui-id=\"confirm\" /></Dialog>")));
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, Src("<ui.Menu><p /></ui.Menu>")));
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, Src("(\n  <>\n    <p />\n  </>\n)")));
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, "export const DeleteInvoiceConfirm = (props) => <div {...props}><p /></div>;"));
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, "const extra = { role: \"dialog\" };\nexport const DeleteInvoiceConfirm = () => <div {...extra}><p /></div>;"));
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, "export const DeleteInvoiceConfirm = ({ open }) => open ? <div><p /></div> : null;"));
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, "export const DeleteInvoiceConfirm = () => <div role={r} />;"));
+        Assert.Null(UiPopupFiles.MissingRole(m, ModalFile, Src("<div><ul role=\"menu\"><li /></ul></div>")));
+    }
+
+    [Fact]
+    public void A_helper_file_and_a_spec_without_mode_are_not_judged()
+    {
+        Assert.Null(UiPopupFiles.MissingRole(Modal(), "src/components/ConfirmButtons.tsx", "export const ConfirmButtons = () => <div><p data-ui-id=\"confirm\" /></div>;"));
         var noMode = Screen("invoice-delete", "DeleteInvoiceConfirm", "", """{"screen":"invoice-delete","slots":{}}""", []);
-        Assert.Null(UiPopupFiles.MissingRole(noMode, ModalFile, Code));
+        Assert.Null(UiPopupFiles.MissingRole(noMode, ModalFile, Src("<div><p /></div>")));
+    }
+
+    [Fact]
+    public void A_plain_root_with_mapped_items_inside_and_a_native_dialog_still_fail()
+    {
+        const string Mapped = "export const DeleteInvoiceConfirm = ({ lines }) => {\n  const items = lines.map(l => <Item key={l} />);\n  return (\n    <div>{items}{lines.map(l => <li key={l} />)}</div>\n  );\n};\n";
+        Assert.NotNull(UiPopupFiles.MissingRole(Modal(), ModalFile, Mapped));
+        Assert.NotNull(UiPopupFiles.MissingRole(Modal(), ModalFile, Src("<dialog open><p /></dialog>")));
+        // a mapped callback before the return is not mistaken for a component root
+        Assert.Null(UiPopupFiles.MissingRole(Modal(), ModalFile, "export const DeleteInvoiceConfirm = ({ lines }) => {\n  const items = lines.map(l => <div key={l} />);\n  return <Dialog>{items}</Dialog>;\n};\n"));
     }
 
     public void Dispose()
