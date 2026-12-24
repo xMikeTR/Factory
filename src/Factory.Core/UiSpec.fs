@@ -4,9 +4,6 @@ open System
 open System.Text.Json
 open System.Text.RegularExpressions
 
-/// One way a page departs from its spec, by rule name. Detail names ids and tags, never sample values.
-type UiCodeProblem = { Rule: string; Detail: string }
-
 /// A port of the kit's tools/check-code.ts: static, regex-level, cheap. The page tests catch what this cannot.
 [<RequireQualifiedAccess>]
 module UiCodeCheck =
@@ -21,24 +18,14 @@ module UiCodeCheck =
         | Some v when v.ValueKind = JsonValueKind.String -> Some(v.GetString())
         | _ -> None
 
-    /// placement id -> component, from every slot of the spec.
-    let private placements (spec: JsonElement) =
-        match props spec "slots" with
-        | Some slots when slots.ValueKind = JsonValueKind.Object ->
-            [ for slot in slots.EnumerateObject() do
-                  if slot.Value.ValueKind = JsonValueKind.Array then
-                      for p in slot.Value.EnumerateArray() do
-                          match str p "id", str p "component" with
-                          | Some id, Some c -> yield id, c
-                          | _ -> () ]
-        | _ -> []
-
     /// The placement ids a spec asks the page to carry.
     let placementIds (specJson: string) : string list =
         use spec = JsonDocument.Parse specJson
-        placements spec.RootElement |> List.map fst |> List.distinct
+        UiPageIds.placements spec.RootElement |> List.map fst |> List.distinct
 
-    let check (specJson: string) (manifestJsons: string list) (code: string) : UiCodeProblem list =
+    /// The page judged against its own spec and the specs of the popups it hosts (see UiPageIds for how ids are judged); `lenient`
+    /// is true when a local import of the page could not be read. The manifests are the page's and the popups'.
+    let checkPage (specJson: string) (popupSpecs: string list) (lenient: bool) (manifestJsons: string list) (code: string) : UiCodeProblem list =
         use spec = JsonDocument.Parse specJson
         let manifests =
             manifestJsons
@@ -47,24 +34,10 @@ module UiCodeCheck =
                 str d.RootElement "name" |> Option.defaultValue "", str d.RootElement "import" |> Option.defaultValue "", str d.RootElement "export")
         let allowed = manifests |> List.map (fun (_, m, _) -> m) |> List.distinct
         let catalogued = manifests |> List.map (fun (n, _, _) -> n) |> Set.ofList
-        let expected = placements spec.RootElement
         let problems = ResizeArray<UiCodeProblem>()
         let add rule detail = problems.Add { Rule = rule; Detail = detail }
 
-        let found = Collections.Generic.Dictionary<string, string>()
-        let tags = Regex.Matches(code, @"<([A-Za-z][A-Za-z0-9.]*)\b") |> Seq.toList
-        for m in Regex.Matches(code, """data-ui-id=\{?["']([\w-]+)["']\}?""") do
-            let tag = tags |> List.filter (fun t -> t.Index < m.Index) |> List.tryLast |> Option.map (fun t -> t.Groups[1].Value) |> Option.defaultValue "?"
-            let id = m.Groups[1].Value
-            if found.ContainsKey id then add "duplicate-id" $"duplicate data-ui-id '{id}'" else found[id] <- tag
-        for (id, comp) in expected do
-            match found.TryGetValue id with
-            | true, tag when tag <> comp -> add "placement-component" $"'{id}' should be <{comp}>, code has <{tag}>"
-            | true, _ -> ()
-            | _ -> add "placement-missing" $"spec placement '{id}' ({comp}) has no element with data-ui-id=\"{id}\""
-        let known = expected |> List.map fst |> Set.ofList
-        for kv in found do
-            if not (known.Contains kv.Key) then add "unspecified-id" $"<{kv.Value} data-ui-id=\"{kv.Key}\"> is not in the spec"
+        problems.AddRange(UiPageIds.check specJson popupSpecs lenient code)
 
         // Value imports as (local name, imported export, module); export None is the default export.
         // Type-only imports (`import type`, inline `type X`) bring no component. Namespace imports are not read.
@@ -107,6 +80,9 @@ module UiCodeCheck =
             |> Seq.map (fun m -> m.Groups[1].Value) |> Seq.distinct |> Seq.toList
         if not rawValues.IsEmpty then add "raw-value" "raw design values in the page: use tokens"
         List.ofSeq problems
+
+    /// A page without popups, in one file: the check as it was.
+    let check (specJson: string) (manifestJsons: string list) (code: string) : UiCodeProblem list = checkPage specJson [] false manifestJsons code
 
 /// The screen's states in spec order.
 [<RequireQualifiedAccess>]
@@ -771,11 +747,11 @@ type ScenarioFailure = { Criterion: string; Kind: string }
 module UiBlame =
     let tasks (elements: ElementSpec list) (tasks: PlannedTask list) (component': string) (file: string) : string option * TaskId list =
         let element = elements |> List.tryFind (fun e -> e.Name = component')
+        // The tasks that wrote the page file own its failures; only when none did (the page came from elsewhere) the element's tasks are blamed.
         let blamed =
-            tasks
-            |> List.filter (fun t ->
-                (element |> Option.exists (fun e -> List.contains e.Id t.Elements))
-                || t.Writes |> List.exists (fun w -> PathPattern.matches w file))
+            match tasks |> List.filter (PageWriters.writes file) with
+            | [] -> tasks |> List.filter (fun t -> element |> Option.exists (fun e -> List.contains e.Id t.Elements))
+            | writers -> writers
             |> List.map (fun t -> t.Id)
         element |> Option.map (fun e -> e.Id.Value), blamed
 

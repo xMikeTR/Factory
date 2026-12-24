@@ -62,12 +62,12 @@ let private tk id elements writes =
       TestWrites = []; DependsOn = []; Covers = []; Verify = []; Unit = None }
 
 let tests : (string * (unit -> unit)) list =
-    [ "ui blame: tasks that link the component's element or write its file", fun () ->
+    [ "ui blame: the task that writes the component's file, else the tasks that link its element", fun () ->
           let els = [ el "E1" "BordereauxList"; el "E2" "Other" ]
           let ts = [ tk "T-1" [ "E1" ] []; tk "T-2" [ "E2" ] [ "src/BordereauxList.tsx" ]; tk "T-3" [ "E2" ] [ "src/other/**" ] ]
           let element, blamed = UiBlame.tasks els ts "BordereauxList" "src/BordereauxList.tsx"
           equal (Some "E1") element "element"
-          equal [ TaskId "T-1"; TaskId "T-2" ] blamed "blamed"
+          equal [ TaskId "T-2" ] blamed "only the task that writes the file"
           equal [] (snd (UiBlame.tasks els ts "Nobody" "src/none.tsx")) "none"
       "ui blame: a task answers for placements only when it writes the page and no later page writer depends on it", fun () ->
           let page = "src/OrdersGrid.tsx"

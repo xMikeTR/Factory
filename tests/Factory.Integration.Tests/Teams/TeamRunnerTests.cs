@@ -62,6 +62,42 @@ public class TeamRunnerTests
         Assert.Contains("T-001: title", log.Output);
     }
 
+    private const string PageSpec = """{"screen":"orders","component":"OrdersPage","slots":{"main":[{"id":"hdr","component":"PageHeader"}]}}""";
+    private const string PopupSpec = """{"screen":"orders-edit","component":"EditDialog","slots":{"main":[{"id":"cancel","component":"Button"}]}}""";
+    private const string PageManifest = """{"name":"PageHeader","import":"@acme/ui"}""";
+    private const string ButtonManifest = """{"name":"Button","import":"@acme/ui"}""";
+    private static string PageCode(string from) =>
+        $"import {{ PageHeader, Button }} from \"{from}\";\nexport const OrdersPage = () => <PageHeader data-ui-id=\"hdr\" />;\nconst EditDialog = () => <Button data-ui-id=\"cancel\" />;\n";
+
+    /// The page task's own verify runs the static page check: a wrong import comes back as ordinary retry feedback, not at the final step.
+    [Fact]
+    public async Task A_page_task_with_a_wrong_import_fails_its_own_verify_and_is_told_what_to_fix()
+    {
+        var model = new ScriptedChatClient(
+            Say("Approach: write the page"),
+            Call("declare_done", new { summary = "verify block already fails" }), Say("done"),
+            Call("write_file", new { path = NewFile, content = PageCode("./mock-ui") }),
+            Call("declare_done", new { summary = "wrote the page" }), Say("done"),
+            Call("write_file", new { path = NewFile, content = PageCode("@acme/ui") }),
+            Call("declare_done", new { summary = "fixed the import" }), Say("done"));
+        UiText T(string x) => new("x.json", "00", x);
+        UiScreen Screen(string name, string component, string spec, string[] overlays, params string[] manifests) =>
+            new(name, component, NewFile, T(spec), T(""), Microsoft.FSharp.Collections.ListModule.OfSeq(manifests.Select(T)), Microsoft.FSharp.Collections.FSharpList<Tuple<string, string>>.Empty,
+                Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Collections.FSharpList<UiHoldoutCase>.Empty, Microsoft.FSharp.Collections.FSharpList<string>.Empty,
+                Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Collections.FSharpList<UiPath>.Empty, Microsoft.FSharp.Collections.ListModule.OfSeq(overlays));
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), shapeHandover: b => b.WithUi(Microsoft.FSharp.Collections.ListModule.OfSeq(new[]
+        {
+            Screen("orders", "OrdersPage", PageSpec, ["orders-edit"], PageManifest, ButtonManifest),
+            Screen("orders-edit", "EditDialog", PopupSpec, [], ButtonManifest),
+        })));
+
+        await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
+
+        // The fixed page is then judged by the existing UI guard (its own gate, not under test here), so the end state is not asserted.
+        var own = Assert.Single(h.Rows(LedgerKinds.TaskEvent), e => e.Payload!.Contains("verify_completed") && e.Payload.Contains("ui page code") && e.Payload.Contains("\"exitCode\":1"));
+        Assert.Contains("mock-ui", own.Payload);
+    }
+
     private sealed class StubContext(Func<BundleRequest, BundleFetch> answer) : IContextSource
     {
         public List<BundleRequest> Asked { get; } = [];

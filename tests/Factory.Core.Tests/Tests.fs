@@ -960,12 +960,14 @@ let tests: (string * (unit -> unit)) list =
     @ Factory.Core.Tests.ContextQualityTests.tests
     @ Factory.Core.Tests.UiRegistryTests.tests
     @ Factory.Core.Tests.UiSpecTests.tests
+    @ Factory.Core.Tests.UiPopupCheckTests.tests
     @ Factory.Core.Tests.UiFeedbackTests.tests
     @ Factory.Core.Tests.UiMutantsTests.tests
     @ Factory.Core.Tests.RequestParityTests.tests
     @ Factory.Core.Tests.UiPolicyFactsTests.tests
     @ Factory.Core.Tests.TestPlanTests.tests
     @ Factory.Core.Tests.TestPlanTests.affectedTests
+    @ Factory.Core.Tests.P2pResultsTests.tests
     @ Factory.Core.Tests.ProbeTests.tests
     @ Factory.Core.Tests.UiRoutesTests.tests
     @ Factory.Core.Tests.UiRouteCompleteTests.tests

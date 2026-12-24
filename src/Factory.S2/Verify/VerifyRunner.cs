@@ -33,6 +33,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
         };
         await using var sandbox = await sandboxes.ForTeamAsync(teamId, worktree, ct);
         var outcomes = new List<VerifyOutcome>();
+        var bailed = new List<string>(); // checks run with stop-at-first-failure (red_run, stash_check)
         if (sandbox.RestoreRefusal is { } refusal) outcomes.Add(RestoreRefusal.outcome(Core.ToList(refusal)));
 
         foreach (var entry in sandbox.RestoreRefusal is null ? task.Verify : Enumerable.Empty<VerifyEntry>())
@@ -43,7 +44,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
                     await using (await git.LeaveAsFoundAsync(worktree, ct))
                     try
                     {
-                        outcomes.Add(ToOutcome(a.Name, await FactoryTelemetry.CheckAsync("test", a.Name, () => sandbox.RunAsync(a.Run, worktree, TimeSpan.FromSeconds(a.TimeoutSeconds), env, ct))));
+                        outcomes.Add(ToOutcome(a.Name, await FactoryTelemetry.CheckAsync("test", a.Name, () => sandbox.RunAsync(FailFastCommand(stage, a.Name, a.Run, bailed), worktree, TimeSpan.FromSeconds(a.TimeoutSeconds), env, ct))));
                     }
                     finally
                     {
@@ -75,6 +76,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
             {
                 attempt,
                 sandbox = sandbox.Kind,
+                bailed = bailed.Count == 0 ? null : bailed,
                 // A failing check keeps the end of its output (so `explain` can show why without the run folder); a passing one keeps none.
                 outcomes = outcomes.Select(o => new { o.Name, o.ExitCode, o.DurationMs, Tail = o.ExitCode == 0 || o.OutputTail.Length == 0 ? null : TailOf(o.OutputTail) }),
             })), ct);

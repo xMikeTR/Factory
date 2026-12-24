@@ -79,6 +79,7 @@ internal sealed partial class TaskLoop(
     private string? _approachNote;
     private Selection? _selection; // frozen at the approach turn; contents are read fresh each turn
     private string? _lastFailures;
+    private readonly StashCheckReuse _stashReuse = new(); // the last stash check answer, kept while the stashed tree stays the same
     private string? _handoff;
 
     /// Tool time after which a turn is handed off (FACTORY_IDLE_HANDOFF_SECONDS, default 200; 0 turns it off). The prompt
@@ -214,8 +215,7 @@ internal sealed partial class TaskLoop(
         await svc.StageAsync(runId, stage, detail, index, total, ct);
     }
 
-    /// One verify of the task: green runs, regression, quality, mutation, UI guard and the implementation-stashed check,
-    /// in that order; the first one that is not green decides the next state.
+    /// One verify of the task: green runs, regression, page code, quality, mutation, UI guard and the stashed check, in that order; the first not green decides the next state.
     private async Task<TaskState> VerifyingAsync(TaskState state, Progress progress, System.Diagnostics.Activity? span, CancellationToken ct)
     {
         var attempt = progress.VerifyAttempts;
@@ -226,7 +226,7 @@ internal sealed partial class TaskLoop(
             green = await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, conventionCommand: svc.Settings.Verify?.Command);
             // P2P on the tests this task names (and the ones its change affects): exit codes, so it runs without a JUnit-writing suite too.
             if (green.Count > 0 && green.All(o => o.ExitCode == 0)
-                && await svc.Verify.P2pAsync(runId, _teamId, task, attempt, TestPlan.ofHandover(handover, task)?.Value, svc.Git, worktree, ct) is { } named)
+                && await svc.Verify.P2pAsync(runId, _teamId, task, attempt, TestPlan.ofHandover(handover, task)?.Value, svc.Git, worktree, ct, UiPageTests.Excludes(handover, task)) is { } named)
                 green.Add(named);
             // A task whose tests the handover names is checked on those (P2P above); the whole suite waits for the full check.
             var ownTests = TestPlan.ofHandover(handover, task)?.Value is { } own && !TestPlan.isEmpty(own);
@@ -235,6 +235,7 @@ internal sealed partial class TaskLoop(
                 && await svc.Verify.RegressionAsync(runId, _teamId, task, baseline, suite.Item, worktree, ct) is { } regressed)
                 green.Add(regressed); // P2P: a test that passed before fails now, so this is not green
         }
+        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && (UiPageStatic.TaskOutcome(handover, task, ListModule.OfSeq(PlanTasks()), worktree) ?? await svc.Verify.PagePathsAsync(runId, _teamId, handover, task, ListModule.OfSeq(PlanTasks()), attempt, worktree, ct)) is { } pageCode) green.Add(pageCode);
         await using var reads = NewReads(ct);
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await QualityOutcomeAsync(attempt, reads, ct) is { } quality)
             green.Add(quality); // block mode: a ratchet violation is not green
@@ -862,10 +863,9 @@ internal sealed partial class TaskLoop(
     /// vacuous verdict there is an implementation to take out) and the stash check after green.
     private async Task<List<VerifyOutcome>> RunWithImplStashedAsync(int attempt, string stage, CancellationToken ct)
     {
-        // Outside the stash, so the implementation it puts back counts as found.
-        await using (await svc.Git.LeaveAsFoundAsync(worktree, ct))
+        await using (await svc.Git.LeaveAsFoundAsync(worktree, ct)) // outside the stash, so the implementation it puts back counts as found
         await using (await svc.Git.StashImplAsync(worktree, await ImplPathsAsync(ct), StashKey, ct))
-            return await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, stage);
+            return stage == "stash_check" ? await _stashReuse.RunAsync(svc, runId, _teamId, task, attempt, worktree, ct) : await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, stage);
     }
 
     /// The implementation: changed paths under Writes.
