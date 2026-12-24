@@ -35,11 +35,41 @@ module P2pResults =
     /// Printed between the run and its JSON report.
     let marker = "@@FACTORY-P2P-RESULTS@@"
 
+    /// Printed before the report: the directory vitest ran in as the sandbox sees it (plain and symlink-resolved), so file names are made
+    /// relative to the root the runner itself used, not to the host path of the checkout (they differ where the sandbox maps paths).
+    let rootMarker = "@@FACTORY-P2P-ROOT@@"
+
+    /// A suite that failed to load has no test of its own; it is keyed `file :: ` + this.
+    let suiteDidNotRun = "(suite did not run)"
+
     type Reading =
-        { /// Tests (and suites that did not load) that failed, as `file :: full name`, files relative to the checkout.
+        { /// Tests (and suites that did not load) that failed, as `file :: full name`, files relative to the run's root.
           Failed: Set<string>
+          /// Tests that passed, same keys.
+          Passed: Set<string>
           Messages: Map<string, string>
           Total: int }
+
+    /// What a baseline keeps of a red run so the task's run can be judged against what PASSED there: the red keys, a short digest of each
+    /// passed key (a full list would bloat the ledger), and the files that had at least one passed test.
+    type BaselineReading =
+        { Failed: Set<string>
+          PassedDigests: Set<string>
+          PassedFiles: Set<string> }
+
+    /// First 10 hex digits of the key's SHA-256.
+    let digest (key: string) : string =
+        let h = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes key)
+        Convert.ToHexString(h).Substring(0, 10).ToLowerInvariant()
+
+    let fileOf (key: string) : string =
+        let i = key.IndexOf " :: "
+        if i < 0 then key else key.Substring(0, i)
+
+    let baselineOf (r: Reading) : BaselineReading =
+        { Failed = r.Failed
+          PassedDigests = r.Passed |> Set.map digest
+          PassedFiles = r.Passed |> Set.map fileOf }
 
     let private plainVitest = Regex(@"^(cd\s+\S+\s+&&\s+)?(npx\s+)?vitest(\s+(run|related))?(\s|$)[^|;&]*$")
 
@@ -48,7 +78,7 @@ module P2pResults =
     let wrap (command: string) : string option =
         let c = command.Trim()
         if plainVitest.IsMatch c && not (c.Contains "--reporter") && not (c.Contains "--outputFile") && not (c.Contains "--bail")
-        then Some("f=$(mktemp); " + c + " --reporter=json --outputFile=\"$f\"; s=$?; echo; echo '" + marker + "'; cat \"$f\" 2>/dev/null; rm -f \"$f\"; exit $s")
+        then Some("f=$(mktemp); " + c + " --reporter=json --outputFile=\"$f\"; s=$?; echo; echo '" + rootMarker + " '\"$(pwd)\"; echo '" + rootMarker + " '\"$(pwd -P)\"; echo '" + marker + "'; cat \"$f\" 2>/dev/null; rm -f \"$f\"; exit $s")
         else None
 
     /// The directory a wrapped command runs vitest in, joined onto `checkout`: the `cd 'dir' &&` prefix, or the checkout itself.
@@ -59,6 +89,14 @@ module P2pResults =
     /// The tests a wrapped run names as failed. Error when it printed no readable report (the runner did not start, a timeout, another reporter).
     let parse (root: string) (output: string) : Result<Reading, string> =
         let at = output.LastIndexOf marker
+        let roots =
+            output.Split('\n')
+            |> Array.choose (fun l ->
+                let l = l.Trim()
+                if l.StartsWith(rootMarker + " ", StringComparison.Ordinal) then Some(l.Substring(rootMarker.Length + 1).Trim().Replace('\\', '/').TrimEnd '/') else None)
+            |> Array.filter (fun r -> r.Length > 0)
+            |> Array.distinct
+            |> List.ofArray
         if at < 0 then Error "the run printed no per-test report"
         else
             let text = output.Substring(at + marker.Length)
@@ -68,15 +106,19 @@ module P2pResults =
                 try
                     use doc = System.Text.Json.JsonDocument.Parse(text.Substring start)
                     let r = doc.RootElement
-                    let prefix = root.Replace('\\', '/').TrimEnd '/' + "/"
+                    // the run's own root first (as the sandbox printed it); the host-side root only when the run did not say
+                    let prefixes = (if roots.IsEmpty then [ root.Replace('\\', '/').TrimEnd '/' ] else roots) |> List.map (fun r -> r + "/")
                     let rel (p: string) =
                         let p = p.Replace('\\', '/')
-                        if p.StartsWith(prefix, StringComparison.Ordinal) then p.Substring prefix.Length else p
+                        match prefixes |> List.tryFind (fun x -> p.StartsWith(x, StringComparison.Ordinal)) with
+                        | Some x -> p.Substring x.Length
+                        | None -> p
                     let str (e: System.Text.Json.JsonElement) (name: string) =
                         match e.TryGetProperty name with
                         | true, v when v.ValueKind = System.Text.Json.JsonValueKind.String -> v.GetString()
                         | _ -> ""
                     let failed = ResizeArray<string * string>()
+                    let passed = ResizeArray<string>()
                     let mutable total = 0
                     for file in r.GetProperty("testResults").EnumerateArray() do
                         let name = rel (str file "name")
@@ -91,14 +133,26 @@ module P2pResults =
                                 | _ -> ""
                             let title = str t "fullName"
                             failed.Add(name + " :: " + title, message.Split('\n')[0])
-                        if bad.IsEmpty && str file "status" = "failed" then failed.Add(name + " :: (suite did not run)", str file "message")
-                    Ok { Failed = failed |> Seq.map fst |> Set.ofSeq; Messages = failed |> Seq.map (fun (k, m) -> k, m) |> Seq.distinctBy fst |> Map.ofSeq; Total = total }
+                        for t in tests do
+                            if str t "status" = "passed" then passed.Add(name + " :: " + str t "fullName")
+                        if bad.IsEmpty && str file "status" = "failed" then failed.Add(name + " :: " + suiteDidNotRun, str file "message")
+                    Ok { Failed = failed |> Seq.map fst |> Set.ofSeq; Passed = Set.ofSeq passed; Messages = failed |> Seq.map (fun (k, m) -> k, m) |> Seq.distinctBy fst |> Map.ofSeq; Total = total }
                 with e -> Error("the per-test report could not be read: " + e.Message)
 
-    /// The failures of this run that were not already failing on the baseline: the ones this task is answerable for.
-    let regressions (baselineFailed: Set<string>) (now: Reading) : string list =
-        now.Failed |> Set.filter (fun k -> not (baselineFailed.Contains k)) |> Set.toList
+    /// How the failures of a run stand against what the baseline run showed.
+    type Judgement =
+        { /// Passed on the baseline, red now (a suite that loaded with a passed test and does not load now): this task is answerable.
+          Regressions: string list
+          /// Red on the baseline and red now: ignored, listed.
+          AlreadyRed: string list
+          /// Red now and not shown as passed on the baseline (the suite did not load there, or the test did not exist): not a regression, listed.
+          NewRed: string list }
 
-    /// The tests red on the baseline that are still red now: ignored, and listed in the ledger.
-    let alreadyRed (baselineFailed: Set<string>) (now: Reading) : string list =
-        now.Failed |> Set.filter baselineFailed.Contains |> Set.toList
+    let judge (baseline: BaselineReading) (now: Reading) : Judgement =
+        let isSuite (k: string) = k.EndsWith(" :: " + suiteDidNotRun, StringComparison.Ordinal)
+        let wasGreen (k: string) =
+            if isSuite k then baseline.PassedFiles.Contains(fileOf k) else baseline.PassedDigests.Contains(digest k)
+        let red = Set.toList now.Failed
+        { Regressions = red |> List.filter wasGreen
+          AlreadyRed = red |> List.filter (fun k -> not (wasGreen k) && baseline.Failed.Contains k)
+          NewRed = red |> List.filter (fun k -> not (wasGreen k) && not (baseline.Failed.Contains k)) }

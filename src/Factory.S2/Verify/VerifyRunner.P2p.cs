@@ -36,12 +36,12 @@ public sealed partial class VerifyRunner
         foreach (var c in extra) if (!commands.Contains(c)) commands.Add(c);
         var paths = tests.Select(t => t.Path).Concat(affected?.Dotnet ?? []).Concat(affected?.Vitest ?? []).ToList();
 
-        async Task Row(string outcome, string? command, int? exit, int? baselineExit, object? redCommands = null, object? alreadyRed = null, object? unavailable = null) =>
+        async Task Row(string outcome, string? command, int? exit, int? baselineExit, object? redCommands = null, object? alreadyRed = null, object? unavailable = null, object? newRed = null, object? unproven = null) =>
             await ledger.AppendAsync(new LedgerEvent(runId, "S2", "p2p", LedgerKinds.Verify, TaskId: task.Id.Value, TeamId: teamId, Outcome: outcome,
                 Payload: JsonSerializer.Serialize(new
                 {
                     command, tests = paths, affected = affected is null ? null : new { dotnet = affected.Dotnet, vitest = affected.Vitest },
-                    reason, exit, baseline_exit = baselineExit, attempt, baseline_red = redCommands, already_red = alreadyRed, per_test_unavailable = unavailable
+                    reason, exit, baseline_exit = baselineExit, attempt, baseline_red = redCommands, already_red = alreadyRed, new_red = newRed, unproven, per_test_unavailable = unavailable, left_to_page_check = skipTests is { Count: > 0 } ? skipTests : null
                 })), ct);
 
         if (commands.Count == 0) { await Row("none", null, null, null); return null; }
@@ -49,8 +49,8 @@ public sealed partial class VerifyRunner
         var baselines = await BaselinesAsync(runId, teamId, commands, workspace, ct);
         var green = commands.Where(c => baselines[c].Exit == 0).ToList();
         var red = commands.Where(c => baselines[c].Exit != 0).ToList();
-        var perTest = red.Where(c => baselines[c].Failed is not null).ToList();
-        var unavailable = red.Where(c => baselines[c].Failed is null).ToDictionary(c => c, c => baselines[c].Note);
+        var perTest = red.Where(c => baselines[c].Reading is not null).ToList();
+        var unavailable = red.Where(c => baselines[c].Reading is null).ToDictionary(c => c, c => baselines[c].Note);
         if (green.Count == 0 && perTest.Count == 0)
         {
             await Row("baseline_red", TestPlan.shellLine(FList(commands)), null, baselines[commands[0]].Exit, red, null, unavailable.Count == 0 ? null : unavailable);
@@ -63,16 +63,19 @@ public sealed partial class VerifyRunner
         if (green.Count > 0)
             r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p", () => sandbox.RunAsync(line, worktree, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
         var results = new List<PerTest>();
-        foreach (var c in perTest) results.Add(await RunPerTestAsync(sandbox, runId, c, worktree, baselines[c].Failed!, ct));
+        foreach (var c in perTest) results.Add(await RunPerTestAsync(sandbox, runId, c, worktree, baselines[c].Reading!, ct));
         var already = results.SelectMany(x => x.AlreadyRed).ToList();
+        var newRed = results.SelectMany(x => x.NewRed).ToList();
+        var unproven = results.Where(x => x.Unproven is not null).Select(x => x.Unproven!).ToList();
+        object? Listed(List<string> keys) => keys.Count == 0 ? null : new { count = keys.Count, tests = Capped(keys) };
         var shown = string.Join("\n", new[] { line }.Concat(perTest).Where(x => x.Length > 0));
 
-        var timedOut = (r?.TimedOut ?? false) ? r : results.FirstOrDefault(x => x.Outcome == "timed_out")?.Run;
+        var timedOut = (r?.TimedOut ?? false) ? r : null;
         var failedPerTest = results.Where(x => x.Outcome == "failed").ToList();
         var greenFailed = r is { TimedOut: false, ExitCode: not 0 };
         var outcome = timedOut is not null ? "timed_out" : greenFailed || failedPerTest.Count > 0 ? "failed" : "passed";
         var exit = outcome == "timed_out" ? 124 : greenFailed ? r!.ExitCode : failedPerTest.FirstOrDefault()?.Exit ?? 0;
-        await Row(outcome, shown, exit, 0, red.Count == 0 ? null : red, already.Count == 0 ? null : already, unavailable.Count == 0 ? null : unavailable);
+        await Row(outcome, shown, exit, 0, red.Count == 0 ? null : red, Listed(already), unavailable.Count == 0 ? null : unavailable, Listed(newRed), unproven.Count == 0 ? null : unproven);
         if (outcome == "passed") return null;
         if (outcome == "timed_out") return ToOutcome("p2p", timedOut!);
         var text = new List<string>();
@@ -92,9 +95,12 @@ public sealed partial class VerifyRunner
             {
                 using var doc = JsonDocument.Parse(e.Payload);
                 var root = doc.RootElement;
-                var failed = root.TryGetProperty("failed_tests", out var f) && f.ValueKind == JsonValueKind.Array ? f.EnumerateArray().Select(x => x.GetString()!).ToHashSet() : null;
+                FSharpSet<string>? Strings(string name) => root.TryGetProperty(name, out var f) && f.ValueKind == JsonValueKind.Array ? SetModule.OfSeq(f.EnumerateArray().Select(x => x.GetString()!)) : null;
+                // a row without what passed (written before this was recorded) cannot say what is new: judged by exit code, with the reason
+                var reading = Strings("failed_tests") is { } failed && Strings("passed_digests") is { } digests && Strings("passed_files") is { } files
+                    ? new P2pResults.BaselineReading(failed, digests, files) : null;
                 var note = root.TryGetProperty("per_test", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
-                known[root.GetProperty("sha").GetString()!] = new Baseline(root.GetProperty("exit").GetInt32(), failed, failed is null ? note ?? "recorded without per-test results: judged by exit code" : null);
+                known[root.GetProperty("sha").GetString()!] = new Baseline(root.GetProperty("exit").GetInt32(), reading, reading is null ? note ?? "recorded without per-test results: judged by exit code" : null);
             }
         var missing = commands.Where(c => !known.ContainsKey(Sha(c))).ToList();
         if (missing.Count > 0)
@@ -105,11 +111,11 @@ public sealed partial class VerifyRunner
             {
                 var r = await Factory.Harness.Telemetry.FactoryTelemetry.CheckAsync("test", "p2p baseline", () => sandbox.RunAsync(BaselineCommand(c), checkout.Path, SuiteTimeout, new Dictionary<string, string> { ["FACTORY_RUN_ID"] = runId }, ct));
                 var exit = r.TimedOut ? 124 : r.ExitCode;
-                var (failed, note) = ReadBaseline(c, checkout.Path, exit, r);
-                known[Sha(c)] = new Baseline(exit, failed, note);
+                var (reading, note) = ReadBaseline(c, checkout.Path, exit, r);
+                known[Sha(c)] = new Baseline(exit, reading, note);
                 await ledger.AppendAsync(new LedgerEvent(runId, "S2", "p2p_baseline", LedgerKinds.Verify, TeamId: teamId,
                     Outcome: exit == 0 ? "recorded" : "baseline_red",
-                    Payload: JsonSerializer.Serialize(new { command = c, sha = Sha(c), exit, failed_tests = failed?.Order().ToList(), per_test = note })), ct);
+                    Payload: JsonSerializer.Serialize(new { command = c, sha = Sha(c), exit, failed_tests = reading?.Failed.OrderBy(x => x, StringComparer.Ordinal).ToList(), passed_digests = reading?.PassedDigests.OrderBy(x => x, StringComparer.Ordinal).ToList(), passed_files = reading?.PassedFiles.OrderBy(x => x, StringComparer.Ordinal).ToList(), per_test = note })), ct);
             }
         }
         return commands.ToDictionary(c => c, c => known[Sha(c)]);
