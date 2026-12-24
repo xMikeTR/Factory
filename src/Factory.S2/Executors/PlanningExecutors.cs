@@ -152,6 +152,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         // Only when something was generated: otherwise the brief is byte-identical to what it always was.
         if (CodegenPhase.BriefSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) is { } generated)
             brief += "\n\n" + generated.TrimEnd();
+        if (UiGeneratedTestsBrief.Section(handover) is { } uiTests)
+            brief += "\n\n" + uiTests.TrimEnd();
         if (BaselineProbe.Brief(svc.Settings, runId) is { } probe)
             brief += "\n\n" + probe.TrimEnd();
         var mapSource = new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList());

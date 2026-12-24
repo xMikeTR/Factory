@@ -120,6 +120,7 @@ and the message names the missing relationship `From → To`.
   - designc answers with `payload.option` (the chosen id) and/or `payload.note` on
     `needs_decision_resolved`. An id that was never offered answers nothing: the run stays parked
     and the ledger records `resolution_rejected`.
+  - The PR body lists the questions answered during the run under "Questions answered during the run" (id, question, chosen option, note, who answered; at most 20, one escaped short line each), apart from the design's "Decisions". Only questions this run's ledger shows as resolved appear; with none, the heading is absent (`AnsweredQuestions.cs`).
 - **Ledger kinds** (`LedgerKinds`) and the `task` event payload (`Json.encodeTaskEvent`). System 3
   queries depend on these.
 

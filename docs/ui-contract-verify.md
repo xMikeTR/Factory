@@ -42,6 +42,8 @@ The handover's `ui.json` (`designc.handover.ui/1`) lists, per screen: the bound 
 
 **Setup.** At worktree creation the Factory writes the frozen previews into `ui-contract/previews/<screen>/` and the frozen spec into `ui-contract/specs/`. It also writes the generated page test, always (the spec carries `component` plus an optional `file` field naming the page file). The test author does not write it.
 
+**What the planner is told.** The planner's brief has an "Already tested by the Factory" section per screen, read off the generated test files themselves (`UiContractSeed.GeneratedTests`, `UiGeneratedTestsBrief.cs`): the page-test states, the path tests, the overlay checks and the unsaved-page warning, each only when it is generated for that screen. `manual` verify entries are for what no command can check and never repeat one of these. The plan validator does not try to detect a repeat: a `manual` entry is free text with no link to a test, and matching its wording would be a guess.
+
 **Test first.** The page test is the test author's red evidence: on the baseline, the page does not exist or does not match, so it fails. The implementer turns it green. Deterministic verify applies unchanged: red, green, the stashed-implementation run, pass-to-pass.
 
 **Integration verify**, for `done_when: ui: <screen>`, in this order:
