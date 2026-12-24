@@ -68,6 +68,23 @@ public class FileSizeGateTests
     }
 
     [Fact]
+    public async Task A_task_is_judged_against_its_own_base_not_a_file_a_sibling_grew_after_the_cut()
+    {
+        var (h, wt) = await Team();
+        using var _ = h;
+        await BaseAsync(h, wt, (Dir + "Shared.cs", 9));
+        var git = h.Services.Git;
+        var sibling = await git.EnsureTeamAsync(TeamHarness.RunId, "team-a", CancellationToken.None);
+        Write(sibling, Dir + "Shared.cs", 30);
+        Assert.True(await git.CommitAllAsync(sibling, "sibling grew it", CancellationToken.None));
+        await git.MergeTeamAsync(TeamHarness.RunId, "team-a", CancellationToken.None);
+        Write(wt, Dir + "Shared.cs", 10); // grows 9 -> 10 over the limit; the integration tip's 30 would hide it
+
+        var v = Assert.Single(await JudgeAsync(h, wt));
+        Assert.Equal((Dir + "Shared.cs", FileSizeKind.Grew, 10, (int?)9), (v.File.Path, v.Kind, v.File.Lines, v.File.Base?.Value));
+    }
+
+    [Fact]
     public async Task A_moved_file_keeps_its_old_size_as_its_baseline()
     {
         var (h, wt) = await Team();

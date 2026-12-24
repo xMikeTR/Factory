@@ -14,6 +14,11 @@ let private config f = f = "playwright.config.ts"
 let tests: (string * (unit -> unit)) list =
     [ "runnable checks: a repo with the runner, the config and every import declared has no issue", fun () ->
           equal [] (RunnableChecks.issues cmd specs (Some full) config) "ok"
+      "runnable checks: the missing-config hint names the Vite options as advice, and still says what any app needs", fun () ->
+          let i = RunnableChecks.issues cmd specs (Some full) (fun _ -> false)
+          let hint = (i |> List.find (fun x -> x.What.Contains "playwright.config")).Install
+          check (hint.Contains "webServer" && hint.Contains "use.baseURL") "generic part"
+          check (hint.Contains "If the app is served by Vite" && hint.Contains "optimizeDeps.entries" && hint.Contains "optimizeDeps.include") "vite advice"
       "runnable checks: no specs, nothing to check", fun () ->
           equal [] (RunnableChecks.issues cmd [] None (fun _ -> false)) "none"
       "runnable checks: a missing runner, config and package each say what, what it checks and the command", fun () ->
