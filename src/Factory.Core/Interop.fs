@@ -70,6 +70,15 @@ type Core =
         | Ok r -> System.Tuple.Create(r, null)
         | Error why -> System.Tuple.Create(null, why)
 
+    /// The refusal text when an in-scope UI criterion has a case with no check of its own; null when none (or the handover does not say).
+    static member UnprovenCriteriaRefusal(handover: Handover) : string =
+        match AcceptanceChecks.unproven handover with
+        | [] -> null
+        | items -> AcceptanceChecks.refusal items
+
+    /// One line saying the handover does not record which cases have checks; null when it does (or has no acceptance specs).
+    static member AcceptanceChecksNote(handover: Handover) : string = AcceptanceChecks.unknownNote handover |> Option.toObj
+
     /// Zero-token checks before the planner: why the handover cannot be planned (empty when it can).
     static member PlanPreflight(handover: Handover) : string[] = PlanPreflight.check handover |> Array.ofList
 
