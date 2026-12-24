@@ -307,21 +307,35 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     /// The subject every Factory commit of frozen acceptance specs carries (AcceptanceSeed writes it).
     public const string AcceptanceSeedSubject = "factory: seed acceptance specs for ";
 
-    /// Whether the copy of `path` in a worktree is one the Factory seeded earlier, judged from git history alone (what any clone holds), never
-    /// from .factory or the ledger, which exist on one machine only. Evidence the Factory wrote these exact bytes: the file is committed and has
-    /// no uncommitted change; every non-merge commit that ever touched the path has the Factory's seed subject and touches nothing outside
-    /// tests/acceptance/; and the committed bytes are exactly what one of those commits wrote. Git's own view is used, not the file in the
-    /// folder, so a CRLF checkout of an untouched file is untouched. Anything less (a squash merge that rewrote the message, a later edit,
-    /// a shallow clone) is `WhyNot`, with the reason in plain words. `Unchanged`: the committed copy already equals `frozenHash`.
+    /// Whether the copy of `path` in a worktree is one the Factory seeded earlier, judged from what any clone holds (git), never from .factory
+    /// or the ledger, which exist on one machine only. The file must be committed with no uncommitted change (its record too). Two kinds of
+    /// evidence, in this order. (1) The seed record committed beside it (AcceptanceSeed.RecordPath): it survives the squash merges the Factory's
+    /// own PRs go through; the committed bytes must hash to what it says, and a record that is unreadable or does not fit refuses outright.
+    /// (2) With no record (a repo built before records existed): every non-merge commit that ever touched the path has the Factory's seed subject
+    /// and touches nothing outside tests/acceptance/, and the committed bytes are exactly what one of them wrote. Git's own view is used, not
+    /// the file in the folder, so a CRLF checkout of an untouched file is untouched. Anything less is `WhyNot`, in plain words.
+    /// `Unchanged`: the committed copy already equals `frozenHash`.
     public async Task<(bool Unchanged, string? WhyNot)> SeededCopyAsync(string worktree, string path, string frozenHash, CancellationToken ct)
     {
         var spec = $":(literal){path}";
+        var record = AcceptanceSeed.RecordPath(path);
         if (!(await GitAsync(worktree, ct, check: false, "ls-files", "--error-unmatch", "--", spec)).Succeeded)
             return (false, "it is in the folder but not committed, so nothing shows the Factory wrote it");
-        if ((await GitAsync(worktree, ct, "status", "--porcelain=v1", "--", spec)).Output.Trim().Length > 0)
-            return (false, "it has changes that are not committed (changed after the Factory wrote it, or not written by it)");
+        if ((await GitAsync(worktree, ct, "status", "--porcelain=v1", "--", spec, $":(literal){record}")).Output.Trim().Length > 0)
+            return (false, "it (or its seed record) has changes that are not committed (changed after the Factory wrote it, or not written by it)");
         var head = await GitAsync(worktree, ct, check: false, "show", $"HEAD:{path}");
         if (head.Succeeded && Factory.Harness.Registry.DesigncHandoverReader.Hash16(head.Output) == frozenHash) return (true, null);
+
+        // The seed record committed with the file survives a squash merge, which drops the seed commit; when there is one it alone decides (a
+        // record that does not fit is a refusal, never a reason to fall back to history).
+        var written = await GitAsync(worktree, ct, check: false, "show", $"HEAD:{record}");
+        if (written.Succeeded)
+        {
+            if (AcceptanceSeed.ParseRecord(written.Output, path) is not { } recorded)
+                return (false, $"its seed record {record} cannot be read, so nothing shows what the Factory wrote");
+            return head.Succeeded && Factory.Harness.Registry.DesigncHandoverReader.Hash16(head.Output) == recorded ? (false, null)
+                : (false, $"it differs from what the Factory recorded writing ({record}), so it was changed after the Factory wrote it");
+        }
 
         var headBlob = (await GitAsync(worktree, ct, "rev-parse", $"HEAD:{path}")).Output.Trim();
         var log = await GitAsync(worktree, ct, "log", "--full-history", "--no-merges", "--format=%H%x09%s", "--", spec);
@@ -346,6 +360,11 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return (false, null);
     }
 
+    /// Whether a path is committed and has no uncommitted change.
+    public async Task<bool> IsCommittedCleanAsync(string worktree, string path, CancellationToken ct) =>
+        (await GitAsync(worktree, ct, check: false, "ls-files", "--error-unmatch", "--", $":(literal){path}")).Succeeded
+        && (await GitAsync(worktree, ct, "status", "--porcelain=v1", "--", $":(literal){path}")).Output.Trim().Length == 0;
+
     /// The (path, hash) of every file under tests/acceptance on the commit this run's integration branch was cut from: where it
     /// leaves `baseBranch`, which stays put however far the base branch moves later (a feature merged since is not on it). Empty when
     /// there is no such commit. Read from git objects, not a worktree, so it is the same on a resumed run.
@@ -356,7 +375,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         var listed = await RawGitAsync(repoPath, ct, check: false, "ls-tree", "-r", "--name-only", "-z", sha, "--", "tests/acceptance/");
         var files = new List<(string, string)>();
         if (listed.ExitCode != 0) return files;
-        foreach (var path in listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var path in listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(p => !Factory.Harness.Registry.AcceptanceFiles.IsRecord(p)))
         {
             var blob = await RawGitAsync(repoPath, ct, check: false, "show", $"{sha}:{path}");
             if (blob.ExitCode == 0) files.Add((path, Factory.Harness.Registry.DesigncHandoverReader.Hash16(blob.Output)));

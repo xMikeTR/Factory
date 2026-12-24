@@ -265,7 +265,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
             var replaced = await AcceptanceSeed.SeedAsync(specGit, msg.RunId, specGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
             if (replaced.Count > 0)
                 await svc.LogAsync(msg.RunId, "dispatch", LedgerKinds.AcceptanceReplaced, outcome: "replaced",
-                    payload: System.Text.Json.JsonSerializer.Serialize(new { paths = replaced, reason = "an earlier Factory run seeded exactly these files (git history)" }), ct: cancellationToken);
+                    payload: System.Text.Json.JsonSerializer.Serialize(new { paths = replaced, reason = "an earlier Factory run seeded exactly these files (seed record or git history)" }), ct: cancellationToken);
         }
         await NextAsync(msg.RunId, 0, dispatch, context, cancellationToken);
     }
