@@ -1,5 +1,5 @@
 {
-  "designc_commit": "8b3dd1848f68a6bebd23e311215a22978216dcec",
+  "designc_commit": "1f78e6193759df52de1f563fd33171838b70c343",
   "files": [
     {
       "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/ledger_schema.json",
@@ -88,6 +88,14 @@
     {
       "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/handover-scenarios-3.example.json",
       "source": "docs/handover-scenarios-3.example.json"
+    },
+    {
+      "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/handover-acceptance-checks.schema.json",
+      "source": "docs/handover-acceptance-checks.schema.json"
+    },
+    {
+      "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/handover-acceptance-checks.json",
+      "source": "docs/handover-acceptance-checks.example.json"
     }
   ]
 }
