@@ -60,6 +60,8 @@ public static class HandoverChecks
     public const string NoAgentContract = "NO_AGENT_CONTRACT";
     public const string UiPreviewUntrusted = "UI_PREVIEW_UNTRUSTED";
     public const string RepoNpmrc = "REPO_NPMRC_UNUSED";
+    public const string UnprovenCriteria = "ACCEPTANCE_WITHOUT_CHECKS";
+    public const string AcceptanceChecksUnknown = "ACCEPTANCE_CHECKS_UNKNOWN";
 
     /// The docker sandbox refuses a restore when the repo has its own .npmrc and FACTORY_NPMRC is not set; saying so before a run costs nothing.
     public static async Task<CheckIssue?> RepoNpmrcAsync(string repo, IReadOnlyDictionary<string, string> env, CancellationToken ct)
@@ -109,6 +111,17 @@ public static class HandoverChecks
     /// Why the handover cannot be planned (PlanPreflight, the same function the planner stage calls).
     public static List<CheckIssue> Preflight(Handover handover) =>
         Core.PlanPreflightIssues(handover).Select(i => new CheckIssue(i.Code, i.Element is { } e ? e.Value : null, i.Decision is { } d ? d.Value : null, i.Message, i.Fix)).ToList();
+
+    /// A UI criterion in this run's scope with a case that has no check of its own (designc generated it as a skipped test, so it proves nothing). An error:
+    /// `run` refuses it before any model call (exit 4). Null when none, or when the handover does not record its checks (that is `ChecksUnknown`).
+    public static CheckIssue? Unproven(Handover handover) =>
+        Core.UnprovenCriteriaRefusal(handover) is { } text
+            ? new CheckIssue(UnprovenCriteria, null, null, text.Split('\n')[0..^1].Aggregate((a, b) => a + " " + b), "In designc: Send off pane, \"Draft the missing checks\", then freeze the handover again.")
+            : null;
+
+    /// The handover has acceptance specs but does not say which cases have checks (frozen before designc recorded it). A warning, never a block.
+    public static CheckIssue? ChecksUnknown(Handover handover) =>
+        Core.AcceptanceChecksNote(handover) is { } note ? new CheckIssue(AcceptanceChecksUnknown, null, null, note, "In designc: freeze the handover again with a version that records acceptance checks.") : null;
 
     /// FACTORY_CONTRACTS: `off`, `warn` (the default) or `require`. The issue is an error under `require`, else a warning; null when none.
     public static (CheckIssue? Issue, bool IsError) Contracts(Handover handover, string? mode)
@@ -206,6 +219,8 @@ public static class HandoverCheck
             var (refErrors, _, _) = HandoverChecks.References(handover, input.Args, input.Repo, input.Registry);
             errors.AddRange(refErrors);
             errors.AddRange(HandoverChecks.Preflight(handover));
+            if (HandoverChecks.Unproven(handover) is { } unproven) errors.Add(unproven);
+            if (HandoverChecks.ChecksUnknown(handover) is { } unknown) warnings.Add(unknown);
             var (contract, contractIsError) = HandoverChecks.Contracts(handover, env.GetValueOrDefault("FACTORY_CONTRACTS"));
             if (contract is not null) (contractIsError ? errors : warnings).Add(contract);
             if (HandoverChecks.UiContract(handover) is var (uiIssue, uiIsError)) (uiIsError ? errors : warnings).Add(uiIssue);

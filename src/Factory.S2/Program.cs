@@ -196,6 +196,17 @@ try
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
             RequireUiContract(parsed, Console.Error);
             RequireUiRoutes(parsed);
+            // A criterion with a case that has no check of its own proves nothing: refused before any model call, like the budget gate (exit 4).
+            // A run that already has its plan has spent that call; it is not refused again on resume.
+            if (!File.Exists(settings.PlanPath(runId)))
+            {
+                if (Core.UnprovenCriteriaRefusal(parsed) is { } unprovenText)
+                {
+                    Console.Error.WriteLine("refused: " + unprovenText);
+                    return new RunOutcome("refused", unprovenText, 4);
+                }
+                if (HandoverChecks.ChecksUnknown(parsed) is { } unknownChecks) Console.Error.WriteLine("note: " + unknownChecks.Message);
+            }
             // A handover that binds UI pages needs the browser: start it once in the runner image, the way task checks do, before any model call.
             if (!parsed.Ui.IsEmpty && staleImageProblem is { } uiStale)
             {
