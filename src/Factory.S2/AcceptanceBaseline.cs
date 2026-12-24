@@ -20,7 +20,7 @@ using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.C
 public static class AcceptanceBaseline
 {
     private static readonly TimeSpan Cap = TimeSpan.FromMinutes(10);
-    private static readonly ConcurrentDictionary<string, Task> Running = new();
+    private static readonly ConcurrentDictionary<string, (Task Task, CancellationTokenSource Cancel)> Running = new();
 
     public sealed record StoredTest(string File, string Title, string Status);
     public sealed record Stored(bool Known, string? Reason, long Ms, List<StoredTest> Tests);
@@ -31,13 +31,32 @@ public static class AcceptanceBaseline
     public static void Start(FactoryServices svc, string runId, Handover handover, CancellationToken ct)
     {
         if (handover.AcceptanceSpecs.IsEmpty || File.Exists(PathOf(svc.Settings, runId))) return;
-        Running[runId] = Task.Run(() => RunAsync(svc, runId, handover, ct), CancellationToken.None);
+        var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct); // the run's own token, plus `AbandonAsync` for a run that ends before dispatch
+        Running[runId] = (Task.Run(() => RunAsync(svc, runId, handover, cancel.Token), CancellationToken.None), cancel);
     }
 
     /// Waits for a baseline run this process started. Nothing to wait for on a resume or when it did not start; never throws.
     public static async Task CompleteAsync(string runId)
     {
-        if (Running.TryRemove(runId, out var task)) await task;
+        if (Running.TryRemove(runId, out var running))
+        {
+            await running.Task;
+            running.Cancel.Dispose();
+        }
+    }
+
+    /// For a run that ends without reaching dispatch (plan rejected, an error, a cancellation): stops the baseline run, so its sandbox and checkout are
+    /// gone and nothing is left to fault unobserved, and waits for it. Nothing to do when `CompleteAsync` already took it. Never throws.
+    public static async Task AbandonAsync(string runId)
+    {
+        if (!Running.TryRemove(runId, out var running)) return;
+        try
+        {
+            await running.Cancel.CancelAsync();
+            await running.Task;
+        }
+        catch (Exception) { /* observed; a baseline that cannot stop cleanly must not hide how the run ended */ }
+        finally { running.Cancel.Dispose(); }
     }
 
     public static async Task RunAsync(FactoryServices svc, string runId, Handover handover, CancellationToken ct)

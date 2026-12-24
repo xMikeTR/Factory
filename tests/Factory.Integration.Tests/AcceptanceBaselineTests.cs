@@ -185,6 +185,28 @@ public class AcceptanceBaselineTests
     }
 
     [Fact]
+    public async Task A_run_that_ends_before_dispatch_stops_the_baseline_and_waits_for_it()
+    {
+        var marks = Directory.CreateTempSubdirectory("acc-abandon").FullName;
+        var slow = $"touch '{marks}/started'; sleep 20; touch '{marks}/finished'";
+        var rig = await RigAsync(withMarker: true, slow);
+        AcceptanceBaseline.Start(rig.Svc, Run, rig.Handover, default);
+        for (var i = 0; i < 100 && !File.Exists(Path.Combine(marks, "started")); i++) await Task.Delay(100);
+        Assert.True(File.Exists(Path.Combine(marks, "started")));
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await AcceptanceBaseline.AbandonAsync(Run); // the plan was rejected: nothing will call CompleteAsync
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"abandon took {clock.Elapsed}");
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.False(File.Exists(AcceptanceBaseline.PathOf(rig.Svc.Settings, Run)), "a stopped baseline records nothing");
+        Assert.Empty(rig.H.Rows(LedgerKinds.AcceptanceBaseline));
+        Assert.Empty(Directory.GetDirectories(Path.Combine(rig.Svc.Settings.StateDir, "worktrees", Run), "baseline-*")); // the throwaway checkout is gone
+        await AcceptanceBaseline.AbandonAsync(Run); // again: nothing left, no throw
+        await AcceptanceBaseline.CompleteAsync(Run);
+    }
+
+    [Fact]
     public async Task The_baseline_payload_and_lines_never_carry_a_holdout()
     {
         var rig = await RigAsync(withMarker: true, Command);
