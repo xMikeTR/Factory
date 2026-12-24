@@ -26,7 +26,7 @@ module FileSize =
         [ "node_modules"; "vendor"; "third_party"; "dist"; "build"; "bin"; "obj"; ".git"; ".factory"
           "fixtures"; "__fixtures__"; "testdata"; "generated"; "ui-contract" ]
 
-    let private skippedSuffixes = [ ".g.cs"; ".designer.cs"; ".d.ts"; ".min.js"; ".min.mjs" ]
+    let private skippedSuffixes = [ ".g.cs"; ".designer.cs"; ".d.ts"; ".min.js"; ".min.mjs"; ".machine.g.ts" ]
 
     /// Lines of a text: one per newline, plus one for a last line with no newline. Empty text is 0.
     let countLines (text: string) : int =

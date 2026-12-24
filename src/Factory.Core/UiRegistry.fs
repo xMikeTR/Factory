@@ -239,21 +239,52 @@ module UiBrief =
     let modalRoles = "`role=\"dialog\"` with `aria-modal=\"true\"`"
     let anchoredRoles = "`role=\"menu\"`, or `listbox` or `dialog`"
 
+    /// How the page gets its machine: the JSON below, run with XState (`Library`); a generated file (`GeneratedFile`: the path); or the JSON as a
+    /// description only, because the repo has no XState (`NoLibrary`: build the same states and events with what the repo already uses).
+    type MachineSource =
+        | Library
+        | GeneratedFile of string
+        | NoLibrary
+
     /// What the implementer must do for a page that hosts new-style overlays (designc docs/ui-state-graph.md "Overlays"). The Factory's generated
     /// path tests check each of these (`UiOverlayPathTest`): the rules here and the checks there are the same list.
-    let overlayRules (overlays: string list) : string =
+    let overlayRulesIn (source: MachineSource) (overlays: string list) : string =
         let names = String.Join(", ", overlays |> List.map (fun o -> $"`{o}`"))
+        let hosts, fromRule, dismiss =
+            match source with
+            | Library ->
+                $"This page hosts the overlays {names}. The machine below is ONE machine for the page and its overlays (`type: parallel`, regions `page` and `overlay`): use it for both, with a single `useMachine(createMachine(machine))` in the page, and do not write a machine or a `useMachine` of your own for an overlay.",
+                "- Enforce `from`: an event in `machine.states.overlay.states.closed.meta.events[KEY].from` (when it lists page states) opens the overlay ONLY in those page states. Plain JSON cannot guard it, so do not send the event, or do not show the control, in any other page state.",
+                "- Escape and a click outside change nothing and have no transition in the spec: the machine below has one added event, `DISMISS`, on every overlay state (to `closed`). Send it for Escape and for a click outside; the spec's own Cancel is its own event."
+            | GeneratedFile file ->
+                $"This page hosts the overlays {names}. The machine in `{file}` is ONE machine for the page and its overlays (`type: parallel`, regions `page` and `overlay`): use it for both, with a single `useMachine(machine)` in the page, and do not write a machine or a `useMachine` of your own for an overlay.",
+                "- Enforce `from`: the export `openFrom` maps an overlay-opening event to the page states it may open from. When the event is listed there, send it, and show its control, ONLY in those page states; a machine cannot guard it.",
+                "- Escape and a click outside change nothing and have no transition in the spec: the machine in the file has one added event, `DISMISS`, on every overlay state (to `closed`). Send it for Escape and for a click outside; the spec's own Cancel is its own event."
+            | NoLibrary ->
+                $"This page hosts the overlays {names}. The machine below describes ONE machine for the page and its overlays (`type: parallel`, regions `page` and `overlay`): build it as ONE state owner in the page (one `useReducer`, or the state the repo already uses), holding the page state and the overlay state together, and do not give an overlay a state owner of its own. Do not add or import XState.",
+                "- Enforce `from`: an event in `machine.states.overlay.states.closed.meta.events[KEY].from` (when it lists page states) opens the overlay ONLY in those page states. The JSON cannot guard it, so guard it in the page's own state logic: ignore the event, or do not show the control, in any other page state.",
+                "- Escape and a click outside change nothing and have no transition in the spec: the machine below has one added event, `DISMISS`, on every overlay state (to `closed`). Handle it for Escape and for a click outside, moving the overlay to `closed`; the spec's own Cancel is its own event."
         String.Join("\n", [
-            $"This page hosts the overlays {names}. The machine below is ONE machine for the page and its overlays (`type: parallel`, regions `page` and `overlay`): use it for both, with a single `useMachine(createMachine(machine))` in the page, and do not write a machine or a `useMachine` of your own for an overlay."
+            hosts
             "- Render each overlay from the `overlay` region: when the machine is in `overlay.<overlay screen>/<state>`, show that overlay (its spec's slots and states) over the page; when it is in `overlay.closed`, show none. Overlay events are named `<overlay screen>/<EVENT>`; opening from the page is the placement's click event."
-            "- Enforce `from`: an event in `machine.states.overlay.states.closed.meta.events[KEY].from` (when it lists page states) opens the overlay ONLY in those page states. Plain JSON cannot guard it, so do not send the event, or do not show the control, in any other page state."
-            "- Escape and a click outside change nothing and have no transition in the spec: the machine below has one added event, `DISMISS`, on every overlay state (to `closed`). Send it for Escape and for a click outside; the spec's own Cancel is its own event."
+            fromRule
+            dismiss
             $"- A `modal` overlay (`meta.mode`) renders {modalRoles}, moves focus inside it when it opens and keeps focus inside (Tab and Shift+Tab wrap), makes the page behind inert, and closes on Escape and on Cancel, both without changing anything."
             $"- An `anchored` overlay renders a popup under its anchor ({anchoredRoles}); a click outside it closes it without changing anything."
-            "- A page state with `meta.unsaved: true` registers a `beforeunload` handler while the page is in it (call `event.preventDefault()` and set `event.returnValue`), and removes it when the page leaves that state. A page state that is not unsaved must not warn."
+            (match source with
+             | GeneratedFile _ -> "- A page state listed in the export `unsavedStates` (`meta.unsaved: true`) registers a `beforeunload` handler while the page is in it (call `event.preventDefault()` and set `event.returnValue`), and removes it when the page leaves that state. A page state that is not unsaved must not warn."
+             | _ -> "- A page state with `meta.unsaved: true` registers a `beforeunload` handler while the page is in it (call `event.preventDefault()` and set `event.returnValue`), and removes it when the page leaves that state. A page state that is not unsaved must not warn.")
             "- An overlay transition with `sends` makes the page handle that event (the page's transitions on it are already in the machine); `closes: true` closes the overlay after it. Only a transition that commits (the page state's pending request, e.g. Save) sends a write request: staging, Apply, Cancel and Revert change the machine's state and what is shown, and never call the API."
-            "- The overlay screens' own specs (below) are components the page renders. They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either. They are not pages: do not give them a route or a machine of their own, and the page still owns the one machine and `useMachine`."
+            (match source with
+             | NoLibrary -> "- The overlay screens' own specs (below) are components the page renders. They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either. They are not pages: do not give them a route or a state owner of their own, and the page still owns the one state."
+             | _ -> "- The overlay screens' own specs (below) are components the page renders. They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either. They are not pages: do not give them a route or a machine of their own, and the page still owns the one machine and `useMachine`.")
         ])
+
+    /// `generated`: the path of the machine file the Factory wrote (`UiMachineFile`); the same rules, told about that file instead of the machine text.
+    let overlayRulesFor (generated: string option) (overlays: string list) : string =
+        overlayRulesIn (match generated with Some f -> GeneratedFile f | None -> Library) overlays
+
+    let overlayRules (overlays: string list) : string = overlayRulesFor None overlays
 
     /// Escape and a click outside an overlay change nothing, so the spec has no transition for them and designc's machine has no event. The
     /// brief adds one, `DISMISS`, to every overlay state that lacks it (`overlay.<state>.on.DISMISS = "closed"`), so the page still has one
@@ -323,6 +354,27 @@ module UiBrief =
             // Prompt context, not a gate: the machine is given verbatim so the page's states and events are the spec's.
             for s in screens do
                 match s.Machine with
+                | Some _ when s.MachineFile.IsSome ->
+                    let file = s.MachineFile.Value
+                    let combined = not s.Overlays.IsEmpty
+                    sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}`" + (if combined then " (page and overlays)" else "")) |> ignore
+                    sb.AppendLine($"The Factory wrote this screen's state machine (XState v5) from the approved design, as `{file}`, beside the page. Import it, never copy or edit it: you cannot write that file, and the page check fails a page that does not import it or that builds a machine of its own (`createMachine`) in the page or in a file it imports. "
+                                  + "Use `import { machine } from \"./" + (let n = file.Substring(file.LastIndexOf '/' + 1) in if n.EndsWith ".ts" then n.Substring(0, n.Length - 3) else n) + "\"` and `useMachine(machine)` from `@xstate/react`, so the page's states and events are the spec's. "
+                                  + (if combined then "Wire each event to the control named in `meta.events[EVENT].on` of its state" else "Wire each event to the control named in `machine.states[state].meta.events[EVENT].on`")
+                                  + " (a `click`, `fill` or `select` locator is a role and an accessible name; an `event` trigger is a request outcome, not a control). "
+                                  + "Show the state the machine is in through what the page renders. The Factory's path tests (`ui-contract/tests/*.paths.page.test.tsx`) walk it" + (if combined then " in pairs `page|overlay`, also acting on the overlay's controls." else ".")) |> ignore
+                    sb.AppendLine("The file also exports `unsavedStates` (the page states that hold unsaved changes), `errorText` (the text each page state shows as its error, by page state) and `openFrom` (the page states each overlay-opening event may open from).") |> ignore
+                    if combined then sb.AppendLine(overlayRulesFor s.MachineFile s.Overlays) |> ignore
+                | Some m when (match s.MachineInfo with Some i -> i.NoLibrary | None -> false) ->
+                    // The repo has no XState: the machine is the description of the behaviour, built with what the repo already uses.
+                    let combined = not s.Overlays.IsEmpty
+                    sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}`" + (if combined then " (page and overlays)" else "")) |> ignore
+                    sb.AppendLine("This repo does not use XState: do not add it, and do not import `xstate` or `@xstate/react`. Build the same states and events with what the repo already uses (for example `useReducer` or `useState`); the machine below is the description of the behaviour, so the page's states and events are the spec's. "
+                                  + (if combined then "Wire each event to the control named in `meta.events[EVENT].on` of its state" else "Wire each event to the control named in `machine.states[state].meta.events[EVENT].on`")
+                                  + " (a `click`, `fill` or `select` locator is a role and an accessible name; an `event` trigger is a request outcome, not a control). "
+                                  + "Show the state you are in through what the page renders. The Factory's path tests (`ui-contract/tests/*.paths.page.test.tsx`) walk it" + (if combined then " in pairs `page|overlay`, also acting on the overlay's controls." else ".")) |> ignore
+                    if combined then sb.AppendLine(overlayRulesIn NoLibrary s.Overlays) |> ignore
+                    sb.AppendLine("```json").AppendLine(if combined then withDismiss m else m).AppendLine("```") |> ignore
                 | Some m when not s.Overlays.IsEmpty ->
                     sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}` (page and overlays)") |> ignore
                     sb.AppendLine("Implement this screen with `useMachine(createMachine(machine))` from `@xstate/react`, using the machine below as written (XState v5), so the page's states and events are the spec's. "

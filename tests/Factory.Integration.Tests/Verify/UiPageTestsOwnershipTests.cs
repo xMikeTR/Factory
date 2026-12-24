@@ -26,7 +26,7 @@ public sealed class UiPageTestsOwnershipTests : IDisposable
     private static UiScreen Screen(string name, string file) =>
         new(name, "Page", file, Text(name + ".json", "{}"), Text("t.tsx", ""), Core.ToList<UiText>([]), Core.ToList<Tuple<string, string>>([]),
             Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]),
-            Microsoft.FSharp.Core.FSharpOption<string>.Some(Machine), Core.ToList([new UiPath(Core.ToList<UiPathStep>([]), "idle")]), Core.ToList<string>([]), Core.ToList<UiText>([]));
+            Microsoft.FSharp.Core.FSharpOption<string>.Some(Machine), Core.ToList([new UiPath(Core.ToList<UiPathStep>([]), "idle")]), Core.ToList<string>([]), Core.ToList<UiText>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Core.FSharpOption<Factory.Core.UiMachineInfo>.None);
 
     private async Task<Handover> HandoverAsync()
     {

@@ -111,6 +111,11 @@ type UiPathStep = { From: string; Event: string; On: string; To: string }
 /// One test path of a screen (`ui.json` `paths[]`, designc docs/ui-state-graph.md): the steps from the initial state to `Target`.
 type UiPath = { Steps: UiPathStep list; Target: string }
 
+/// What the run decided about a page's machine on the base branch (`UiMachineFile.decide`), kept as data so no later step reads a reason text.
+/// `NoLibrary`: the repo has no `xstate` or `@xstate/react`, so the page gets no generated file and is told to build the behaviour with what the repo uses.
+/// `BaseOwn`: the repo files that already built their own machine on the base branch; a page may import those (they are not its doing).
+type UiMachineInfo = { NoLibrary: bool; BaseOwn: string list }
+
 /// One bound UI screen of a handover (`ui.json`). `Component` and `File` are read from the spec. `Previews` is (path under
 /// `ui/previews/<screen>/`, sha256); `Holdout` is the holdout sample's sha256, never its content.
 type UiScreen =
@@ -134,7 +139,12 @@ type UiScreen =
       Overlays: string list
       /// Copies of the pack manifests that provide modal behaviour for this popup (`ui.json` `modal.components`, designc docs/ui-state-graph.md);
       /// empty when the popup is not modal, when only a template provides it, or for a handover frozen before designc wrote the field.
-      ModalComponents: UiText list }
+      ModalComponents: UiText list
+      /// Repo path of the machine file the Factory generates for this page (`UiMachineFile`), when the run decided to give it one. Not part of the
+      /// frozen handover: read from the run's own decision (`ui-machine.json`) when the handover is loaded, so None for any handover read without it.
+      MachineFile: string option
+      /// What the run's decision (`ui-machine.json`) recorded about this page's machine: None for a run without that file (an older run).
+      MachineInfo: UiMachineInfo option }
 
 /// Screens that are new-style overlays are rendered by their host page (as components, in its file or in files beside it), never as pages of their own.
 [<RequireQualifiedAccess>]

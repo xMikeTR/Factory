@@ -64,7 +64,7 @@ public sealed class RoleAllowListPolicy : IToolPolicy
 internal static class UiContractRules
 {
     public const string PreviewUpdate = "previews are approved in designc; the Factory never updates them";
-    public const string ContractWrite = "the UI contract files (previews, specs, manifests, templates, page tests, Vitest config) are the Factory's seeded baseline; build roles never write them";
+    public const string ContractWrite = "the UI contract files (previews, specs, manifests, templates, page tests, generated page machines, Vitest config) are the Factory's seeded baseline; build roles never write them";
     public const string ContractShell = "shell commands may not change the UI contract files or reach the holdout";
     public const string HoldoutRead = "holdout samples are not for any agent: they are never read or listed";
 

@@ -117,6 +117,7 @@ public abstract class ToolPolicyContract
                 "src/pages/../../ui-contract/previews/bordereaux/ready.aria.yml", "./src/../ui-contract/previews/bordereaux/ready.png",
                 "ui-contract\\previews\\bordereaux\\ready.aria.yml", "/work/app/ui-contract/previews/bordereaux/ready.aria.yml",
                 "ui-contract/holdout/bordereaux.json", "ui/holdout/bordereaux.json",
+                "src/pages/bordereaux.machine.g.ts", "bordereaux.machine.g.ts", "src\\pages\\bordereaux.machine.g.ts", "src/x/../bordereaux.machine.g.ts",
             })
                 d.Add(r, p);
         return d;

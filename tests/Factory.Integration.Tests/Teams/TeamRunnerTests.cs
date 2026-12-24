@@ -84,7 +84,7 @@ public class TeamRunnerTests
         UiScreen Screen(string name, string component, string spec, string[] overlays, params string[] manifests) =>
             new(name, component, NewFile, T(spec), T(""), Microsoft.FSharp.Collections.ListModule.OfSeq(manifests.Select(T)), Microsoft.FSharp.Collections.FSharpList<Tuple<string, string>>.Empty,
                 Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Collections.FSharpList<UiHoldoutCase>.Empty, Microsoft.FSharp.Collections.FSharpList<string>.Empty,
-                Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Collections.FSharpList<UiPath>.Empty, Microsoft.FSharp.Collections.ListModule.OfSeq(overlays), Microsoft.FSharp.Collections.FSharpList<UiText>.Empty);
+                Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Collections.FSharpList<UiPath>.Empty, Microsoft.FSharp.Collections.ListModule.OfSeq(overlays), Microsoft.FSharp.Collections.FSharpList<UiText>.Empty, Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Core.FSharpOption<Factory.Core.UiMachineInfo>.None);
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), shapeHandover: b => b.WithUi(Microsoft.FSharp.Collections.ListModule.OfSeq(new[]
         {
             Screen("orders", "OrdersPage", PageSpec, ["orders-edit"], PageManifest, ButtonManifest),

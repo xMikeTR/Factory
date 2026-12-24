@@ -57,6 +57,8 @@ module UiPolicyFacts =
         | [ "ui"; "holdout" ] | "ui" :: "holdout" :: _ -> true
         | [ f ] when f.StartsWith "vitest.config." -> true
         | ".claude" :: "hooks" :: _ -> true
+        // The page's generated state machine (`UiMachineFile`): read-only, in any folder.
+        | segs when PathPattern.isMachineFile (String.Join("/", segs)) -> true
         | _ -> false
 
     let private holdoutReading (segs: string list) =
@@ -65,7 +67,7 @@ module UiPolicyFacts =
         | "ui" :: "holdout" :: _ -> true
         | _ -> false
 
-    /// `ui-contract/{previews,specs,manifests,templates,preview,tests,holdout}/**`, `ui-contract/registry.*`, `ui-contract/setup.*`, `ui/holdout/**`, root `vitest.config.*`, `.claude/hooks/**`, or the
+    /// `ui-contract/{previews,specs,manifests,templates,preview,tests,holdout}/**`, `ui-contract/registry.*`, `ui-contract/setup.*`, `ui/holdout/**`, root `vitest.config.*`, `.claude/hooks/**`, any `*.machine.g.ts` (the generated page machine), or the
     /// `ui-contract` folder itself (deleting it removes them all). Build roles may not write or delete these.
     let isUiProtected (path: string) : bool = readings path |> List.exists protectedReading
 

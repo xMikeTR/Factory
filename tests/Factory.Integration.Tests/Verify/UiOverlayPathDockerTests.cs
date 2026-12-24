@@ -34,9 +34,28 @@ public sealed class UiOverlayPathDockerTests : IDisposable
 
     private static JsonNode Fixture() => JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ui-preview-app", "overlay-machine.json")))!;
 
-    private async Task<string> RunAsync(string page)
+    /// `noXState`: the repo has no xstate and no @xstate/react (package.json and lock), so the run decides no machine file and the restore installs none.
+    private async Task<string> RunAsync(string page, bool noXState = false)
     {
         var fx = await UiPreviewFixture.CreateAsync();
+        if (noXState)
+        {
+            var pkg = Path.Combine(fx.Repo, "package.json");
+            var node = JsonNode.Parse(File.ReadAllText(pkg))!;
+            node["dependencies"]!.AsObject().Remove("xstate");
+            node["dependencies"]!.AsObject().Remove("@xstate/react");
+            File.WriteAllText(pkg, node.ToJsonString(new() { WriteIndented = true }));
+            var lockPath = Path.Combine(fx.Repo, "package-lock.json");
+            var lockNode = JsonNode.Parse(File.ReadAllText(lockPath))!;
+            var pk = lockNode["packages"]!.AsObject();
+            pk[""]!["dependencies"]!.AsObject().Remove("xstate");
+            pk[""]!["dependencies"]!.AsObject().Remove("@xstate/react");
+            pk.Remove("node_modules/xstate");
+            pk.Remove("node_modules/@xstate/react");
+            File.WriteAllText(lockPath, lockNode.ToJsonString(new() { WriteIndented = true }));
+            await UiPreviewFixture.Git(fx.Repo, "add", "-A");
+            await UiPreviewFixture.Git(fx.Repo, "commit", "-qm", "no xstate");
+        }
         var f = Fixture();
         var previews = Approved.ToDictionary(p => p.Key, p => Encoding.UTF8.GetBytes(p.Value));
         var h = UiHandoverDir.Create(previews, machine: f["machine"], paths: f["paths"]);
@@ -48,6 +67,8 @@ public sealed class UiOverlayPathDockerTests : IDisposable
         var integration = await git.EnsureIntegrationAsync("r1", "main", default);
         await UiContractSeed.SeedAsync(git, "r1", integration, handover, runDir, default);
         Assert.True(File.Exists(Path.Combine(integration, "ui-contract", "tests", "bordereaux.paths.page.test.tsx")));
+        // seeded beside the page, from the approved machine; none for a repo without the library
+        Assert.Equal(!noXState, File.Exists(Path.Combine(integration, "src", "bordereaux.machine.g.ts")));
         var fixtures = Path.Combine(UiPreviewFixture.FixtureRoot);
         File.Copy(Path.Combine(fixtures, page, "BordereauxList.tsx"), Path.Combine(integration, "src", "BordereauxList.tsx"), overwrite: true);
         File.Copy(Path.Combine(fixtures, "overlay-machine.json"), Path.Combine(integration, "overlay-machine.json"), overwrite: true);
@@ -57,6 +78,7 @@ public sealed class UiOverlayPathDockerTests : IDisposable
             integration, TimeSpan.FromMinutes(10), new Dictionary<string, string> { ["CHROME_PATH"] = UiPreviewRunner.ChromePath, ["CI"] = "1" }, default);
         var report = Path.Combine(integration, ".vitest", "json", "paths.json");
         Assert.True(File.Exists(report), run.Tail(3000));
+        if (noXState) Assert.False(Directory.Exists(Path.Combine(integration, "node_modules", "xstate")), "the run really had no xstate installed");
         return await File.ReadAllTextAsync(report);
     }
 
@@ -65,6 +87,26 @@ public sealed class UiOverlayPathDockerTests : IDisposable
     {
         if (!Docker) return;
         var report = await RunAsync("OverlayGood");
+
+        Assert.Empty(UiReport.pathFailures("bordereaux", report));
+        Assert.Equal(12, UiReport.pathExecuted("bordereaux", report));
+    }
+
+    [Fact]
+    public async Task A_page_that_imports_the_machine_file_the_Factory_generated_passes_every_generated_test()
+    {
+        if (!Docker) return;
+        var report = await RunAsync("OverlayGenerated");
+
+        Assert.Empty(UiReport.pathFailures("bordereaux", report));
+        Assert.Equal(12, UiReport.pathExecuted("bordereaux", report));
+    }
+
+    [Fact]
+    public async Task A_page_built_with_useReducer_in_a_repo_without_xstate_passes_every_generated_test()
+    {
+        if (!Docker) return;
+        var report = await RunAsync("OverlayReducer", noXState: true);
 
         Assert.Empty(UiReport.pathFailures("bordereaux", report));
         Assert.Equal(12, UiReport.pathExecuted("bordereaux", report));

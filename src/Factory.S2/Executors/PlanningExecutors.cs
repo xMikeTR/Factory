@@ -139,6 +139,13 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
     {
         var handoverJson = await File.ReadAllTextAsync(svc.Settings.HandoverCopyPath(runId), ct);
         using var schema = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "prompts", "plan.schema.json"), ct));
+        // Whether each page gets a generated machine file is decided here, from the base branch, so the plan is drafted knowing it; the seed keeps it.
+        if (UiOverlay.pages(svc.LoadHandover(runId).Ui).Any(p => p.Machine is not null))
+        {
+            var uiGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
+            await using var baseline = await uiGit.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
+            UiContractSeed.DecideMachines(svc.LoadHandover(runId), svc.Settings.RunDir(runId), baseline.Path);
+        }
         var handover = svc.LoadHandover(runId);
 
         var brief = $"""
@@ -154,6 +161,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             brief += "\n\n" + generated.TrimEnd();
         if (UiGeneratedTestsBrief.Section(handover) is { } uiTests)
             brief += "\n\n" + uiTests.TrimEnd();
+        if (UiGeneratedTestsBrief.MachineFileSection(handover) is { } machineFiles)
+            brief += "\n\n" + machineFiles.TrimEnd();
         if (BaselineProbe.Brief(svc.Settings, runId) is { } probe)
             brief += "\n\n" + probe.TrimEnd();
         var mapSource = new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList());
@@ -258,7 +267,10 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         if (!uiHandover.Ui.IsEmpty)
         {
             var uiGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-            await UiContractSeed.SeedAsync(uiGit, msg.RunId, uiGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
+            var machines = await UiContractSeed.SeedAsync(uiGit, msg.RunId, uiGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
+            foreach (var m in machines)
+                await svc.LogAsync(msg.RunId, "dispatch", LedgerKinds.UiMachineFile, outcome: m.File is null ? "skipped" : "generated",
+                    payload: JsonSerializer.Serialize(new { screen = m.Screen, file = m.File, reason = m.Reason }), ct: cancellationToken);
         }
         // The frozen acceptance specs (and fixtures), in the repo that holds the UI: the gate's own files, never the agents'.
         if (!uiHandover.AcceptanceSpecs.IsEmpty)

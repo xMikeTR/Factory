@@ -28,7 +28,11 @@ public static class UiPageStatic
         var joined = string.Join("\n", files.Select(f => f.Item2));
         var list = UiCodeCheck.checkPage(screen.Spec.Text, ListModule.OfSeq(popups.Select(p => p.Spec.Text)), unresolved, ListModule.OfSeq(manifests), joined)
             .Where(p => !PageRuleModule.isPerFile(p.Rule)).Select(p => new PageFinding(p.Rule, p.Detail, null, null)).ToList();
-        foreach (var (file, code) in files) list.AddRange(UiPageFindings.OfFile(file, code, manifests));
+        foreach (var (file, code) in files.Where(f => !UiMachineFile.isGenerated(f.Item1))) list.AddRange(UiPageFindings.OfFile(file, code, manifests));
+        // A page the Factory gave a machine file must use it and build no other machine.
+        if (screen.MachineFile is { } machineFile)
+            list.AddRange(UiMachineFile.check(FuncConvert.FromFunc<string, FSharpOption<string>>(Read), screen.MachineInfo is { } mi ? mi.Value.BaseOwn : FSharpList<string>.Empty, screen.File, machineFile.Value, File.ReadAllText(full))
+                .Select(f => new PageFinding(f.Rule, f.Detail, f.File, f.Line is { } l ? l.Value : null)));
         return list;
     }
 

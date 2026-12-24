@@ -89,7 +89,7 @@ module UiPageIds =
     let private assetExts = [ ".css"; ".scss"; ".sass"; ".less"; ".json"; ".svg"; ".png"; ".jpg"; ".jpeg"; ".gif"; ".webp"; ".ico"; ".woff"; ".woff2"; ".md" ]
 
     /// `./x` or `../x` against the folder of `fromFile` (both repo-relative, `/` separated); None when it climbs out of the repo.
-    let private joinRel (fromFile: string) (spec: string) =
+    let joinRel (fromFile: string) (spec: string) =
         let parts = ResizeArray(fromFile.Replace('\\', '/').Split('/') |> Array.rev |> Array.skip 1 |> Array.rev)
         let mutable ok = true
         for seg in spec.Split('/') do
@@ -99,7 +99,7 @@ module UiPageIds =
             | s -> parts.Add s
         if ok then Some(String.Join("/", parts)) else None
 
-    let private candidates (basePath: string) =
+    let candidates (basePath: string) =
         let stem = Regex.Replace(basePath, @"\.(jsx?|tsx?)$", "")
         [ basePath ] @ [ for e in codeExts -> stem + e ] @ [ for e in codeExts -> basePath + e ] @ [ for e in codeExts -> basePath + "/index" + e ]
 

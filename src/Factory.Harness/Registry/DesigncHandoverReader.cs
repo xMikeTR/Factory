@@ -258,7 +258,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                 plannedNames.AddRange(modalItems.Where(c => c.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String && st.GetString() == "planned").Select(c => c.GetProperty("name").GetString()!));
                 if (spec is null || template is null || components.Any(c => c is null) || modal.Any(c => c is null) || component is null || file is null) continue;
                 screens.Add(new UiScreen(name, component, file, spec, template, Core.ToList(components.Select(c => c!)), Core.ToList(previews.Select(p => Tuple.Create(p.Name, p.Item2))),
-                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames), machine, Core.ToList(paths), Core.ToList(overlays), Core.ToList(modal.Select(c => c!))));
+                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames), machine, Core.ToList(paths), Core.ToList(overlays), Core.ToList(modal.Select(c => c!)), FSharpOption<string>.None, FSharpOption<UiMachineInfo>.None));
             }
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); }

@@ -31,7 +31,7 @@ public sealed class OwnerFixTests
 
     private static UiScreen Screen(string name, string component, string file, string spec, string[] overlays, params string[] manifests) =>
         new(name, component, file, T(spec), T(""), Core.ToList(manifests.Select(T)), Core.ToList<Tuple<string, string>>([]), Microsoft.FSharp.Core.FSharpOption<string>.None,
-            Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList(overlays), Core.ToList<UiText>([]));
+            Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList(overlays), Core.ToList<UiText>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Core.FSharpOption<UiMachineInfo>.None);
 
     private static PlannedTask Task(string id, string write, string[] after, string verifyFile) =>
         new(TaskId.NewTaskId(id), "title " + id, "instructions", Core.ToList([ElementId.NewElementId("Fares Platform/Bookings DB")]), Core.ToList([Plans.Pattern(write)]),

@@ -8,7 +8,7 @@ public sealed record S2Config(IReadOnlyList<string> ProtectedPaths)
 {
     public static S2Config Default { get; } = new(["registry/**", ".github/**", ".factory/**", "verify/**", "scripts/verify/**",
         "ui-contract/previews/**", "ui-contract/specs/**", "ui-contract/manifests/**", "ui-contract/templates/**", "ui-contract/preview/**", "ui-contract/tests/**", "ui-contract/holdout/**", "ui-contract/registry.*", "ui-contract/setup.*", "generated/contracts/**",
-        "vitest.config.*", ".claude/hooks/**"]);
+        "vitest.config.*", ".claude/hooks/**", "**/*.machine.g.ts"]);
 }
 
 /// Reads a frozen System 1 handover into the F# contract. Throws FactoryRejectedException with
