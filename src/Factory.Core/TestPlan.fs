@@ -40,7 +40,8 @@ module TestPlan =
     let isEmpty (t: TaskTests) = t.FailToPass.IsEmpty && t.PassToPass.IsEmpty && t.Unmapped.IsEmpty
 
     /// The brief's "## Tests for this task" section, or None when there is nothing to say.
-    let briefSection (t: TaskTests) : string option =
+    /// `testsFrozen`: the task has no testWrites, so it cannot write the tests an unmapped element lacks; the checks it is verified by judge it.
+    let briefSectionFor (testsFrozen: bool) (t: TaskTests) : string option =
         if isEmpty t then None
         else
             let lines = ResizeArray<string>()
@@ -57,8 +58,26 @@ module TestPlan =
                 lines.Add "Run before declare_done:"
                 for c in cmds do lines.Add c
             for (el, _) in t.Unmapped do
-                lines.Add $"No existing test covers {el}; the tests you write are its only cover."
+                if testsFrozen then
+                    lines.Add $"No mapped existing test covers {el}. This task may not write tests; the checks listed under \"How this task is verified\" judge it."
+                else
+                    lines.Add $"No existing test covers {el}; the tests you write are its only cover."
             Some(String.Join("\n", lines))
+
+    let briefSection (t: TaskTests) : string option = briefSectionFor false t
+
+    /// What the reviewer is told for a task with no testWrites: tests cannot be added, so a missing test is not a defect of the change,
+    /// and these Factory checks judge it. `checks` are the task's verify names, `screens` the pages it writes (their generated tests apply).
+    let frozenReviewNote (checks: string list) (screens: string list) : string =
+        let lines = ResizeArray<string>()
+        lines.Add "## Tests are frozen for this task"
+        lines.Add "This task cannot add or edit tests, so a missing test is not a defect of this change; do not report it as one."
+        lines.Add "Still report real behaviour bugs as usual, and report a check below if it is itself wrong or proves nothing."
+        if not checks.IsEmpty || not screens.IsEmpty then
+            lines.Add "Checks that judge this task:"
+            for c in checks do lines.Add $"- {c}"
+            for s in screens do lines.Add $"- generated page test for screen `{s}` (and its paths and scenario tests, where the screen has them)"
+        String.Join("\n", lines)
 
     /// Several commands as one shell line whose exit code is non-zero when any of them failed (the `Suite.discover` form).
     let shellLine (cmds: string list) : string =
