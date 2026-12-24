@@ -66,11 +66,9 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
         foreach (var screen in UiOverlay.pages(handover.Ui))
         {
             var failures = new List<(string? State, string? Placement, string Kind, string? Detail, string? Criterion, string? ScenarioKind)>();
-            var pagePath = Path.Combine(integration, screen.File);
-            if (!File.Exists(pagePath)) failures.Add((null, null, "code", $"the page file {screen.File} does not exist", null, null));
+            if (UiPageStatic.Problems(handover, screen, integration) is not { } problems) failures.Add((null, null, "code", $"the page file {screen.File} does not exist", null, null));
             else
-                foreach (var p in UiCodeCheck.check(screen.Spec.Text, ListModule.OfSeq(screen.Components.Select(c => c.Text)), await File.ReadAllTextAsync(pagePath, ct)))
-                    failures.Add((null, null, "code", $"{p.Rule}: {p.Detail}", null, null));
+                foreach (var p in problems) failures.Add((null, null, "code", $"{p.Rule}: {p.Detail}", null, null));
 
             // A component the handover marked planned must exist as a real built component by now (the app's registry, or a real pack manifest).
             if (!screen.Planned.IsEmpty)
@@ -98,7 +96,9 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                 catch (JsonException) { ranOk = false; notRun = "the page test report could not be read:\n" + tail; }
             }
 
-            if (ranOk && report is not null && !failures.Any(f => f.Kind == "code"))
+            // Request parity reads the log of a page that rendered as designed; with code findings it would only add noise, so it waits (and the summary says so).
+            var requestSkipped = report is not null && failures.Any(f => f.Kind == "code");
+            if (ranOk && report is not null && !requestSkipped)
                 try
                 {
                     var found = UiRequestCheck.Check(integration, screen.Screen, screen.Spec.Text, registry, UiRequestCheck.Declared(handover, screen));
@@ -145,7 +145,8 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
             var summary = outcome switch
             {
                 "pass" => $"ui:{screen.Screen} passed",
-                "fail" => string.Join("\n", lines) + (blamedIds.Count == 0 ? "\nno task changes its element or writes " + screen.File : "\ntasks: " + string.Join(", ", blamedIds)),
+                "fail" => string.Join("\n", lines) + (requestSkipped ? "\nnot run for this screen because the page has code findings: the request check (it runs once they are fixed). The holdout checks run only after every visible check passes." : "")
+                    + (blamedIds.Count == 0 ? "\nno task changes its element or writes " + screen.File : "\ntasks: " + string.Join(", ", blamedIds)),
                 _ => "could_not_run: " + notRun,
             };
 
@@ -180,7 +181,7 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                     }), ct: ct);
             if (outcome == "fail") await KeepHtmlReportAsync(runId, screen.Screen, integration, ct);
             await LogAsync(runId, LedgerKinds.Verify, outcome: outcome == "pass" ? "passed" : "failed",
-                payload: JsonSerializer.Serialize(new { name = "ui:" + screen.Screen, ExitCode = outcome == "pass" ? 0 : outcome == "fail" ? 1 : 3, kinds = failures.Select(f => f.Kind).Distinct() }), ct: ct);
+                payload: JsonSerializer.Serialize(new { name = "ui:" + screen.Screen, ExitCode = outcome == "pass" ? 0 : outcome == "fail" ? 1 : 3, kinds = failures.Select(f => f.Kind).Distinct(), skipped = requestSkipped ? new[] { "request" } : null }), ct: ct);
             if (writesResult) await WriteResultAsync(runId, screen.Screen, commit, outcome, handover, ct);
             outcomes.Add(new VerifyOutcome("ui:" + screen.Screen, outcome == "pass" ? 0 : outcome == "fail" ? 1 : 3, sw.ElapsedMilliseconds, summary));
         }

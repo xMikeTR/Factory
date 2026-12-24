@@ -210,8 +210,7 @@ internal sealed class TaskLoop(
         await svc.StageAsync(runId, stage, detail, index, total, ct);
     }
 
-    /// One verify of the task: green runs, regression, quality, mutation, UI guard and the implementation-stashed check,
-    /// in that order; the first one that is not green decides the next state.
+    /// One verify of the task: green runs, regression, page code, quality, mutation, UI guard and the stashed check, in that order; the first not green decides the next state.
     private async Task<TaskState> VerifyingAsync(TaskState state, Progress progress, System.Diagnostics.Activity? span, CancellationToken ct)
     {
         var attempt = progress.VerifyAttempts;
@@ -231,6 +230,7 @@ internal sealed class TaskLoop(
                 && await svc.Verify.RegressionAsync(runId, _teamId, task, baseline, suite.Item, worktree, ct) is { } regressed)
                 green.Add(regressed); // P2P: a test that passed before fails now, so this is not green
         }
+        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && UiPageStatic.TaskOutcome(handover, task, ListModule.OfSeq(PlanTasks()), worktree) is { } pageCode) green.Add(pageCode);
         await using var reads = NewReads(ct);
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await QualityOutcomeAsync(attempt, reads, ct) is { } quality)
             green.Add(quality); // block mode: a ratchet violation is not green
