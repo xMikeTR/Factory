@@ -73,10 +73,10 @@ public sealed partial class VerifyRunner
         var timedOut = (r?.TimedOut ?? false) ? r : null;
         var failedPerTest = results.Where(x => x.Outcome == "failed").ToList();
         var greenFailed = r is { TimedOut: false, ExitCode: not 0 };
-        var outcome = timedOut is not null ? "timed_out" : greenFailed || failedPerTest.Count > 0 ? "failed" : "passed";
+        var outcome = P2pOutcome.decide(timedOut is not null, green.Count, greenFailed, ListModule.OfSeq(results.Select(x => x.Outcome)));
         var exit = outcome == "timed_out" ? 124 : greenFailed ? r!.ExitCode : failedPerTest.FirstOrDefault()?.Exit ?? 0;
         await Row(outcome, shown, exit, 0, red.Count == 0 ? null : red, Listed(already), unavailable.Count == 0 ? null : unavailable, Listed(newRed), unproven.Count == 0 ? null : unproven);
-        if (outcome == "passed") return null;
+        if (outcome is "passed" or "unproven") return null; // unproven is recorded as such and never blocks
         if (outcome == "timed_out") return ToOutcome("p2p", timedOut!);
         var text = new List<string>();
         if (greenFailed) text.Add(line + "\n" + r!.Tail(2000));

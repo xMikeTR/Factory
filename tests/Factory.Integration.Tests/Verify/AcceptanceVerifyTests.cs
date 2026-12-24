@@ -72,4 +72,43 @@ public class AcceptanceVerifyTests
         Assert.Contains("\"task\":\"W-1\"", row.Line);
         Assert.DoesNotContain(RegistryLedgerProjector.Project(run, new HandoverRef("20261013-aa", []), new Factory.Core.Limits(8, 3)), r => !r.Line.Contains("stage_verdict"));
     }
+
+    [Fact]
+    public void A_skipped_test_is_counted_as_skipped_never_as_passed()
+    {
+        const string json = """
+            { "suites": [ { "file": "a/AC-1.spec.ts", "specs": [
+                { "ok": true, "file": "a/AC-1.spec.ts", "tests": [ { "status": "skipped" }, { "status": "skipped" } ] } ] },
+              { "file": "b/AC-2.spec.ts", "specs": [
+                { "ok": true, "file": "b/AC-2.spec.ts", "tests": [ { "status": "expected" }, { "status": "skipped" }, { "status": "unexpected" } ] } ] } ] }
+            """;
+
+        var counts = PlaywrightReport.Counts(json, ["tests/acceptance/a/AC-1.spec.ts", "tests/acceptance/b/AC-2.spec.ts"]);
+
+        Assert.Equal(new Factory.Core.TestCounts(0, 0, 2), counts[0].Counts);
+        Assert.True(Factory.Core.Core.ProvedNothing(counts[0].Counts));
+        Assert.Equal(new Factory.Core.TestCounts(1, 1, 1), counts[1].Counts);
+        Assert.False(Factory.Core.Core.ProvedNothing(counts[1].Counts));
+    }
+
+    [Fact]
+    public void A_skipped_junit_testcase_is_not_a_passed_test()
+    {
+        var results = Factory.S2.Verify.JUnit.Parse("<testsuite><testcase classname='A' name='x'/><testcase classname='A' name='y'><skipped/></testcase></testsuite>");
+
+        Assert.Equal(["A.x"], results.Select(r => r.Name));
+    }
+
+    [Fact]
+    public void A_test_with_no_status_or_an_unknown_one_is_never_counted_as_passed()
+    {
+        const string json = """
+            { "suites": [ { "file": "a/AC-1.spec.ts", "specs": [
+                { "ok": true, "file": "a/AC-1.spec.ts", "tests": [ { "results": [] }, { "status": "interrupted" }, { "status": 7 } ] } ] } ] }
+            """;
+
+        var counts = PlaywrightReport.Counts(json, ["tests/acceptance/a/AC-1.spec.ts"]);
+
+        Assert.Equal(new Factory.Core.TestCounts(0, 0, 3), Assert.Single(counts).Counts);
+    }
 }

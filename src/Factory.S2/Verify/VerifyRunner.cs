@@ -1,3 +1,4 @@
+using Microsoft.FSharp.Core;
 using System.Text.Json;
 using Factory.Core;
 using Factory.Harness;
@@ -131,8 +132,9 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
     /// Runs the frozen specs once. The outcome is the command's; the failures are the spec files the
     /// report says failed, each resolved to a frozen path. A non-zero exit with no readable report is
     /// itself a failure (the specs could not run), never a pass.
-    public async Task<(VerifyOutcome Outcome, IReadOnlyList<Factory.Harness.Verify.PlaywrightReport.Failure> Failures)> AcceptanceAsync(
-        string runId, string command, string worktree, IReadOnlyCollection<string> frozenPaths, CancellationToken ct, string stage = "integration_verify", bool logTail = true)
+    public async Task<(VerifyOutcome Outcome, IReadOnlyList<Factory.Harness.Verify.PlaywrightReport.Failure> Failures, IReadOnlyList<string> OnlySkipped)> AcceptanceAsync(
+        string runId, string command, string worktree, IReadOnlyCollection<string> frozenPaths, CancellationToken ct, string stage = "integration_verify", bool logTail = true,
+        List<Factory.Harness.Verify.PlaywrightReport.TestResult>? tests = null, bool ledgerRow = true)
     {
         var report = Path.Combine(worktree, AcceptanceReportPath);
         var dir = Path.GetDirectoryName(report)!;
@@ -147,19 +149,31 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
             }, ct));
             var failures = new List<Factory.Harness.Verify.PlaywrightReport.Failure>();
             var unreadable = false;
+            var perFile = new List<Factory.Harness.Verify.PlaywrightReport.FileCounts>();
             if (File.Exists(report))
             {
-                try { failures.AddRange(Factory.Harness.Verify.PlaywrightReport.Failures(await File.ReadAllTextAsync(report, ct), frozenPaths)); }
+                try
+                {
+                    var json = await File.ReadAllTextAsync(report, ct);
+                    failures.AddRange(Factory.Harness.Verify.PlaywrightReport.Failures(json, frozenPaths));
+                    perFile.AddRange(Factory.Harness.Verify.PlaywrightReport.Counts(json, frozenPaths));
+                    tests?.AddRange(Factory.Harness.Verify.PlaywrightReport.Tests(json, frozenPaths));
+                }
                 catch (JsonException) { unreadable = true; }
             }
+            // A skipped test (test.fixme) is not a pass: Playwright exits 0 when everything was skipped, so count by test.
+            var total = perFile.Aggregate(new TestCounts(0, 0, 0), (a, f) => new TestCounts(a.Passed + f.Counts.Passed, a.Failed + f.Counts.Failed, a.Skipped + f.Counts.Skipped));
+            var onlySkipped = perFile.Where(f => Core.ProvedNothing(f.Counts)).Select(f => f.File).ToList();
             var outcome = ToOutcome("acceptance", r);
             // a report that exists but cannot be read says nothing, so a zero exit does not stand as a pass
             if (outcome.ExitCode == 0 && (failures.Count > 0 || unreadable)) outcome = new VerifyOutcome(outcome.Name, 1, outcome.DurationMs, outcome.OutputTail);
-            await ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, LedgerKinds.Verify,
-                Outcome: outcome.ExitCode == 0 ? "passed" : "failed",
+            if (ledgerRow) await ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, LedgerKinds.Verify,
+                Outcome: Core.AcceptanceOutcome(outcome.ExitCode, perFile.Count > 0 && !unreadable ? FSharpOption<TestCounts>.Some(total) : FSharpOption<TestCounts>.None),
                 Payload: JsonSerializer.Serialize(new { name = "acceptance", command, ExitCode = outcome.ExitCode, ms = outcome.DurationMs,
-                    failing = failures.Select(f => f.File), tail = logTail ? r.Tail(2000) : null })), ct);
-            return (outcome, failures);
+                    passed = total.Passed, skipped = total.Skipped,
+                    failing = failures.Select(f => f.File), tail = logTail ? r.Tail(2000) : null,
+                    tests = tests?.Select(t => new { file = t.File, title = t.Title, status = t.Status }) })), ct);
+            return (outcome, failures, onlySkipped);
         }
         finally
         {

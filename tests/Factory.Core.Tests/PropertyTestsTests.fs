@@ -42,7 +42,7 @@ let private handover =
         Elements = [ elem "Fares Platform/Ui" (Some "Ui"); elem "Fares Platform/Api" (Some "Api") ]
         Interfaces = [ serves "Fares Platform/Api" "createBooking" "post" "/bookings/{route}" ]
         ApiScenarios = [ scenario ]
-        PropertyTests = [ test ]; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = [] }
+        PropertyTests = [ test ]; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = []; AcceptanceChecks = None }
 
 let tests: (string * (unit -> unit)) list =
     [ "property tests: the file is one IdempotentTests.cs per element in its repo, with the runtime once, byte-stable", fun () ->

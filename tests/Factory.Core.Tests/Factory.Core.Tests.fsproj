@@ -37,6 +37,9 @@
     <Compile Include="P2pResultsTests.fs" />
     <Compile Include="ProbeTests.fs" />
     <Compile Include="PlanPreflightTests.fs" />
+    <Compile Include="AcceptanceChecksTests.fs" />
+    <Compile Include="SkippedIsNotPassedTests.fs" />
+    <Compile Include="StillWorksTests.fs" />
     <Compile Include="RunnableChecksTests.fs" />
     <Compile Include="RouterTests.fs" />
     <Compile Include="LearningTests.fs" />

@@ -66,6 +66,19 @@ public class RunExplainerTests
     }
 
     [Fact]
+    public void An_unproven_p2p_row_is_shown_as_unproven_and_is_not_a_gate()
+    {
+        var rows = Tags2();
+        rows.Insert(5, At(5, new(Run, "S2", "p2p", LedgerKinds.Verify, TaskId: "T-001", Outcome: "unproven")));
+
+        var e = RunExplainer.Explain(rows);
+
+        Assert.Contains(e.Timeline, t => t.Text == "p2p unproven");
+        Assert.DoesNotContain(e.Timeline, t => t.Text.Contains("p2p passed"));
+        Assert.Equal("tool_format", e.Cause);
+    }
+
+    [Fact]
     public void Plain_prose_replies_do_not_make_a_stall_a_tool_format_problem()
     {
         var rows = Tags2().Select(r => r.Kind == LedgerKinds.ModelText ? Reply(0, "no_tool_calls", "I think the task is done.") with { Ts = r.Ts } : r).ToList();

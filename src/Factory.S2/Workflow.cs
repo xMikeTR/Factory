@@ -61,6 +61,12 @@ public static class WorkflowHost
     public static async Task<RunFinished?> RunAsync(Workflow workflow, StartRun start, IHumanChannel human, CancellationToken ct)
     {
         using var span = FactoryTelemetry.StartRun(start.RunId);
+        try { return await RunCoreAsync(workflow, start, human, ct); }
+        finally { await AcceptanceBaseline.AbandonAsync(start.RunId); } // a run that ended before dispatch took the baseline: stop and await it
+    }
+
+    private static async Task<RunFinished?> RunCoreAsync(Workflow workflow, StartRun start, IHumanChannel human, CancellationToken ct)
+    {
         await using StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, start, cancellationToken: ct);
 
         // An executor that throws may end the stream with a workflow error or with nothing at all: either

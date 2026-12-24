@@ -228,6 +228,21 @@ type PObserveSpec =
       Events: string list
       Elements: string list }
 
+/// One case of an acceptance criterion in designc's frozen acceptance-checks file. `Assertions` 0 means the check was not written (a skipped test).
+type AcceptanceCheckCase =
+    { Index: int
+      State: string
+      /// The exact test title in the generated spec.
+      Test: string
+      Assertions: int }
+
+/// One criterion's cases as designc recorded them (`acceptance-checks.json`).
+type AcceptanceCheckCriterion =
+    { Criterion: string
+      /// Path of the generated spec.
+      Spec: string
+      Cases: AcceptanceCheckCase list }
+
 type Handover =
     { Id: string
       Digest: string
@@ -293,7 +308,10 @@ type Handover =
       /// The registry requires UI (handover.yaml `ui_required: true`); false when absent.
       UiRequired: bool
       /// The P specs to check against the run's logs (handover.yaml `pobserve`); empty when absent, and for older handover JSON.
-      PObserve: PObserveSpec list }
+      PObserve: PObserveSpec list
+      /// Which cases of each UI criterion have a check of their own (handover.yaml `acceptance_checks`). None when the key is absent:
+      /// unknown, not zero (every older handover, and older handover JSON).
+      AcceptanceChecks: AcceptanceCheckCriterion list option }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 

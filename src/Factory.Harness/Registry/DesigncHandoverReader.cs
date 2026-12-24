@@ -84,6 +84,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var (change, units) = Change(manifest, errors);
         var (uiUnchecked, uiRequired) = UiContractGaps(manifest, errors);
         var pobserve = PObserve(manifest, errors);
+        var acceptanceChecks = AcceptanceChecksReader.Read(manifest, files, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -128,7 +129,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(units),
             Core.ToList(uiUnchecked),
             uiRequired,
-            Core.ToList(pobserve));
+            Core.ToList(pobserve),
+            acceptanceChecks);
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
     }

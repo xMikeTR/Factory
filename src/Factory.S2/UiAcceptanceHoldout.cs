@@ -91,6 +91,7 @@ public sealed class UiAcceptanceHoldout(FactoryServices svc, string? designcDir)
 
         var sw = Stopwatch.StartNew();
         List<Factory.Harness.Verify.PlaywrightReport.Failure> failures;
+        List<string> onlySkipped;
         VerifyOutcome result;
         await using (var scratch = await git.BaselineCheckoutAsync(runId, ct))
         {
@@ -102,9 +103,10 @@ public sealed class UiAcceptanceHoldout(FactoryServices svc, string? designcDir)
             }
             var paths = planned.Select(p => p.Path).ToList();
             var command = svc.Settings.AcceptanceCommand + " " + string.Join(" ", paths.Select(p => "'" + p + "'"));
-            var (outcome, found) = await svc.Verify.AcceptanceAsync(runId, command, scratch.Path, paths, ct, stage: "holdout_acceptance", logTail: false);
+            var (outcome, found, skipped) = await svc.Verify.AcceptanceAsync(runId, command, scratch.Path, paths, ct, stage: "holdout_acceptance", logTail: false);
             result = outcome;
             failures = found.ToList();
+            onlySkipped = skipped.ToList();
         }
 
         var commit = await git.HeadAsync(git.IntegrationPath(runId), ct);
@@ -125,6 +127,8 @@ public sealed class UiAcceptanceHoldout(FactoryServices svc, string? designcDir)
                     Outcome: "failed", Payload: JsonSerializer.Serialize(new { screen = p.Screen, criterion = p.Criterion, state = p.State })), ct);
         }
 
+        // A skipped holdout (test.fixme) is not a pass: report it at screen level only, never its title or path.
+        foreach (var p in planned.Where(p => onlySkipped.Contains(p.Path) && screens[p.Screen] == "pass")) screens[p.Screen] = "could_not_run";
         var unreadable = failures.Count == 0 && result.ExitCode != 0;
         if (unreadable) foreach (var screen in screens.Keys.ToList()) screens[screen] = "could_not_run";
         await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "integration_verify", LedgerKinds.Verify, Outcome: result.ExitCode == 0 ? "passed" : "failed",

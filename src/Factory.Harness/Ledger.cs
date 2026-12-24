@@ -35,6 +35,7 @@ public static class LedgerKinds
 {
     public const string Plan = "plan";              // planner attempt, validator verdict
     public const string Probe = "probe";            // stage probe, outcome judged|skipped, payload = probe.json (factory.probe/1) or {reason}: the baseline probe before planning (FACTORY_PROBE=1). Run ledger only: not in RegistryStreams
+    public const string AcceptanceBaseline = "acceptance_baseline"; // stage acceptance_baseline, outcome recorded|unknown (the visible frozen specs run once on the untouched base; payload {ms, tests, reason?}) or compared|unknown (at integration verify; payload {lines, warned, still_works}). Never blocks. Run ledger only: not in RegistryStreams
     public const string Dispatch = "dispatch";
     public const string TaskEvent = "task";         // payload = encoded F# TaskEvent; replayed on resume
     public const string Turn = "turn";              // one agent turn: model, tokens, tool calls

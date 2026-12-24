@@ -308,7 +308,23 @@ module Json =
                     let po = obj p n
                     { Spec = str p po "spec"
                       Events = strs p po "events"
-                      Elements = strs p po "elements" }) })
+                      Elements = strs p po "elements" })
+              AcceptanceChecks =
+                match o.["acceptanceChecks"] with
+                | null -> None
+                | v ->
+                    Some(
+                        collect (arr "$" o "acceptanceChecks") (fun p n ->
+                            let co = obj p n
+                            { Criterion = str p co "criterion"
+                              Spec = str p co "spec"
+                              Cases =
+                                collect (arr p co "cases") (fun cp cn ->
+                                    let k = obj cp cn
+                                    { Index = int cp k "index" 0
+                                      State = str cp k "state"
+                                      Test = str cp k "test"
+                                      Assertions = int cp k "assertions" 0 }) })) })
 
     // ---------- plan ----------
 
@@ -566,6 +582,11 @@ module Json =
                    if h.UiRequired then "uiRequired", JsonValue.Create true
                    if not h.PObserve.IsEmpty then
                        "pobserve", JsonArray(h.PObserve |> List.map (fun p -> node [ "spec", JsonValue.Create p.Spec; "events", strArr p.Events; "elements", strArr p.Elements ]) |> Array.ofList)
+                   match h.AcceptanceChecks with
+                   | Some cs ->
+                       let caseNode (c: AcceptanceCheckCase) = node [ "index", JsonValue.Create c.Index; "state", JsonValue.Create c.State; "test", JsonValue.Create c.Test; "assertions", JsonValue.Create c.Assertions ]
+                       "acceptanceChecks", JsonArray(cs |> List.map (fun c -> node [ "criterion", JsonValue.Create c.Criterion; "spec", JsonValue.Create c.Spec; "cases", JsonArray(c.Cases |> List.map caseNode |> Array.ofList) ]) |> Array.ofList)
+                   | None -> ()
                    if not h.ApiContractTexts.IsEmpty then
                        "apiContractTexts", JsonArray(h.ApiContractTexts |> List.map (fun t -> node [ "path", JsonValue.Create t.Path; "sha256", JsonValue.Create t.Sha256; "text", JsonValue.Create t.Text ]) |> Array.ofList) ]
         root.ToJsonString(JsonSerializerOptions(WriteIndented = true))

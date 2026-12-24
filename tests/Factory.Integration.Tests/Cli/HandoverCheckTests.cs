@@ -235,4 +235,50 @@ public sealed class HandoverCheckTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => Check(Path.Combine(_root, "missing")));
         await Assert.ThrowsAsync<ArgumentException>(() => HandoverCheck.RunAsync(new("d", "e.json", null, null, null, []), NoEnv, default));
     }
+
+    private const string Checks = "acceptance-checks.json";
+    private static string ChecksJson(int ready, int loading) =>
+        "{\"schema\":\"designc.handover.acceptance-checks/1\",\"criteria\":[{\"criterion\":\"AC-ORD-1\",\"spec\":\"tests/acceptance/orders-ui/AC-ORD-1.spec.ts\",\"cases\":["
+        + $"{{\"index\":0,\"state\":\"ready\",\"test\":\"ready\",\"assertions\":{ready}}},{{\"index\":1,\"state\":\"loading\",\"test\":\"loading\",\"assertions\":{loading}}}]}}]}}";
+
+    private string WithChecks(string id, string? json) =>
+        Draft(id, [El("Sys", "softwareSystem", null), El(Good, "container", ["src/api/**"])], [("D-1", ["Api"])],
+            extraManifest: json is null ? "" : $"acceptance_checks: \"{Checks}\"\n", extraFiles: json is null ? null : new() { [Checks] = json });
+
+    [Fact]
+    public async Task A_criterion_with_a_case_that_has_no_check_is_an_error_naming_the_case_and_the_fix()
+    {
+        var r = await Check(WithChecks("20261224-unproven", ChecksJson(2, 0)));
+        var e = Single(r.Errors, HandoverChecks.UnprovenCriteria);
+        Assert.Contains("AC-ORD-1: 'loading' has no check of its own", e.Message);
+        Assert.Contains("Draft the missing checks", e.Fix);
+        Assert.False(r.Ok);
+    }
+
+    [Fact]
+    public async Task Every_case_with_a_check_is_clean_and_no_key_is_one_warning_that_does_not_block()
+    {
+        Assert.Empty((await Check(WithChecks("20261224-proven", ChecksJson(2, 1)))).Errors);
+        // The handover has no acceptance specs here, so "unknown" has nothing to warn about; with the key present and every case written there is nothing either.
+        Assert.Empty((await Check(WithChecks("20261224-nokey", null))).Errors);
+    }
+
+    /// `run` refuses before any model call, with the refusal exit code 4. The process is the real CLI; no model is configured, so a run that got past the gate would fail differently.
+    [Fact]
+    public async Task Run_refuses_an_unproven_criterion_with_exit_4_before_anything_else()
+    {
+        var dir = WithChecks("20261224-run", ChecksJson(2, 0));
+        var repo = Path.Combine(_root, "repo");
+        var dll = Path.Combine(AppContext.BaseDirectory, "factory-s2.dll");
+        var psi = new System.Diagnostics.ProcessStartInfo("dotnet", [dll, "run", "--repo", repo, "--handover", dir, "--run-id", "r1"])
+        { RedirectStandardError = true, RedirectStandardOutput = true, WorkingDirectory = _root };
+        psi.Environment["FACTORY_STATE_DIR"] = Path.Combine(_root, "state");
+        foreach (var k in new[] { "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN" }) psi.Environment.Remove(k);
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        var err = await proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        Assert.True(proc.ExitCode == 4, $"exit {proc.ExitCode}: {err}");
+        Assert.Contains("refused: AC-ORD-1: 'loading' has no check of its own", err);
+        Assert.Contains("Draft the missing checks", err);
+    }
 }
