@@ -34,21 +34,8 @@ public static class UiContractSeed
                 await Put($"ui-contract/manifests/{Path.GetFileName(c.Path)}", c.Text);
             // The template tells the implementer which layout to use; screens sharing one template write the same bytes to the same file.
             await Put($"ui-contract/templates/{Path.GetFileName(screen.Template.Path)}", screen.Template.Text);
-            // A new-style overlay screen is built inside its page: it has no page of its own, so no page test; its spec, manifests and previews are still seeded.
-            if (!overlayScreens.Contains(screen.Screen))
-            {
-                // With a state machine, a state only a failing write reaches is driven (UiDrive); without one the file is what it always was.
-                var states = ListModule.OfSeq(UiSpecStates.ofSpec(screen.Spec.Text));
-                await Put($"ui-contract/tests/{screen.Screen}.page.test.tsx", screen.Paths.IsEmpty || screen.Machine is null
-                    ? UiPageTest.text(screen.Screen, screen.Component, screen.File, states)
-                    : UiPageTest.textForWith(UiRouteCheck.Ctx(handover, screen), screen.Screen, screen.Component, screen.File, states, screen.Spec.Text, screen.Paths));
-            }
-
-            // A screen with a state machine and test paths gets one generated test per path (docs/ui-state-graph.md); none without them.
-            if (!screen.Paths.IsEmpty && screen.Machine is { Value: var combined } && UiOverlayPathTest.isCombined(combined))
-                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiOverlayPathTest.textWithRoutes(UiRouteCheck.Ctx(handover, screen), ListModule.OfSeq(handover.Ui.Select(u => u.Screen)), screen.Screen, screen.Component, screen.File, combined, screen.Paths));
-            else if (!screen.Paths.IsEmpty && screen.Machine is { Value: var machine } && UiPathTest.initialOf(machine) is { Value: var initial })
-                await Put($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiPathTest.textForWith(UiRouteCheck.Ctx(handover, screen), screen.Screen, screen.Component, screen.File, initial, screen.Paths, screen.Spec.Text));
+            // The generated page and path tests: one source for what is seeded and what the planner's brief says is already tested (UiGeneratedTestsBrief).
+            foreach (var (rel, text) in GeneratedTests(handover, screen, overlayScreens)) await Put(rel, text);
 
             // designc's scenario test for this screen, as written: the Factory never regenerates it, and it sits in the drift baseline with the page test.
             foreach (var sc in handover.ScenarioTests.Where(t => t.Screen == screen.Screen)) await Put(sc.Test.Path, sc.Test.Text);
@@ -74,6 +61,27 @@ public static class UiContractSeed
 
         var baseline = Hashes(integration);
         await File.WriteAllTextAsync(Path.Combine(runDir, BaselineFile), JsonSerializer.Serialize(baseline), ct);
+    }
+
+    /// The page test and the path test the Factory generates for one screen, as (repo-relative path, text). Pure: seeding writes them and the
+    /// planner's brief reads them, so what the brief says is tested is what is seeded.
+    public static IEnumerable<(string Path, string Text)> GeneratedTests(Handover handover, UiScreen screen, IEnumerable<string> overlayScreens)
+    {
+        // A new-style overlay screen is built inside its page: it has no page of its own, so no page test; its spec, manifests and previews are still seeded.
+        if (!overlayScreens.Contains(screen.Screen))
+        {
+            // With a state machine, a state only a failing write reaches is driven (UiDrive); without one the file is what it always was.
+            var states = ListModule.OfSeq(UiSpecStates.ofSpec(screen.Spec.Text));
+            yield return ($"ui-contract/tests/{screen.Screen}.page.test.tsx", screen.Paths.IsEmpty || screen.Machine is null
+                ? UiPageTest.text(screen.Screen, screen.Component, screen.File, states)
+                : UiPageTest.textForWith(UiRouteCheck.Ctx(handover, screen), screen.Screen, screen.Component, screen.File, states, screen.Spec.Text, screen.Paths));
+        }
+
+        // A screen with a state machine and test paths gets one generated test per path (docs/ui-state-graph.md); none without them.
+        if (!screen.Paths.IsEmpty && screen.Machine is { Value: var combined } && UiOverlayPathTest.isCombined(combined))
+            yield return ($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiOverlayPathTest.textWithRoutes(UiRouteCheck.Ctx(handover, screen), ListModule.OfSeq(handover.Ui.Select(u => u.Screen)), screen.Screen, screen.Component, screen.File, combined, screen.Paths));
+        else if (!screen.Paths.IsEmpty && screen.Machine is { Value: var machine } && UiPathTest.initialOf(machine) is { Value: var initial })
+            yield return ($"ui-contract/tests/{screen.Screen}.paths.page.test.tsx", UiPathTest.textForWith(UiRouteCheck.Ctx(handover, screen), screen.Screen, screen.Component, screen.File, initial, screen.Paths, screen.Spec.Text));
     }
 
     /// Repo-relative path to sha256 of every file the check relies on.

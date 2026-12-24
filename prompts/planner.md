@@ -30,7 +30,7 @@ Rules the plan is checked against (a plan that breaks any of them is rejected):
   - `invariant`: holds whatever the shared environment contains (status codes, schemas, pure tests).
   - `self-seeded`: creates its own data, namespaced with $FACTORY_VERIFY_NS, asserts only on that,
     and declares a `cleanup`. Never assert on data you did not create.
-  - `manual`: allowed in addition, never instead; it raises the merge tier.
+  - `manual`: allowed in addition, never instead; it raises the merge tier and a pending one stops the merge until a person answers it. Use it only for what no command can check, and give the reason in its instructions. Never use it for behaviour the brief's "Already tested by the Factory" section lists (the generated page tests cover it), and keep any `manual` entry the handover itself carries.
 - If the package includes P counterexample traces, turn each into a verify entry that replays the
   interleaving against real code and asserts the fixed behaviour.
 - Code that emits events from the package's `eventVocabulary` must be covered by a task, and its

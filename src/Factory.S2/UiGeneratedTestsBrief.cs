@@ -1,0 +1,54 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Factory.Core;
+
+namespace Factory.S2;
+
+/// What the planner is told the Factory already tests for the screens of a handover, so it does not add a `manual` check that repeats one.
+/// The list is read off the generated test files themselves (UiContractSeed.GeneratedTests, the files that get seeded), not written by hand.
+public static partial class UiGeneratedTestsBrief
+{
+    [GeneratedRegex("""^\s*test\("([^"]+) (aria|pixels|placements)",""", RegexOptions.Multiline)]
+    private static partial Regex PageTest();
+    [GeneratedRegex("""^\s*(modalChecks|anchoredChecks|unsavedCheck)\("((?:[^"\\]|\\.)*)",""", RegexOptions.Multiline)]
+    private static partial Regex Check();
+    [GeneratedRegex("""^  test\("path \d+""", RegexOptions.Multiline)]
+    private static partial Regex PathTest();
+
+    public static string? Section(Handover handover)
+    {
+        if (handover.Ui.IsEmpty) return null;
+        var overlayScreens = UiOverlay.names(handover.Ui);
+        var sb = new StringBuilder();
+        foreach (var screen in handover.Ui)
+        {
+            var lines = new List<string>();
+            foreach (var (path, text) in UiContractSeed.GeneratedTests(handover, screen, overlayScreens))
+            {
+                var states = PageTest().Matches(text).Select(m => m.Groups[1].Value).Distinct().ToList();
+                if (states.Count > 0)
+                    lines.Add($"- Page test (`{path}`), in each state ({string.Join(", ", states.Select(s => $"`{s}`"))}): the rendered ARIA tree against the approved one, the pixels against the approved picture, and every placement.");
+                var paths = PathTest().Count(text);
+                if (paths > 0)
+                    lines.Add($"- Path test (`{path}`): {paths} path(s) through the state machine, each step's trigger acted on and the state reached checked; a write request only from a step that commits.");
+                var checks = Check().Matches(text).Select(m => (Kind: m.Groups[1].Value, State: m.Groups[2].Value)).ToList();
+                foreach (var (kind, label) in new[] { ("modalChecks", "Modal overlay"), ("anchoredChecks", "Anchored overlay") })
+                    foreach (var c in checks.Where(c => c.Kind == kind))
+                        lines.Add(kind == "modalChecks"
+                            ? $"- {label} {c.State}: dialog role and aria-modal, focus inside after it opens, focus held on Tab, Escape closes it with the page state unchanged."
+                            : $"- {label} {c.State}: a click outside closes it with the page state unchanged.");
+                var unsaved = checks.Where(c => c.Kind == "unsavedCheck").Select(c => c.State).ToList();
+                if (unsaved.Count > 0)
+                    lines.Add($"- Unsaved changes: a cancelable `beforeunload` (leaving the page) is prevented in the page state(s) {string.Join(", ", unsaved)}, and the path test asserts it is NOT prevented in any other page state.");
+            }
+            if (lines.Count == 0) continue;
+            sb.AppendLine().AppendLine($"### Screen `{screen.Screen}`");
+            foreach (var l in lines) sb.AppendLine(l);
+        }
+        if (sb.Length == 0) return null;
+        return "## Already tested by the Factory (generated page tests; they run for every task that owns these screens)\n"
+            + "A `manual` verify entry is only for what no command can check (a real database engine, a person judging a layout), and it must say why no command can. "
+            + "Never add one for something listed here: it only stops the merge until a person answers it.\n"
+            + sb;
+    }
+}
