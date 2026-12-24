@@ -42,7 +42,7 @@ let private scenarioText =
 
 let private scenarioScreen text : ScenarioScreen =
     { Screen = "tickets"; Component = "TicketList"; Test = { Path = "ui-contract/tests/tickets.scenarios.page.test.tsx"; Sha256 = ""; Text = text }
-      Scenarios = [ { Id = "TK-1"; Operation = ("addTicket", "POST", "/tickets"); Examples = [ 1, "one" ] } ] }
+      Scenarios = [ { Id = "TK-1"; Operation = Some("addTicket", "POST", "/tickets"); Examples = [ 1, "one" ] } ] }
 
 let private ctxWith text = UiRoutes.ctxOf spec [ scenarioScreen text ] [ "tickets" ]
 let private ctx = ctxWith scenarioText
@@ -101,8 +101,11 @@ let tests : (string * (unit -> unit)) list =
           equal p (UiOverlayPathTest.textWithRoutes none [] "tickets" "TicketList" "src/TicketList.tsx" """{"initial":"loading"}""" bothPaths) "path test"
           equal [] (UiRoutes.findings none bothPaths) "no findings"
       "ui routes: a scenario that declares only reads changes nothing", fun () ->
-          let readOnly = { scenarioScreen scenarioText with Scenarios = [ { Id = "TK-1"; Operation = ("list", "GET", "/tickets"); Examples = [] } ] }
+          let readOnly = { scenarioScreen scenarioText with Scenarios = [ { Id = "TK-1"; Operation = Some("list", "GET", "/tickets"); Examples = [] } ] }
           equal false (UiRoutes.ctxOf spec [ readOnly ] [ "tickets" ]).Writes "reads are not writes"
+      "ui routes: a scenario with no operation (it only checks what the screen shows) is not a write", fun () ->
+          let shows = { scenarioScreen scenarioText with Scenarios = [ { Id = "TK-2"; Operation = None; Examples = [ 1, "one" ] } ] }
+          equal false (UiRoutes.ctxOf spec [ shows ] [ "tickets" ]).Writes "no operation, no write"
       "ui routes: a select the scenario makes and the machine does not model is added before the staging click", fun () ->
           let text = """test("TK-4 example 1", async () => {
     await page.getByRole("button", { name: "Open form" }).click();

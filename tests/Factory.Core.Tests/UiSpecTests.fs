@@ -176,27 +176,30 @@ let tests : (string * (unit -> unit)) list =
           let body = "\"AssertionError: ORD-1-ts-01 example 1: POST /orders/tags body: expected { match: 'A-', tagg: 'Priority' } to deeply equal { match: 'A-', tag: 'Priority' }\""
           let none = "\"AssertionError: ORD-1-ts-01 example 2: POST /orders/tags body: expected undefined to deeply equal { match: 'B-200', tag: 'Hold' }\""
           let timeout = "\"Error: locator.click: Timeout 30000ms exceeded waiting for getByRole('button', { name: 'Tag orders' })\""
+          let shows = "\"AssertionError: ORD-3-ts-01 example 1: shows: Table 'Bookings' shows 'Ann Lee R1': expected '' to contain 'Ann Lee R1'\""
           let rows =
               [ t "ORD-1-ts-01 example 1" "failed" body
                 t "ORD-1-ts-01 example 2" "failed" none
                 t "ORD-2-ts-01 example 1" "failed" timeout
                 t "ORD-2-ts-01 example 2" "passed" ""
+                t "ORD-3-ts-01 example 1" "failed" shows
                 """{"title":"ready aria","ancestorTitles":["orders page"],"status":"passed","failureMessages":[]}""" ]
           let r = "{\"testResults\":[{\"assertionResults\":[" + System.String.Join(",", rows) + "]}]}"
           equal
-              [ { ScenarioFailure.Criterion = "ORD-1-ts-01 example 1"; Kind = "body" }
-                { ScenarioFailure.Criterion = "ORD-1-ts-01 example 2"; Kind = "not_sent" }
-                { ScenarioFailure.Criterion = "ORD-2-ts-01 example 1"; Kind = "could_not_run" } ]
-              (UiReport.scenarioFailures "orders" r) "kinds"
-          equal 4 (UiReport.scenarioExecuted "orders" r) "four ran"
+              [ { ScenarioFailure.Criterion = "ORD-1-ts-01 example 1"; Kind = "body"; Detail = "" }
+                { ScenarioFailure.Criterion = "ORD-1-ts-01 example 2"; Kind = "not_sent"; Detail = "" }
+                { ScenarioFailure.Criterion = "ORD-2-ts-01 example 1"; Kind = "could_not_run"; Detail = "" }
+                { ScenarioFailure.Criterion = "ORD-3-ts-01 example 1"; Kind = "shows"; Detail = "ORD-3-ts-01 example 1: the screen should have shown: Table 'Bookings' shows 'Ann Lee R1'" } ]
+              (UiScenarioReport.failures "orders" r) "kinds"
+          equal 5 (UiScenarioReport.executed "orders" r) "five ran"
           equal [] (UiReport.failures "orders" r) "page failures ignore them"
           equal 1 (UiReport.executed "orders" r) "page count ignores them"
-          equal [] (UiReport.scenarioFailures "other" r) "another screen's"
+          equal [] (UiScenarioReport.failures "other" r) "another screen's"
       "ui report: scenario tests pass, and a report with none says nothing ran", fun () ->
           let ok = """{"testResults":[{"assertionResults":[{"title":"ORD-1-ts-01 example 1","ancestorTitles":["orders scenarios"],"status":"passed","failureMessages":[]}]}]}"""
-          equal [] (UiReport.scenarioFailures "orders" ok) "none failed"
-          equal 1 (UiReport.scenarioExecuted "orders" ok) "one ran"
-          equal 0 (UiReport.scenarioExecuted "orders" """{"testResults":[]}""") "none ran"
+          equal [] (UiScenarioReport.failures "orders" ok) "none failed"
+          equal 1 (UiScenarioReport.executed "orders" ok) "one ran"
+          equal 0 (UiScenarioReport.executed "orders" """{"testResults":[]}""") "none ran"
       "ui holdout test: the kit's file for the screen, no props, the sample read from the scratch holdout folder", fun () ->
           let t = UiHoldoutTest.text "bordereaux" "BordereauxList" "src/BordereauxList.tsx"
           check (t.Contains "import * as PageModule from \"../../src/BordereauxList\";") "page import"

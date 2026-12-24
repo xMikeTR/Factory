@@ -1,3 +1,4 @@
+using Microsoft.FSharp.Core;
 using System.Text.Json;
 using Factory.Core;
 using Factory.Harness;
@@ -50,7 +51,7 @@ public sealed class ScenarioCheckTests : IDisposable
         var json = await HandoverInput.ResolveAsync(h.Dir, _state, default);
         var handover = Core.ParseHandover(await File.ReadAllTextAsync(json)).WithScenarios([new ScenarioScreen("bordereaux", "BordereauxList",
             new UiText("ui-contract/tests/bordereaux.scenarios.page.test.tsx", "x", "// generated\n"),
-            Core.ToList([new ScenarioRef("ORD-1-ts-01", Tuple.Create("tagOrders", "POST", "/orders/tags"), Core.ToList([Tuple.Create(1, "a"), Tuple.Create(2, "b")]))]))]);
+            Core.ToList([new ScenarioRef("ORD-1-ts-01", FSharpOption<Tuple<string, string, string>>.Some(Tuple.Create("tagOrders", "POST", "/orders/tags")), Core.ToList([Tuple.Create(1, "a"), Tuple.Create(2, "b")]))]))]);
         var runDir = Path.Combine(_state, "runs", "r1");
         HandoverInput.CopyUiPreviewsToRun(handover, json, runDir);
         var git = new GitWorkspace(fx.Repo, Path.Combine(_state, "ws"));

@@ -36,8 +36,8 @@ public static class UiRouteCheck
     public static Dictionary<string, List<string>> RequiredBodies(Handover handover, UiScreen screen)
     {
         var names = new HashSet<string>(screen.Overlays) { screen.Screen };
-        var wanted = handover.ScenarioTests.Where(t => names.Contains(t.Screen)).SelectMany(t => t.Scenarios)
-            .Select(s => (Method: s.Operation.Item2.ToLowerInvariant(), Path: s.Operation.Item3)).Where(o => o.Method != "get").Distinct().ToList();
+        var wanted = handover.ScenarioTests.Where(t => names.Contains(t.Screen)).SelectMany(t => t.Scenarios).Where(s => s.Operation != null)
+            .Select(s => (Method: s.Operation.Value.Item2.ToLowerInvariant(), Path: s.Operation.Value.Item3)).Where(o => o.Method != "get").Distinct().ToList();
         var found = new Dictionary<string, List<string>>();
         if (wanted.Count == 0) return found;
         foreach (var text in handover.ApiContractTexts)

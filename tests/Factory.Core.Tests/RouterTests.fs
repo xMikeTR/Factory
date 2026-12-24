@@ -376,6 +376,15 @@ let tests: (string * (unit -> unit)) list =
           equal [ screen ] back.Ui "round trip"
           let old = match Json.parseHandover (Json.writeHandover specHandover) with Ok h -> h | Error es -> failwithf "%A" es
           equal [] old.Ui "none"
+      "scenario tests: a scenario with no operation round-trips as none, one with an operation as before", fun () ->
+          let t = { Path = "ui-contract/tests/b.scenarios.page.test.tsx"; Sha256 = "01"; Text = "x" }
+          let sc = { Screen = "b"; Component = "B"; Test = t
+                     Scenarios = [ { Id = "RM-1-ts-01"; Operation = None; Examples = [ 1, "one" ] }
+                                   { Id = "RM-1-ts-02"; Operation = Some("cancel", "POST", "/c"); Examples = [ 1, "one" ] } ] }
+          let json = Json.writeHandover { specHandover with ScenarioTests = [ sc ] }
+          check (not (json.Contains "\"operationId\": null")) "no null operation"
+          let back = match Json.parseHandover json with Ok h -> h | Error es -> failwithf "%A" es
+          equal [ sc ] back.ScenarioTests "round trip"
       "tests: Handover.Tests round-trips through the run-dir JSON, and a handover JSON without it parses to None", fun () ->
           let t k p c v = { Kind = k; Path = p; Command = c; Via = v }
           let map =

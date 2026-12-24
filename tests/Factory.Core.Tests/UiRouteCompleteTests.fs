@@ -42,7 +42,7 @@ let private scenario = """test("IT-1 example 1", async () => {
 
 let private ctx =
     UiRoutes.ctxOf spec [ { Screen = "items"; Component = "ItemList"; Test = { Path = "ui-contract/tests/items.scenarios.page.test.tsx"; Sha256 = ""; Text = scenario }
-                            Scenarios = [ { Id = "IT-1"; Operation = ("bulkApply", "POST", "/items"); Examples = [ 1, "one" ] } ] } ] [ "items" ]
+                            Scenarios = [ { Id = "IT-1"; Operation = Some("bulkApply", "POST", "/items"); Examples = [ 1, "one" ] } ] } ] [ "items" ]
 
 let private tags (steps: UiPathStep list) = steps |> List.filter (fun s -> s.On.Contains "\"Tag\"")
 let private contains (needle: string) (text: string) = text.Contains needle

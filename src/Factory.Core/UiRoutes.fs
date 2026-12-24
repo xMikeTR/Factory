@@ -80,7 +80,7 @@ module UiRoutes =
     /// The route context of one screen: `specJson` is its spec, `tests` the handover's scenario tests, `names` the screen and the overlays it hosts.
     let ctxOf (specJson: string) (tests: ScenarioScreen list) (names: string list) : RouteCtx =
         let mine = tests |> List.filter (fun t -> List.contains t.Screen names)
-        { Writes = mine |> List.exists (fun t -> t.Scenarios |> List.exists (fun s -> let (_, m, _) = s.Operation in not (String.Equals(m, "GET", StringComparison.OrdinalIgnoreCase))))
+        { Writes = mine |> List.exists (fun t -> t.Scenarios |> List.exists (fun s -> s.Operation |> Option.exists (fun (_, m, _) -> not (String.Equals(m, "GET", StringComparison.OrdinalIgnoreCase)))))
           Pending = statesWith specJson (nonEmpty "pending")
           Unsaved = statesWith specJson (fun st -> match st.TryGetProperty "unsaved" with | true, u -> u.ValueKind = JsonValueKind.True | _ -> false)
           Failed = statesWith specJson (nonEmpty "failed")
