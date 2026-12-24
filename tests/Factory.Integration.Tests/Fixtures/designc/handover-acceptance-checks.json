@@ -1,0 +1,15 @@
+{
+  "schema": "designc.handover.acceptance-checks/1",
+  "criteria": [
+    {
+      "criterion": "AC-ORD-1",
+      "spec": "tests/acceptance/orders-orders-ui/AC-ORD-1.spec.ts",
+      "cases": [
+        { "index": 0, "state": "ready", "test": "ready", "assertions": 2 },
+        { "index": 1, "state": "loading", "test": "loading", "assertions": 0 },
+        { "index": 2, "state": "empty", "test": "empty", "assertions": 0 },
+        { "index": 3, "state": "error", "test": "error", "assertions": 0 }
+      ]
+    }
+  ]
+}

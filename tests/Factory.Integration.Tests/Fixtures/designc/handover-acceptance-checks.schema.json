@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "designc.handover.acceptance-checks/1",
+  "title": "Handover acceptance checks",
+  "description": "acceptance-checks.json in a frozen handover (handovers/<id>/), written at freeze when the handover carries at least one generated acceptance spec (tests/acceptance/<element>/<criterion>.spec.ts, UI criteria only), listed and hashed in handover.yaml (named there as `acceptance_checks:`). Per UI criterion and per visible case it says how many assertions of its own the generated test has. A case's own assertions are the names in its `uses` that the criterion declares in `locators`, one expect(...).toBeVisible() each. 0 means not written: the generated test is test.fixme (skipped, visibly), and Playwright skips the whole test, shared fixture included, so nothing in it runs and nothing proves the case. A `ux` block's tests belong to `ux`, never to a case, so a case stays at 0 even when `ux` exists. Holdout cases are never listed. Join a test result to an entry by `spec` (the path in handover.yaml `specs`) and `test` (the test title in that file). The file is additive: an older handover has no such file and no `acceptance_checks` key, and a consumer must treat that as unknown, not as zero. designc owns this contract; consumers conform to it. docs/handover-acceptance-checks.example.json is the shared fixture.",
+  "type": "object",
+  "required": ["schema", "criteria"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "designc.handover.acceptance-checks/1" },
+    "criteria": {
+      "description": "One entry per UI criterion with a generated spec, sorted by spec path.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["criterion", "spec", "cases"],
+        "additionalProperties": false,
+        "properties": {
+          "criterion": { "description": "The acceptance criterion id.", "type": "string", "minLength": 1 },
+          "spec": { "description": "Path of the generated spec in the handover, as listed in handover.yaml `specs`.", "type": "string", "pattern": "^tests/acceptance/.+\\.spec\\.ts$" },
+          "cases": {
+            "description": "The visible cases, in the order the criterion file lists them (holdout cases left out).",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["index", "state", "test", "assertions"],
+              "additionalProperties": false,
+              "properties": {
+                "index": { "description": "Place among the visible cases, from 0.", "type": "integer", "minimum": 0 },
+                "state": { "type": "string", "minLength": 1 },
+                "test": { "description": "The test title in the spec: the state, or `state (n)` for the nth case of the same state.", "type": "string", "minLength": 1 },
+                "assertions": { "description": "Own assertions of the generated test; 0 = not written (test.fixme).", "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
