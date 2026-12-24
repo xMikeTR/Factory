@@ -50,7 +50,7 @@ public static class UiRequestCheck
         var names = new HashSet<string>(page.Overlays) { page.Screen };
         var declared = new List<string>();
         foreach (var t in handover.ScenarioTests.Where(t => names.Contains(t.Screen)))
-            foreach (var c in t.Scenarios) declared.Add(c.Operation.Item2.ToUpperInvariant() + " " + c.Operation.Item3);
+            foreach (var c in t.Scenarios.Where(c => c.Operation != null)) declared.Add(c.Operation.Value.Item2.ToUpperInvariant() + " " + c.Operation.Value.Item3);
         foreach (var o in handover.Ui.Where(u => page.Overlays.Contains(u.Screen)))
             declared.AddRange(Sources(o.Spec.Text));
         return declared.Distinct().ToList();

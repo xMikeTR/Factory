@@ -222,7 +222,7 @@ module Json =
                         collect (arr p so "scenarios") (fun q v ->
                             let co = obj q v
                             { Id = str q co "id"
-                              Operation = str q co "operationId", str q co "method", str q co "path"
+                              Operation = (match optStr co "operationId" with Some id -> Some(id, str q co "method", str q co "path") | None -> None)
                               Examples = collect (arr q co "examples") (fun r e -> let eo = obj r e in int r eo "index" 0, str r eo "title") }) })
               ScenarioSkipped =
                 collect (arr "$" o "scenarioSkipped") (fun p n -> let so = obj p n in str p so "scenario", str p so "reason")
@@ -494,12 +494,14 @@ module Json =
                    if not h.ScenarioTests.IsEmpty then
                        let text (t: UiText) = node [ "path", JsonValue.Create t.Path; "sha256", JsonValue.Create t.Sha256; "text", JsonValue.Create t.Text ]
                        let scenario (c: ScenarioRef) =
-                           let (opId, meth, path) = c.Operation
-                           node [ "id", JsonValue.Create c.Id
-                                  "operationId", JsonValue.Create opId
-                                  "method", JsonValue.Create meth
-                                  "path", JsonValue.Create path
-                                  "examples", JsonArray(c.Examples |> List.map (fun (i, t) -> node [ "index", JsonValue.Create i; "title", JsonValue.Create t ]) |> Array.ofList) ]
+                           node [ yield "id", JsonValue.Create c.Id
+                                  match c.Operation with
+                                  | Some(opId, meth, path) ->
+                                      yield "operationId", JsonValue.Create opId
+                                      yield "method", JsonValue.Create meth
+                                      yield "path", JsonValue.Create path
+                                  | None -> ()
+                                  yield "examples", JsonArray(c.Examples |> List.map (fun (i, t) -> node [ "index", JsonValue.Create i; "title", JsonValue.Create t ]) |> Array.ofList) ]
                        let screen (s: ScenarioScreen) =
                            node [ "screen", JsonValue.Create s.Screen
                                   "component", JsonValue.Create s.Component

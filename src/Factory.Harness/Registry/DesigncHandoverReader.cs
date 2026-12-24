@@ -291,9 +291,10 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                 if (Sha256(text) != want) { errors.Add($"{p} does not match the sha256 {path} names for it (scenario test of screen '{name}')"); continue; }
                 var scenarios = sc.GetProperty("scenarios").EnumerateArray().Select(c =>
                 {
-                    var op = c.GetProperty("operation");
+                    // A scenario that only checks what the screen shows has no operation: no request is waited for.
+                    var op = c.TryGetProperty("operation", out var o) ? o : (JsonElement?)null;
                     return new ScenarioRef(c.GetProperty("id").GetString()!,
-                        Tuple.Create(op.GetProperty("id").GetString()!, op.GetProperty("method").GetString()!, op.GetProperty("path").GetString()!),
+                        op is { } x ? FSharpOption<Tuple<string, string, string>>.Some(Tuple.Create(x.GetProperty("id").GetString()!, x.GetProperty("method").GetString()!, x.GetProperty("path").GetString()!)) : FSharpOption<Tuple<string, string, string>>.None,
                         Core.ToList(c.GetProperty("examples").EnumerateArray().Select(e => Tuple.Create(e.GetProperty("index").GetInt32(), e.GetProperty("title").GetString()!))));
                 }).ToList();
                 screens.Add(new ScenarioScreen(name, sc.GetProperty("component").GetString()!, new UiText(p, want, text), Core.ToList(scenarios)));

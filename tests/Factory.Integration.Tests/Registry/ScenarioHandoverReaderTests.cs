@@ -49,9 +49,19 @@ public class ScenarioHandoverReaderTests
         Assert.Equal(GoldenText(), s.Test.Text);
         var c = Assert.Single(s.Scenarios);
         Assert.Equal("ORD-1-ts-01", c.Id);
-        Assert.Equal(("tagOrders", "POST", "/orders/tags"), c.Operation.ToValueTuple());
+        Assert.Equal(("tagOrders", "POST", "/orders/tags"), c.Operation.Value.ToValueTuple());
         Assert.Equal([(1, "prefix match"), (2, "whole reference")], c.Examples.Select(e => e.ToValueTuple()));
         Assert.Equal(("ORD-1-ts-02", "minted: a person binds it before a test is generated"), Assert.Single(h.ScenarioSkipped).ToValueTuple());
+    }
+
+    [Fact]
+    public async Task A_scenario_that_only_checks_what_the_screen_shows_has_no_operation()
+    {
+        var h = await Load(Dir(doc => doc["screens"]![0]!["scenarios"]![0]!.AsObject().Remove("operation")));
+        var c = Assert.Single(Assert.Single(h.ScenarioTests).Scenarios);
+        Assert.Equal("ORD-1-ts-01", c.Id);
+        Assert.Null(c.Operation);
+        Assert.Equal(2, c.Examples.Length);
     }
 
     [Fact]

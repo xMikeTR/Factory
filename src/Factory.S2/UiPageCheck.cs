@@ -129,12 +129,12 @@ public sealed class UiPageCheck(ILedger ledger, ISandboxFactory sandboxes, strin
                 if (report is not null)
                     try
                     {
-                        scenarioFailures.AddRange(UiReport.scenarioFailures(screen.Screen, report));
-                        scenarioOutcome = scenarioFailures.Count > 0 ? "fail" : UiReport.scenarioExecuted(screen.Screen, report) < expected ? "could_not_run" : "pass";
+                        scenarioFailures.AddRange(UiScenarioReport.failures(screen.Screen, report));
+                        scenarioOutcome = scenarioFailures.Count > 0 ? "fail" : UiScenarioReport.executed(screen.Screen, report) < expected ? "could_not_run" : "pass";
                     }
                     catch (JsonException) { }
                 foreach (var f in scenarioFailures)
-                    failures.Add((null, null, "scenario", $"{f.Criterion} ({f.Kind})", f.Criterion, f.Kind));
+                    failures.Add((null, null, "scenario", f.Kind == "shows" ? f.Detail : $"{f.Criterion} ({f.Kind})", f.Criterion, f.Kind));
                 if (scenarioOutcome == "could_not_run" && ranOk) { ranOk = false; notRun = $"the scenario tests for '{screen.Screen}' did not all run:\n" + tail; }
             }
 

@@ -164,8 +164,8 @@ type ElementTests = { Element: string; Repo: string option; FailToPass: NamedTes
 type TestMap = { Elements: ElementTests list; Unmapped: (string * string) list }
 
 /// A scenario test of one screen (`scenarios.json`, designc.handover.scenarios/1). `Examples` is (index, title); `Operation` is
-/// (operationId, method, path) of the request the test waits for.
-type ScenarioRef = { Id: string; Operation: string * string * string; Examples: (int * string) list }
+/// (operationId, method, path) of the request the test waits for; None for a scenario that only checks what the screen shows.
+type ScenarioRef = { Id: string; Operation: (string * string * string) option; Examples: (int * string) list }
 
 /// The generated scenario test of one screen: `Test` is designc's text, run as written and never regenerated.
 type ScenarioScreen = { Screen: string; Component: string; Test: UiText; Scenarios: ScenarioRef list }

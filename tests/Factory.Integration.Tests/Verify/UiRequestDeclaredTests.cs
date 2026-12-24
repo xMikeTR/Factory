@@ -18,7 +18,7 @@ public sealed class UiRequestDeclaredTests : IDisposable
 
     private static ScenarioScreen Scenario(string screen, string method, string path) =>
         new(screen, "C", new UiText($"ui-contract/tests/{screen}.scenarios.page.test.tsx", "x", "// generated\n"),
-            Core.ToList([new ScenarioRef("S-1", Tuple.Create("op", method, path), Core.ToList([Tuple.Create(1, "a")]))]));
+            Core.ToList([new ScenarioRef("S-1", FSharpOption<Tuple<string, string, string>>.Some(Tuple.Create("op", method, path)), Core.ToList([Tuple.Create(1, "a")]))]));
 
     private async Task<(Handover H, UiScreen Page)> HandoverAsync(params ScenarioScreen[] scenarios)
     {
@@ -49,6 +49,15 @@ public sealed class UiRequestDeclaredTests : IDisposable
         Assert.Equal(["POST /orders/tags"], declared);
         var found = UiRequestCheck.Check(Logs("bordereaux", ("POST", "/orders/tags")), "bordereaux", page.Spec.Text, null, declared);
         Assert.Empty(Unlisted(found));
+    }
+
+    [Fact]
+    public async Task A_scenario_that_only_checks_what_the_screen_shows_declares_no_request()
+    {
+        var shows = new ScenarioScreen("bordereaux", "C", new UiText("ui-contract/tests/bordereaux.scenarios.page.test.tsx", "x", "// generated\n"),
+            Core.ToList([new ScenarioRef("S-2", FSharpOption<Tuple<string, string, string>>.None, Core.ToList([Tuple.Create(1, "a")]))]));
+        var (h, page) = await HandoverAsync(shows);
+        Assert.Empty(UiRequestCheck.Declared(h, page));
     }
 
     [Fact]
