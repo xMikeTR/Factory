@@ -371,7 +371,7 @@ let tests: (string * (unit -> unit)) list =
                 Previews = [ "ready-chromium-linux.png", "cd" ]; Holdout = Some "ef"
                 HoldoutCases = [ { Criterion = "AC-UI-1"; Case = 4; State = "ready"; Sha256 = "01" } ]; Planned = []
                 Machine = Some """{"id":"b","initial":"loading","states":{"loading":{}}}"""
-                Paths = [ { Steps = [ { From = "loading"; Event = "E"; On = """{"event":"e"}"""; To = "loading" } ]; Target = "loading" } ]; Overlays = []; ModalComponents = []; MachineFile = None }
+                Paths = [ { Steps = [ { From = "loading"; Event = "E"; On = """{"event":"e"}"""; To = "loading" } ]; Target = "loading" } ]; Overlays = []; ModalComponents = []; MachineFile = None; MachineInfo = None }
           let back = match Json.parseHandover (Json.writeHandover { specHandover with Ui = [ screen ] }) with Ok h -> h | Error es -> failwithf "%A" es
           equal [ screen ] back.Ui "round trip"
           let old = match Json.parseHandover (Json.writeHandover specHandover) with Ok h -> h | Error es -> failwithf "%A" es

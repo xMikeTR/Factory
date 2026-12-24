@@ -31,7 +31,7 @@ public static class UiPageStatic
         foreach (var (file, code) in files.Where(f => !UiMachineFile.isGenerated(f.Item1))) list.AddRange(UiPageFindings.OfFile(file, code, manifests));
         // A page the Factory gave a machine file must use it and build no other machine.
         if (screen.MachineFile is { } machineFile)
-            list.AddRange(UiMachineFile.check(FuncConvert.FromFunc<string, FSharpOption<string>>(Read), screen.File, machineFile.Value, File.ReadAllText(full))
+            list.AddRange(UiMachineFile.check(FuncConvert.FromFunc<string, FSharpOption<string>>(Read), screen.MachineInfo is { } mi ? mi.Value.BaseOwn : FSharpList<string>.Empty, screen.File, machineFile.Value, File.ReadAllText(full))
                 .Select(f => new PageFinding(f.Rule, f.Detail, f.File, f.Line is { } l ? l.Value : null)));
         return list;
     }

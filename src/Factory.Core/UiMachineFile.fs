@@ -218,13 +218,17 @@ module UiMachineFile =
     let ownRule = "own-machine"
 
     /// A page that was given `machineFile` must import it (directly or through a local file it reaches), and no file it reaches may build another machine.
-    let check (read: string -> string option) (pageFile: string) (machineFile: string) (pageCode: string) : Finding list =
+    /// `baseOwn`: files that built their own machine on the base branch (`Decision.BaseOwn`); one of those other than the page is not the agent's doing
+    /// (the page only imports it), so it is not reported. The page file itself and any file new in the run are.
+    let check (read: string -> string option) (baseOwn: string list) (pageFile: string) (machineFile: string) (pageCode: string) : Finding list =
         let files, targets = walk read pageFile pageCode
         let page = pageFile.Replace('\\', '/')
         let name = machineFile.Substring(machineFile.LastIndexOf '/' + 1)
         let stem = name.Substring(0, name.Length - 3) // without .ts
         let imports = targets.Contains machineFile
-        let own = files |> List.choose (fun (f, t) -> buildsMachine f t |> Option.map (fun l -> f, l))
+        let own =
+            files |> List.choose (fun (f, t) -> buildsMachine f t |> Option.map (fun l -> f, l))
+            |> List.filter (fun (f, _) -> f = page || not (List.contains f baseOwn))
         let delete = if own.IsEmpty then "" else " and delete the machine the page builds itself"
         [ if not imports then
               yield { Rule = importRule; File = page; Line = None
@@ -237,7 +241,8 @@ module UiMachineFile =
     // ---- deciding, once, from the base branch ----
 
     /// One page screen's decision: the path of the generated file, or None with the reason it is skipped.
-    type Decision = { Screen: string; File: string option; Reason: string }
+    /// `NoLibrary` and `BaseOwn` are what later steps read (see `UiMachineInfo`); `Reason` is for the ledger and people only.
+    type Decision = { Screen: string; File: string option; Reason: string; NoLibrary: bool; BaseOwn: string list }
 
     let private depends (packageJson: string) =
         try
@@ -254,32 +259,39 @@ module UiMachineFile =
     /// Which page screens with a machine get a file, judged on the base branch (`read`: a repo-relative path's text there).
     /// Skipped, and left exactly as before: no `xstate` and `@xstate/react` in the repo's package.json; or a page already on the base that
     /// (or a local file it imports) builds its own machine and does not use a generated one.
-    let decide (read: string -> string option) (screens: UiScreen list) : Decision list =
+    /// `files`: every repo-relative file path of the base branch (to find the files that already build their own machine).
+    let decide (read: string -> string option) (files: string list) (screens: UiScreen list) : Decision list =
         let pages = UiOverlay.pages screens |> List.filter (fun s -> s.Machine.IsSome)
         let hasX, hasR =
             match read "package.json" with
             | Some p -> depends p
             | None -> false, false
+        let baseOwn =
+            if not hasX || not hasR then []
+            else
+                files
+                |> List.filter (fun f -> (f.EndsWith ".ts" || f.EndsWith ".tsx") && not (isGenerated f))
+                |> List.filter (fun f -> match read f with Some code -> (buildsMachine f code).IsSome | None -> false)
         pages |> List.map (fun s ->
-            let skip why = { Screen = s.Screen; File = None; Reason = why }
+            let skip why = { Screen = s.Screen; File = None; Reason = why; NoLibrary = false; BaseOwn = baseOwn }
             if not hasX || not hasR then
                 let missing = String.Join(" or ", [ (if hasX then None else Some "xstate"); (if hasR then None else Some "@xstate/react") ] |> List.choose id)
-                skip $"package.json has no {missing}"
+                { skip $"package.json has no {missing}" with NoLibrary = true }
             else
                 match read s.File with
                 | Some code ->
                     let usesGenerated = walk read s.File code |> fst |> List.exists (fun (f, _) -> isGenerated f)
                     match ownMachines read s.File code with
                     | (f, _) :: _ when not usesGenerated -> skip $"the page on the base branch builds its own machine ({f})"
-                    | _ -> { Screen = s.Screen; File = Some(pathOf s); Reason = "generated" }
-                | None -> { Screen = s.Screen; File = Some(pathOf s); Reason = "generated" })
+                    | _ -> { skip "generated" with File = Some(pathOf s) }
+                | None -> { skip "generated" with File = Some(pathOf s) })
 
-    /// The handover with each decided screen's machine file set (screen, path); a screen not listed keeps None.
-    let hydrate (files: (string * string) list) (handover: Handover) : Handover =
-        if files.IsEmpty then handover
+    /// The handover with each decided screen's decision set: (screen, machine file or None, info). A screen not listed keeps None for both.
+    let hydrate (decided: (string * string option * UiMachineInfo) list) (handover: Handover) : Handover =
+        if decided.IsEmpty then handover
         else
             { handover with
                 Ui = handover.Ui |> List.map (fun s ->
-                        match files |> List.tryFind (fun (name, _) -> name = s.Screen) with
-                        | Some(_, f) -> { s with MachineFile = Some f }
+                        match decided |> List.tryFind (fun (name, _, _) -> name = s.Screen) with
+                        | Some(_, f, info) -> { s with MachineFile = f; MachineInfo = Some info }
                         | None -> s) }

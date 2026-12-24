@@ -134,6 +134,7 @@ module Json =
           Overlays = (match o.["overlays"] with null -> [] | _ -> strs p o "overlays")
           ModalComponents = (match o.["modalComponents"] with null -> [] | _ -> collect (arr p o "modalComponents") decodeUiText)
           MachineFile = None
+          MachineInfo = None
           Paths =
             (match o.["paths"] with
              | null -> []

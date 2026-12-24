@@ -155,7 +155,7 @@ public sealed class UiMachineFileSeedTests : IDisposable
         return (made, made.Ui.Single());
     }
 
-    private static Handover WithFile(Handover h, bool on) => on ? UiMachineFile.hydrate(Core.ToList([Tuple.Create("bordereaux", MachinePath)]), h) : h;
+    private static Handover WithFile(Handover h, bool on) => on ? UiMachineFile.hydrate(Core.ToList([Tuple.Create("bordereaux", Microsoft.FSharp.Core.FSharpOption<string>.Some(MachinePath), new UiMachineInfo(false, Microsoft.FSharp.Collections.FSharpList<string>.Empty))]), h) : h;
 
     private void Write(string rel, string text)
     {
@@ -196,6 +196,70 @@ public sealed class UiMachineFileSeedTests : IDisposable
         var f = Assert.Single(MachineFindings(UiPageStatic.Findings(h, screen, _tree)));
         Assert.Equal("own-machine", f.Rule);
         Assert.Contains("Delete it", f.Detail);
+    }
+
+    private const string Gauge = "import { createMachine } from \"xstate\";\nexport const gauge = createMachine({ initial: \"on\", states: { on: {} } });\nexport const Gauge = () => null;\n";
+    private const string PageWithGauge = "import { machine } from \"./bordereaux.machine.g\";\nimport { Gauge } from \"./Gauge\";\nexport const BordereauxList = () => { Gauge(); return null; };\n";
+
+    [Fact]
+    public async Task A_component_that_already_built_its_own_machine_on_the_base_is_not_the_agents_doing_but_a_new_one_is()
+    {
+        var s = await SeedAsync("r8", repo =>
+        {
+            File.WriteAllText(Path.Combine(repo, "src", "Gauge.tsx"), Gauge);
+            return Task.CompletedTask;
+        });
+        var d = Assert.Single(s.Decisions);
+        Assert.Equal(["src/Gauge.tsx"], d.BaseOwn);
+        Assert.Contains("src/Gauge.tsx", await File.ReadAllTextAsync(Path.Combine(s.RunDir, "ui-machine.json"))); // kept for a resume
+        var h = UiContractSeed.WithMachineFiles(s.Handover, s.RunDir);
+        var screen = h.Ui.Single();
+        Assert.Equal(["src/Gauge.tsx"], screen.MachineInfo!.Value.BaseOwn);
+        Write("src/BordereauxList.tsx", PageWithGauge);
+        Write("src/Gauge.tsx", Gauge);
+        Assert.Empty(MachineFindings(UiPageStatic.Findings(h, screen, _tree)));
+        // the same import of a component that is new in the run is flagged
+        Write("src/Dial.tsx", Gauge.Replace("Gauge", "Dial"));
+        Write("src/BordereauxList.tsx", PageWithGauge.Replace("Gauge", "Dial"));
+        var f = Assert.Single(MachineFindings(UiPageStatic.Findings(h, screen, _tree)));
+        Assert.Equal(("own-machine", "src/Dial.tsx"), (f.Rule, f.File));
+        // a base file that built a machine does not excuse the page itself
+        Write("src/BordereauxList.tsx", "import { createMachine } from \"xstate\";\nimport { machine } from \"./bordereaux.machine.g\";\nconst m = createMachine({});\n");
+        Assert.Equal("src/BordereauxList.tsx", Assert.Single(MachineFindings(UiPageStatic.Findings(h, screen, _tree))).File);
+    }
+
+    [Fact]
+    public async Task A_decision_from_an_older_run_without_the_new_fields_reads_as_empty()
+    {
+        var s = await SeedAsync("r9");
+        await File.WriteAllTextAsync(Path.Combine(s.RunDir, "ui-machine.json"), "[{\"Screen\":\"bordereaux\",\"File\":\"" + MachinePath + "\",\"Reason\":\"generated\"}]");
+        var h = UiContractSeed.WithMachineFiles(s.Handover, s.RunDir);
+        var screen = h.Ui.Single();
+        Assert.False(screen.MachineInfo!.Value.NoLibrary);
+        Assert.Empty(screen.MachineInfo.Value.BaseOwn);
+        Write("src/BordereauxList.tsx", PageWithGauge);
+        Write("src/Gauge.tsx", Gauge);
+        Assert.Equal("src/Gauge.tsx", Assert.Single(MachineFindings(UiPageStatic.Findings(h, screen, _tree))).File);
+    }
+
+    [Fact]
+    public async Task A_repo_without_xstate_is_recorded_as_data_and_its_brief_says_not_to_add_it()
+    {
+        var s = await SeedAsync("r10", repo =>
+        {
+            var pkg = Path.Combine(repo, "package.json");
+            File.WriteAllText(pkg, File.ReadAllText(pkg).Replace("\"xstate\": \"5.33.5\"", "\"other\": \"1.0.0\""));
+            return Task.CompletedTask;
+        });
+        Assert.True(Assert.Single(s.Decisions).NoLibrary);
+        var screen = UiContractSeed.WithMachineFiles(s.Handover, s.RunDir).Ui.Single();
+        Assert.True(screen.MachineInfo!.Value.NoLibrary);
+        var brief = UiBrief.sectionWith(Core.ToList([screen, .. s.Handover.Ui.Skip(1)]), Core.ToList([screen]))!.Value;
+        Assert.Contains("do not import `xstate` or `@xstate/react`", brief);
+        Assert.DoesNotContain("useMachine", brief);
+        // the same run's other repos are unaffected: a library repo keeps the file
+        var lib = await SeedAsync("r11");
+        Assert.False(Assert.Single(lib.Decisions).NoLibrary);
     }
 
     [Fact]

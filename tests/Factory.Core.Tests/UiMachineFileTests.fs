@@ -22,7 +22,11 @@ let private screen name file (machine: string option) overlays : UiScreen =
       Spec = { Path = $"ui/specs/{name}.json"; Sha256 = ""; Text = "{}" }
       Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = "{}" }
       Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = machine; Paths = []
-      Overlays = overlays; ModalComponents = []; MachineFile = None }
+      Overlays = overlays; ModalComponents = []; MachineFile = None; MachineInfo = None }
+
+// decide and check with nothing known about the base's other files
+let private decideF read screens = UiMachineFile.decide read [] screens
+let private checkF read page mf code = UiMachineFile.check read [] page mf code
 
 let private gen (s: UiScreen) = (UiMachineFile.generate s).Value |> snd
 
@@ -99,56 +103,56 @@ let tests : (string * (unit -> unit)) list =
               check (not (UiMachineFile.isGenerated p)) p
       "machine file: decide skips a repo without xstate or @xstate/react, and says why", fun () ->
           let s = screen "bordereaux" "src/pages/BList.tsx" (Some plain) []
-          let d1 = UiMachineFile.decide (files [ "package.json", """{"dependencies":{"react":"18"}}""" ]) [ s ]
+          let d1 = decideF (files [ "package.json", """{"dependencies":{"react":"18"}}""" ]) [ s ]
           equal None (List.head d1).File "skipped"
           has "xstate or @xstate/react" (List.head d1).Reason "reason"
-          let d2 = UiMachineFile.decide (files [ "package.json", """{"dependencies":{"xstate":"5"}}""" ]) [ s ]
+          let d2 = decideF (files [ "package.json", """{"dependencies":{"xstate":"5"}}""" ]) [ s ]
           has "@xstate/react" (List.head d2).Reason "only react missing"
           check (not ((List.head d2).Reason.Contains "no xstate or")) "xstate is there"
-          let d3 = UiMachineFile.decide (files []) [ s ]
+          let d3 = decideF (files []) [ s ]
           equal None (List.head d3).File "no package.json"
-          let d4 = UiMachineFile.decide (files [ "package.json", pkg ]) [ s ]
+          let d4 = decideF (files [ "package.json", pkg ]) [ s ]
           equal (Some "src/pages/bordereaux.machine.g.ts") (List.head d4).File "generated"
           equal "generated" (List.head d4).Reason "reason"
-          equal [] (UiMachineFile.decide (files [ "package.json", pkg ]) [ screen "x" "src/X.tsx" None [] ]) "no machine, no decision"
+          equal [] (decideF (files [ "package.json", pkg ]) [ screen "x" "src/X.tsx" None [] ]) "no machine, no decision"
       "machine file: decide skips a page on the base that builds its own machine, in the page or a file it imports", fun () ->
           let s = screen "bordereaux" "src/pages/BList.tsx" (Some plain) []
           let own = "import { createMachine } from \"xstate\";\nconst m = createMachine({});\nexport const B = () => null;\n"
-          let d1 = UiMachineFile.decide (files [ "package.json", pkg; "src/pages/BList.tsx", own ]) [ s ]
+          let d1 = decideF (files [ "package.json", pkg; "src/pages/BList.tsx", own ]) [ s ]
           equal None (List.head d1).File "own machine in the page"
           has "src/pages/BList.tsx" (List.head d1).Reason "names the file"
           let page = "import { m } from \"./m\";\nexport const B = () => null;\n"
-          let d2 = UiMachineFile.decide (files [ "package.json", pkg; "src/pages/BList.tsx", page; "src/pages/m.ts", own ]) [ s ]
+          let d2 = decideF (files [ "package.json", pkg; "src/pages/BList.tsx", page; "src/pages/m.ts", own ]) [ s ]
           equal None (List.head d2).File "own machine in an imported file"
           has "src/pages/m.ts" (List.head d2).Reason "names the imported file"
       "machine file: decide does not skip for a mention in a comment or string, for a new page, or for a page already on the generated file", fun () ->
           let s = screen "bordereaux" "src/pages/BList.tsx" (Some plain) []
-          let ok page = (UiMachineFile.decide (files [ "package.json", pkg; "src/pages/BList.tsx", page ]) [ s ] |> List.head).File.IsSome
+          let ok page = (decideF (files [ "package.json", pkg; "src/pages/BList.tsx", page ]) [ s ] |> List.head).File.IsSome
           check (ok "import { useMachine } from \"@xstate/react\";\n// createMachine( was here\nconst a = \"createMachine(\";\n") "comment and string"
           check (ok "const x = 1;\n") "no xstate import"
           let reads = files [ "package.json", pkg ]
-          check ((UiMachineFile.decide reads [ s ] |> List.head).File.IsSome) "a page that is not there yet"
+          check ((decideF reads [ s ] |> List.head).File.IsSome) "a page that is not there yet"
           let page = "import { machine } from \"./bordereaux.machine.g\";\nimport { createMachine } from \"xstate\";\nconst legacy = createMachine({});\n"
-          let d = UiMachineFile.decide (files [ "package.json", pkg; "src/pages/BList.tsx", page; "src/pages/bordereaux.machine.g.ts", "export const machine = 1;" ]) [ s ]
+          let d = decideF (files [ "package.json", pkg; "src/pages/BList.tsx", page; "src/pages/bordereaux.machine.g.ts", "export const machine = 1;" ]) [ s ]
           check (List.head d).File.IsSome "already uses a generated file"
       "machine file: decide leaves overlay screens alone", fun () ->
           let page = screen "bordereaux" "src/pages/BList.tsx" (Some combined) [ "b-menu" ]
           let overlay = { screen "b-menu" "" None [] with Component = "Menu" }
-          let d = UiMachineFile.decide (files [ "package.json", pkg ]) [ page; overlay ]
+          let d = decideF (files [ "package.json", pkg ]) [ page; overlay ]
           equal [ "bordereaux" ] (d |> List.map (fun x -> x.Screen)) "only the page"
       "machine file: check passes a page that imports the file, directly or through a local file", fun () ->
           let mf = fileOf "bordereaux"
           let direct = "import { useMachine } from \"@xstate/react\";\nimport { machine } from \"./bordereaux.machine.g\";\nexport const B = () => { useMachine(machine); return null; };\n"
-          equal [] (UiMachineFile.check (files []) "src/pages/BList.tsx" mf direct) "direct"
+          equal [] (checkF (files []) "src/pages/BList.tsx" mf direct) "direct"
           let page = "import { useBList } from \"./useBList\";\nexport const B = () => null;\n"
           let hook = "import { useMachine } from \"@xstate/react\";\nimport { machine } from \"./bordereaux.machine.g\";\nexport const useBList = () => useMachine(machine);\n"
-          equal [] (UiMachineFile.check (files [ "src/pages/useBList.ts", hook ]) "src/pages/BList.tsx" mf page) "through a reached file"
+          equal [] (checkF (files [ "src/pages/useBList.ts", hook ]) "src/pages/BList.tsx" mf page) "through a reached file"
           let withExt = "import { machine } from \"./bordereaux.machine.g.ts\";\n"
-          equal [] (UiMachineFile.check (files []) "src/pages/BList.tsx" mf withExt) "with the extension"
+          equal [] (checkF (files []) "src/pages/BList.tsx" mf withExt) "with the extension"
       "machine file: check fails a page that ignores the file and says what to import", fun () ->
           let mf = fileOf "bordereaux"
           let page = "export const B = () => null;\n"
-          match UiMachineFile.check (files []) "src/pages/BList.tsx" mf page with
+          match checkF (files []) "src/pages/BList.tsx" mf page with
           | [ f ] ->
               equal UiMachineFile.importRule f.Rule "rule"
               equal "src/pages/BList.tsx" f.File "on the page"
@@ -158,30 +162,30 @@ let tests : (string * (unit -> unit)) list =
       "machine file: check fails a page, or a file it reaches, that builds its own machine", fun () ->
           let mf = fileOf "bordereaux"
           let own = "import { createMachine } from \"xstate\";\nimport { machine } from \"./bordereaux.machine.g\";\n\nconst m = createMachine({});\n"
-          match UiMachineFile.check (files []) "src/pages/BList.tsx" mf own with
+          match checkF (files []) "src/pages/BList.tsx" mf own with
           | [ f ] -> equal UiMachineFile.ownRule f.Rule "rule"; equal (Some 4) f.Line "line"; has "Delete it" f.Detail "what to delete"
           | other -> raise (AssertFailed $"%A{other}")
           let page = "import { machine } from \"./bordereaux.machine.g\";\nimport { Pop } from \"./Pop\";\n"
           let pop = "import { setup } from \"xstate\";\nexport const p = setup({}).createMachine({});\n"
-          match UiMachineFile.check (files [ "src/pages/Pop.tsx", pop ]) "src/pages/BList.tsx" mf page with
+          match checkF (files [ "src/pages/Pop.tsx", pop ]) "src/pages/BList.tsx" mf page with
           | [ f ] -> equal UiMachineFile.ownRule f.Rule "rule"; equal "src/pages/Pop.tsx" f.File "in the imported file"
           | other -> raise (AssertFailed $"%A{other}")
           let aliased = "import { createMachine as cm } from \"xstate\";\nimport { machine } from \"./bordereaux.machine.g\";\nconst m = cm({});\n"
-          check (UiMachineFile.check (files []) "src/pages/BList.tsx" mf aliased |> List.exists (fun f -> f.Rule = UiMachineFile.ownRule)) "an alias is still a machine"
+          check (checkF (files []) "src/pages/BList.tsx" mf aliased |> List.exists (fun f -> f.Rule = UiMachineFile.ownRule)) "an alias is still a machine"
       "machine file: check ignores comments and strings, and a file that does not import xstate", fun () ->
           let mf = fileOf "bordereaux"
           let page = "import { machine } from \"./bordereaux.machine.g\";\nimport { createMachine } from \"xstate\";\n// createMachine({})\n/* createMachine( */\nconst a = \"createMachine(\";\nconst b = `createMachine(`;\n"
-          equal [] (UiMachineFile.check (files []) "src/pages/BList.tsx" mf page) "comments and strings"
+          equal [] (checkF (files []) "src/pages/BList.tsx" mf page) "comments and strings"
           let other = "import { machine } from \"./bordereaux.machine.g\";\nfunction createMachine() {}\ncreateMachine();\n"
-          equal [] (UiMachineFile.check (files []) "src/pages/BList.tsx" mf other) "not xstate"
+          equal [] (checkF (files []) "src/pages/BList.tsx" mf other) "not xstate"
       "machine file: the import in a comment does not count as an import", fun () ->
           let page = "// import { machine } from \"./bordereaux.machine.g\";\nexport const B = () => null;\n"
-          equal 1 (UiMachineFile.check (files []) "src/pages/BList.tsx" (fileOf "bordereaux") page |> List.length) "still missing"
+          equal 1 (checkF (files []) "src/pages/BList.tsx" (fileOf "bordereaux") page |> List.length) "still missing"
       "machine file: the generated file is never read for machines and is not walked", fun () ->
           let mf = fileOf "bordereaux"
           let page = "import { machine } from \"./bordereaux.machine.g\";\n"
           let gen = "import { createMachine } from \"xstate\";\nexport const machine = createMachine({});\n"
-          equal [] (UiMachineFile.check (files [ mf, gen ]) "src/pages/BList.tsx" mf page) "its own createMachine is fine"
+          equal [] (checkF (files [ mf, gen ]) "src/pages/BList.tsx" mf page) "its own createMachine is fine"
       "machine file: the brief names the file and no longer pastes the machine; without a file it is unchanged", fun () ->
           let s = screen "bordereaux" "src/pages/BList.tsx" (Some combined) [ "b-menu" ]
           let overlay = { screen "b-menu" "" None [] with Component = "Menu" }
@@ -194,7 +198,7 @@ let tests : (string * (unit -> unit)) list =
           check (not (after.Contains "CLICK_REVERT")) "the machine is not pasted"
           check (before.Contains "CLICK_REVERT") "today it is"
           has "role=\"dialog\"" after "overlay rules stay"
-          let skipped = (UiBrief.sectionWith [ { withFile with MachineFile = None }; overlay ] [ { withFile with MachineFile = None } ]).Value
+          let skipped = (UiBrief.sectionWith [ { withFile with MachineFile = None; MachineInfo = None }; overlay ] [ { withFile with MachineFile = None; MachineInfo = None } ]).Value
           equal before skipped "skipped screen: byte for byte"
           let p = (UiBrief.section [ { screen "plain" "src/P.tsx" (Some plain) [] with MachineFile = Some "src/plain.machine.g.ts" } ]).Value
           has "src/plain.machine.g.ts" p "plain machine names the file"
@@ -208,4 +212,68 @@ let tests : (string * (unit -> unit)) list =
       "machine file: file size does not measure it", fun () ->
           check (not (FileSize.isMeasured [] "src/pages/b.machine.g.ts")) "not measured"
           check (FileSize.isMeasured [] "src/pages/b.ts") "others are measured"
+      "machine file: decide records the base's own-machine files, and that the repo has no library, as data", fun () ->
+          let s = screen "bordereaux" "src/pages/BList.tsx" (Some plain) []
+          let own = "import { createMachine } from \"xstate\";\nexport const m = createMachine({});\n"
+          let tree = [ "package.json", pkg; "src/pages/BList.tsx", "export const B = () => null;\n"; "src/ui/Gauge.tsx", own
+                       "src/ui/Plain.tsx", "export const P = () => null;\n"; "src/pages/old.machine.g.ts", own; "src/x.js", own ]
+          let d = UiMachineFile.decide (files tree) (tree |> List.map fst) [ s ] |> List.head
+          equal [ "src/ui/Gauge.tsx" ] d.BaseOwn "only the ts/tsx files that build a machine, never a generated one"
+          check (not d.NoLibrary) "library present"
+          let none = UiMachineFile.decide (files [ "package.json", """{"dependencies":{"react":"18"}}""" ]) [ "src/ui/Gauge.tsx" ] [ s ] |> List.head
+          check none.NoLibrary "no library is a flag, not a reason text"
+          equal [] none.BaseOwn "nothing to exempt without the library"
+          let ownPage = UiMachineFile.decide (files [ "package.json", pkg; "src/pages/BList.tsx", own ]) [ "src/pages/BList.tsx" ] [ s ] |> List.head
+          check (not ownPage.NoLibrary) "a page that has its own machine is skipped for that reason, not for the library"
+          equal None ownPage.File "skipped"
+      "machine file: check does not flag a file that already built its own machine on the base, but flags the page and new files", fun () ->
+          let mf = fileOf "bordereaux"
+          let own = "import { createMachine } from \"xstate\";\nexport const m = createMachine({});\nexport const Gauge = () => null;\n"
+          let page = "import { machine } from \"./bordereaux.machine.g\";\nimport { Gauge } from \"./Gauge\";\nexport const B = () => null;\n"
+          let read = files [ "src/pages/Gauge.tsx", own ]
+          match UiMachineFile.check read [] "src/pages/BList.tsx" mf page with
+          | [ f ] -> equal "src/pages/Gauge.tsx" f.File "without the base list a machine file is flagged"
+          | other -> raise (AssertFailed $"%A{other}")
+          equal [] (UiMachineFile.check read [ "src/pages/Gauge.tsx" ] "src/pages/BList.tsx" mf page) "an existing component with its own machine is not the agent's doing"
+          match UiMachineFile.check read [ "src/pages/Other.tsx" ] "src/pages/BList.tsx" mf page with
+          | [ f ] -> equal "src/pages/Gauge.tsx" f.File "a new component file with its own machine is flagged"
+          | other -> raise (AssertFailed $"%A{other}")
+          let ownPage = "import { machine } from \"./bordereaux.machine.g\";\nimport { createMachine } from \"xstate\";\nconst m = createMachine({});\n"
+          check (UiMachineFile.check read [ "src/pages/BList.tsx" ] "src/pages/BList.tsx" mf ownPage |> List.exists (fun f -> f.Rule = UiMachineFile.ownRule)) "the page itself is always flagged"
+          // a missing import is still reported
+          check (UiMachineFile.check read [ "src/pages/Gauge.tsx" ] "src/pages/BList.tsx" mf "import { Gauge } from \"./Gauge\";\n" |> List.exists (fun f -> f.Rule = UiMachineFile.importRule)) "the import is still required"
+      "machine file: a repo without XState gets a brief that says so, and no machine call or import", fun () ->
+          let s = screen "bordereaux" "src/pages/BList.tsx" (Some combined) [ "b-menu" ]
+          let overlay = { screen "b-menu" "" None [] with Component = "Menu" }
+          let before = (UiBrief.sectionWith [ s; overlay ] [ s ]).Value
+          let nl = { s with MachineInfo = Some { NoLibrary = true; BaseOwn = [] } }
+          let after = (UiBrief.sectionWith [ nl; overlay ] [ nl ]).Value
+          has "do not add it, and do not import `xstate` or `@xstate/react`" after "says no XState"
+          has "`useReducer` or `useState`" after "says what to use"
+          has "description of the behaviour" after "the JSON is a description"
+          has "CLICK_REVERT" after "the machine JSON is still below"
+          has "\"DISMISS\"" after "DISMISS is added"
+          for bad in [ "useMachine"; "createMachine"; "from `@xstate/react`" ] do
+              check (not (after.Contains bad)) $"no `{bad}` in the brief"
+          has "ONE state owner" after "one page state owner"
+          has "DISMISS" after "DISMISS rule"
+          has "Enforce `from`" after "from rule"
+          has "`beforeunload`" after "unsaved rule"
+          has "role=\"dialog\"" after "overlay roles stay"
+          check (before.Contains "useMachine(createMachine(machine))") "today's text has it"
+          let plainNl = (UiBrief.section [ { screen "plain" "src/P.tsx" (Some plain) [] with MachineInfo = Some { NoLibrary = true; BaseOwn = [] } } ]).Value
+          has "do not add it" plainNl "plain machine"
+          check (not (plainNl.Contains "useMachine")) "plain machine: no useMachine"
+          has "ready" plainNl "plain machine JSON"
+      "machine file: pages skipped for their own machine, and older runs, keep today's brief byte for byte", fun () ->
+          let s = screen "bordereaux" "src/pages/BList.tsx" (Some combined) [ "b-menu" ]
+          let overlay = { screen "b-menu" "" None [] with Component = "Menu" }
+          let before = (UiBrief.sectionWith [ s; overlay ] [ s ]).Value
+          let skippedOwn = { s with MachineInfo = Some { NoLibrary = false; BaseOwn = [ "src/pages/BList.tsx" ] } }
+          equal before (UiBrief.sectionWith [ skippedOwn; overlay ] [ skippedOwn ]).Value "skipped for its own machine"
+          let p = screen "plain" "src/P.tsx" (Some plain) []
+          equal (UiBrief.section [ p ]).Value (UiBrief.section [ { p with MachineInfo = Some { NoLibrary = false; BaseOwn = [] } } ]).Value "plain, skipped for its own machine"
+      "machine file: the import stem drops only the ending", fun () ->
+          let s = { screen "my.ts-board" "src/pages/BList.tsx" (Some plain) [] with MachineFile = Some "src/pages/my.ts-board.machine.g.ts" }
+          has "from \"./my.ts-board.machine.g\"" (UiBrief.section [ s ]).Value "only the trailing .ts goes"
     ]

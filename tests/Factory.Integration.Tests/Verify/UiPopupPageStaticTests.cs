@@ -31,7 +31,7 @@ public sealed class UiPopupPageStaticTests : IDisposable
         new(name, component, file, Text(name + ".json", spec), Text("t.tsx", ""),
             Core.ToList(new[] { """{"name":"PageHeader","import":"@acme/ui"}""", """{"name":"Button","import":"@acme/ui"}""", """{"name":"TextField","import":"@acme/ui"}""" }.Select(m => Text("m.json", m))),
             Core.ToList<Tuple<string, string>>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]),
-            Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList(overlays), Core.ToList<UiText>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
+            Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList(overlays), Core.ToList<UiText>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Core.FSharpOption<Factory.Core.UiMachineInfo>.None);
 
     private async Task<Handover> HandoverAsync()
     {

@@ -15,8 +15,10 @@ public static class UiContractSeed
     private const string BaselineFile = "ui-baseline.json";
     private const string MachineDecisionFile = "ui-machine.json";
 
-    /// Which page screens got a generated machine file (`File`), or were skipped and why (`Reason`).
-    public sealed record MachineDecision(string Screen, string? File, string Reason);
+    /// Which page screens got a generated machine file (`File`), or were skipped and why (`Reason`, for people only). `NoLibrary`: the repo has no
+    /// XState. `BaseOwn`: repo files that already built their own machine on the base branch. A file written by an older run lacks the last two:
+    /// they read as false and empty.
+    public sealed record MachineDecision(string Screen, string? File, string Reason, bool NoLibrary = false, List<string>? BaseOwn = null);
 
     /// The run's decision about generated machine files (`UiMachineFile`), made once and kept in the run folder: read from `checkout`, the repo
     /// as the base branch has it, the first time it is asked (the planner's brief, or the seed), and the same afterwards, so a resume never
@@ -31,8 +33,14 @@ public static class UiContractSeed
             return full.StartsWith(Path.GetFullPath(checkout) + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(full)
                 ? FSharpOption<string>.Some(File.ReadAllText(full)) : FSharpOption<string>.None;
         }
-        var made = UiMachineFile.decide(FuncConvert.FromFunc<string, FSharpOption<string>>(Read), handover.Ui)
-            .Select(d => new MachineDecision(d.Screen, d.File is { } f ? f.Value : null, d.Reason)).ToList();
+        var files = Directory.Exists(checkout)
+            ? Directory.EnumerateFiles(checkout, "*", SearchOption.AllDirectories)
+                .Select(f => Path.GetRelativePath(checkout, f).Replace('\\', '/'))
+                .Where(f => !f.StartsWith(".git/", StringComparison.Ordinal) && !f.Split('/').Contains("node_modules"))
+                .Where(f => f.EndsWith(".ts", StringComparison.Ordinal) || f.EndsWith(".tsx", StringComparison.Ordinal)).ToList()
+            : [];
+        var made = UiMachineFile.decide(FuncConvert.FromFunc<string, FSharpOption<string>>(Read), ListModule.OfSeq(files), handover.Ui)
+            .Select(d => new MachineDecision(d.Screen, d.File is { } f ? f.Value : null, d.Reason, d.NoLibrary, d.BaseOwn.ToList())).ToList();
         if (made.Count == 0) return made;
         Directory.CreateDirectory(runDir);
         File.WriteAllText(path, JsonSerializer.Serialize(made));
@@ -49,8 +57,11 @@ public static class UiContractSeed
     /// The handover with each screen's machine file set from the run's kept decision.
     public static Handover WithMachineFiles(Handover handover, string runDir)
     {
-        var files = KeptDecisions(runDir).Where(d => d.File is not null).Select(d => Tuple.Create(d.Screen, d.File!)).ToList();
-        return files.Count == 0 ? handover : UiMachineFile.hydrate(ListModule.OfSeq(files), handover);
+        var decided = KeptDecisions(runDir)
+            .Select(d => Tuple.Create(d.Screen, d.File is null ? FSharpOption<string>.None : FSharpOption<string>.Some(d.File),
+                new UiMachineInfo(d.NoLibrary, ListModule.OfSeq(d.BaseOwn ?? []))))
+            .ToList();
+        return decided.Count == 0 ? handover : UiMachineFile.hydrate(ListModule.OfSeq(decided), handover);
     }
 
     private static IEnumerable<string> MachineFiles(string runDir) => KeptDecisions(runDir).Where(d => d.File is not null).Select(d => d.File!);

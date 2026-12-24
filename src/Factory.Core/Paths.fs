@@ -111,7 +111,6 @@ module PathPattern =
         let segs = split path
         not (segs |> List.exists (fun g -> g = "." || g = "..")) && matchSegs glob.Segs segs
 
-    /// Root-level files only: a leading `**/` would make the plan validator treat every `src/**` write as overlapping.
     /// The machine file the Factory generates for a page (`UiMachineFile`): last segment ends `.machine.g.ts`, any folder, any case.
     let isMachineFile (path: string) =
         let p = path.Replace('\\', '/')
@@ -122,6 +121,8 @@ module PathPattern =
 
     /// CI and pipeline config the Factory always protects, whatever a handover lists: an agent that can edit
     /// the pipeline can approve its own change. A handover can only add to this list.
+    /// Root-level files only, apart from `machineGlob`: any other leading `**/` would make the plan validator treat every `src/**` write as overlapping.
+    /// `machineGlob` is the one deliberate any-folder pattern (a page's machine file sits beside the page); the plan validator checks it by `isMachineFile`, not by overlap.
     let builtInProtected : PathPattern list =
         [ ".github/workflows/**"; ".github/actions/**"; "azure-pipelines*.yml"; ".azure-pipelines/**"; ".gitlab-ci.yml"
           "Jenkinsfile"; ".circleci/**"; "scripts/verify/**"; "scripts/selfcheck*"; "scripts/selfcheck/**"
