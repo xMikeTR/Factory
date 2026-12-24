@@ -140,7 +140,11 @@ module Affected =
 
     /// `vitest related` per package that has vitest: each changed script file goes to the nearest package.json above it, and only when that one
     /// lists vitest. `packages` are (package.json path, text). Result: (package dir, files relative to it, command), in dir order.
-    let vitestRelated (packages: (string * string) list) (changed: string list) : (string * string list * string) list =
+    /// `exclude` globs go to vitest as `--exclude`, so tests the caller already runs another way stay out of the related run.
+    let rec vitestRelated (packages: (string * string) list) (changed: string list) : (string * string list * string) list =
+        vitestRelatedWith [] packages changed
+
+    and vitestRelatedWith (exclude: string list) (packages: (string * string) list) (changed: string list) : (string * string list * string) list =
         let dirs = packages |> List.filter (fun (_, text) -> hasVitest text) |> List.map (fun (p, _) -> dirOf p)
         let allDirs = packages |> List.map (fun (p, _) -> dirOf p)
         let owner (f: string) =
@@ -154,5 +158,6 @@ module Affected =
         |> List.sortBy fst
         |> List.map (fun (d, fs) ->
             let files = fs |> List.map snd |> List.distinct |> List.sort
-            let call = "npx vitest related --run --passWithNoTests " + String.concat " " (files |> List.map quote)
+            let skip = exclude |> List.map (fun g -> " --exclude " + quote g) |> String.concat ""
+            let call = "npx vitest related --run --passWithNoTests" + skip + " " + String.concat " " (files |> List.map quote)
             d, files, (if d = "" then call else $"cd {quote d} && {call}"))
