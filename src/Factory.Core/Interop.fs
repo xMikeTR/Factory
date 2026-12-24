@@ -73,6 +73,10 @@ type Core =
     /// The ledger outcome of an acceptance run (passed, failed, or unproven when every test was skipped). `counts` is None when there was no readable report.
     static member AcceptanceOutcome(exitCode: int, counts: TestCounts option) : string = TestCounts.acceptanceOutcome exitCode counts
 
+    /// Which visible acceptance tests passed before the run and still pass (and which criteria show nothing new). `baseline` null: the base run gave no results.
+    static member StillWorks(handover: Handover, baseline: AcceptanceTestResult list option, reason: string, final: AcceptanceTestResult list) : StillWorksReport =
+        StillWorks.compare handover baseline reason final
+
     /// A run that skipped tests and passed none proved nothing.
     static member ProvedNothing(counts: TestCounts) : bool = TestCounts.provedNothing counts
 

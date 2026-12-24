@@ -133,7 +133,8 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
     /// report says failed, each resolved to a frozen path. A non-zero exit with no readable report is
     /// itself a failure (the specs could not run), never a pass.
     public async Task<(VerifyOutcome Outcome, IReadOnlyList<Factory.Harness.Verify.PlaywrightReport.Failure> Failures, IReadOnlyList<string> OnlySkipped)> AcceptanceAsync(
-        string runId, string command, string worktree, IReadOnlyCollection<string> frozenPaths, CancellationToken ct, string stage = "integration_verify", bool logTail = true)
+        string runId, string command, string worktree, IReadOnlyCollection<string> frozenPaths, CancellationToken ct, string stage = "integration_verify", bool logTail = true,
+        List<Factory.Harness.Verify.PlaywrightReport.TestResult>? tests = null, bool ledgerRow = true)
     {
         var report = Path.Combine(worktree, AcceptanceReportPath);
         var dir = Path.GetDirectoryName(report)!;
@@ -156,6 +157,7 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
                     var json = await File.ReadAllTextAsync(report, ct);
                     failures.AddRange(Factory.Harness.Verify.PlaywrightReport.Failures(json, frozenPaths));
                     perFile.AddRange(Factory.Harness.Verify.PlaywrightReport.Counts(json, frozenPaths));
+                    tests?.AddRange(Factory.Harness.Verify.PlaywrightReport.Tests(json, frozenPaths));
                 }
                 catch (JsonException) { unreadable = true; }
             }
@@ -165,11 +167,12 @@ public sealed partial class VerifyRunner(ILedger ledger, ISandboxFactory sandbox
             var outcome = ToOutcome("acceptance", r);
             // a report that exists but cannot be read says nothing, so a zero exit does not stand as a pass
             if (outcome.ExitCode == 0 && (failures.Count > 0 || unreadable)) outcome = new VerifyOutcome(outcome.Name, 1, outcome.DurationMs, outcome.OutputTail);
-            await ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, LedgerKinds.Verify,
+            if (ledgerRow) await ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, LedgerKinds.Verify,
                 Outcome: Core.AcceptanceOutcome(outcome.ExitCode, perFile.Count > 0 && !unreadable ? FSharpOption<TestCounts>.Some(total) : FSharpOption<TestCounts>.None),
                 Payload: JsonSerializer.Serialize(new { name = "acceptance", command, ExitCode = outcome.ExitCode, ms = outcome.DurationMs,
                     passed = total.Passed, skipped = total.Skipped,
-                    failing = failures.Select(f => f.File), tail = logTail ? r.Tail(2000) : null })), ct);
+                    failing = failures.Select(f => f.File), tail = logTail ? r.Tail(2000) : null,
+                    tests = tests?.Select(t => new { file = t.File, title = t.Title, status = t.Status }) })), ct);
             return (outcome, failures, onlySkipped);
         }
         finally

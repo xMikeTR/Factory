@@ -33,6 +33,42 @@ public static class PlaywrightReport
         return byFile.Select(f => new FileCounts(Resolve(f.Key, frozenPaths), f.Value)).OrderBy(f => f.File, StringComparer.Ordinal).ToList();
     }
 
+    public const string Passed = "passed", Failed = "failed", Skipped = "skipped";
+
+    /// Only `expected` and `flaky` (it passed on a retry) are passes. `skipped`, a status this reader does not know, or none, is not a pass: it counts with the skipped.
+    private static string Classify(string? status) => status switch { "expected" or "flaky" => Passed, "unexpected" => Failed, _ => Skipped };
+
+    /// One test as the report gives it: the spec file, the exact test title, and passed | failed | skipped.
+    public sealed record TestResult(string File, string Title, string Status);
+
+    public static IReadOnlyList<TestResult> Tests(string json, IReadOnlyCollection<string> frozenPaths)
+    {
+        var found = new List<TestResult>();
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.TryGetProperty("suites", out var suites)) TestsIn(suites, null, frozenPaths, found);
+        return found.OrderBy(t => t.File, StringComparer.Ordinal).ThenBy(t => t.Title, StringComparer.Ordinal).ToList();
+    }
+
+    private static void TestsIn(JsonElement suites, string? file, IReadOnlyCollection<string> frozenPaths, List<TestResult> found)
+    {
+        foreach (var suite in suites.EnumerateArray())
+        {
+            var f = suite.TryGetProperty("file", out var fe) && fe.ValueKind == JsonValueKind.String ? fe.GetString() : file;
+            if (suite.TryGetProperty("specs", out var specs))
+                foreach (var spec in specs.EnumerateArray())
+                {
+                    var specFile = spec.TryGetProperty("file", out var sf) && sf.ValueKind == JsonValueKind.String ? sf.GetString() : f;
+                    var title = spec.TryGetProperty("title", out var tp) && tp.ValueKind == JsonValueKind.String ? tp.GetString() : null;
+                    if (specFile is null || title is null || !spec.TryGetProperty("tests", out var tests)) continue;
+                    // a spec with more than one test (projects): it passed only if none failed and at least one passed
+                    var statuses = tests.EnumerateArray().Select(t => Classify(t.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null)).ToList();
+                    var status = statuses.Contains(Failed) ? Failed : statuses.Contains(Passed) && !statuses.Contains(Skipped) ? Passed : Skipped;
+                    found.Add(new TestResult(Resolve(specFile, frozenPaths), title, status));
+                }
+            if (suite.TryGetProperty("suites", out var nested)) TestsIn(nested, f, frozenPaths, found);
+        }
+    }
+
     private static void CountIn(JsonElement suites, string? file, Dictionary<string, TestCounts> byFile)
     {
         foreach (var suite in suites.EnumerateArray())
@@ -46,11 +82,11 @@ public static class PlaywrightReport
                     foreach (var t in tests.EnumerateArray())
                     {
                         var status = t.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
-                        var one = status switch
+                        var one = Classify(status) switch
                         {
-                            "expected" or "flaky" => new TestCounts(1, 0, 0), // flaky passed on a retry
-                            "unexpected" => new TestCounts(0, 1, 0),
-                            _ => new TestCounts(0, 0, 1), // skipped, or a status this reader does not know (or none): not a pass, counted with the skipped
+                            Passed => new TestCounts(1, 0, 0),
+                            Failed => new TestCounts(0, 1, 0),
+                            _ => new TestCounts(0, 0, 1),
                         };
                         byFile[specFile] = byFile.TryGetValue(specFile, out var had) ? new TestCounts(had.Passed + one.Passed, had.Failed + one.Failed, had.Skipped + one.Skipped) : one;
                     }

@@ -540,8 +540,10 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
     private async Task<VerifyOutcome> AcceptanceAsync(string runId, string integration, CancellationToken ct)
     {
         var handover = svc.LoadHandover(runId);
+        var finalTests = new List<Factory.Harness.Verify.PlaywrightReport.TestResult>();
         var (outcome, failures, _) = await svc.Verify.AcceptanceAsync(runId, svc.Settings.AcceptanceCommand, integration,
-            handover.AcceptanceSpecs.Select(a => a.Path).ToList(), ct);
+            handover.AcceptanceSpecs.Select(a => a.Path).ToList(), ct, tests: finalTests);
+        await AcceptanceBaseline.CompareAsync(svc, runId, handover, finalTests, ct); // "still works": passed before this run too
         if (failures.Count == 0) return outcome;
 
         var commit = await svc.Git.HeadAsync(integration, ct);
@@ -620,7 +622,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var deferred = ManualChecks.Deferred(policy.Enforcement, manual);
 
         var branch = GitWorkspace.IntegrationBranch(msg.RunId);
-        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken) + await UiSkippedSectionAsync(msg.RunId, cancellationToken) + await FlakySectionAsync(msg.RunId, cancellationToken);
+        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken) + await UiSkippedSectionAsync(msg.RunId, cancellationToken) + await FlakySectionAsync(msg.RunId, cancellationToken) + await AcceptanceBaseline.SectionAsync(svc, msg.RunId, cancellationToken);
         IReadOnlyList<SplitMerge.RepoPr> prs = [];
         string url;
         if (svc.IsSplit)

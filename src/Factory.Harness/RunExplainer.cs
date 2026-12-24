@@ -436,6 +436,8 @@ public static class RunExplainer
                 if (r.Stage is "ui_mutants" or "slot_wait" or "flaky_retry" or "sandbox_skipped") return null;
                 var names = Outcomes(r).Select(o => $"{o.Name} exit {o.Exit}").ToList();
                 return $"{r.Stage} {r.Outcome}" + (names.Count > 0 && !Holdout(r.Stage) ? $" ({string.Join("; ", names.Take(3).Select(x => Clean(x, 60)))})" : "");
+            case LedgerKinds.AcceptanceBaseline when r.Outcome is "compared" or "unknown" && StillWorksRows.LinesOf(r) is { Count: > 0 } lines:
+                return Clean(string.Join(" ", lines), 400);
             case LedgerKinds.ScopeViolation: return "reverted writes outside scope: " + string.Join(", ", Reverted([r], null).Take(3).Select(x => Clean(x, 60)));
             case LedgerKinds.Review: return $"review {r.Outcome}";
             case LedgerKinds.NeedsDecision when r.Outcome == "raised": return $"needs a decision: {Clean(Text(p, "question") ?? "", 100)}";

@@ -89,6 +89,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
 
         // Baseline probe (FACTORY_PROBE=1): which elements the base branch already satisfies, before anything is planned.
         await BaselineProbe.RunAsync(svc, msg.RunId, handover, msg.HandoverPath, cancellationToken);
+        // Which visible frozen tests already pass on the base: runs in the background while the planner drafts, never blocks (read at integration verify).
+        AcceptanceBaseline.Start(svc, msg.RunId, handover, cancellationToken);
 
         // Regeneration: start from the previous run's plan, stamped with this freeze. The validator
         // still decides; if the plan no longer fits the handover, the planner redrafts as usual.
@@ -230,6 +232,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
 
     private async ValueTask HandleAcceptedAsync(PlanAccepted msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
+        await AcceptanceBaseline.CompleteAsync(msg.RunId); // before any task starts: its sandbox is done, so nothing else shares the port
         var dispatch = svc.LoadDispatch(msg.RunId);
         var json = Core.DispatchJson(dispatch);
         await File.WriteAllTextAsync(svc.Settings.DispatchPath(msg.RunId), json, cancellationToken);
