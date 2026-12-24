@@ -179,25 +179,20 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
             .Distinct().ToList();
     }
 
-    /// The task's whole diff against the integration branch, committed and uncommitted, new files
-    /// included (staged as intent-to-add for git to see them, then unstaged). Factory state is left out.
+    /// The task's whole diff against where it was cut, committed and uncommitted, new files included (listed as intent-to-add
+    /// for git to see them). Factory state is left out. Read through a private index, never the worktree's own.
     public async Task<string> TaskDiffAsync(string worktree, string runId, CancellationToken ct)
     {
         var from = await TaskBaseAsync(runId, worktree, ct); // not the tip: a sibling's merged files are not this task's deletions
-        await GitAsync(worktree, ct, ["add", "-A", "-N", "--", .. Work]);
-        var r = await GitAsync(worktree, ct, ["diff", from, "--", .. Work, ":(exclude).factory"]);
-        await GitAsync(worktree, ct, "reset", "-q"); // an index entry would make RevertPathsAsync think a new file is tracked
-        return r.Output;
+        return (await DiffWithOwnIndexAsync(worktree, ct, ["diff", from, "--", .. Work, ":(exclude).factory"])).Output;
     }
 
     /// The task's files that exist now and differ from where it was cut, as (path, path at the base). A file git sees as
-    /// renamed or moved (-M) carries its old path; a new file has none. Same staging dance as TaskDiffAsync.
+    /// renamed or moved (-M) carries its old path; a new file has none. Same private index as TaskDiffAsync.
     public async Task<List<(string Path, string? From)>> TaskChangesAsync(string worktree, string runId, CancellationToken ct)
     {
         var from = await TaskBaseAsync(runId, worktree, ct);
-        await GitAsync(worktree, ct, ["add", "-A", "-N", "--", .. Work]);
-        var r = await GitAsync(worktree, ct, ["diff", "-M", "--name-status", "-z", from, "--", .. Work, ":(exclude).factory"]);
-        await GitAsync(worktree, ct, "reset", "-q");
+        var r = await DiffWithOwnIndexAsync(worktree, ct, ["diff", "-M", "--name-status", "-z", from, "--", .. Work, ":(exclude).factory"]);
         var e = r.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var changes = new List<(string, string?)>();
         for (var i = 0; i < e.Length; i++)
@@ -207,6 +202,37 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
             else if (i + 1 < e.Length) { if (status != 'D') changes.Add((e[i + 1], null)); i++; }
         }
         return changes;
+    }
+
+    /// Runs one `git diff` that must see new files: the worktree's index is copied to a private temporary file, the new files are added
+    /// there as intent-to-add, and the diff reads that copy. Checks run side by side, so the shared index (one lock, and a reset that could
+    /// land between another call's add and diff) is never written. Because the shared index never holds an entry for a new file,
+    /// RevertPathsAsync still sees it as untracked. The copy is deleted whether the diff succeeds, fails or is cancelled.
+    private async Task<ProcessResult> DiffWithOwnIndexAsync(string worktree, CancellationToken ct, string[] diffArgs)
+    {
+        await CheckGitLinkAsync(worktree, ct);
+        var shared = Path.GetFullPath((await GitAsync(worktree, ct, "rev-parse", "--path-format=absolute", "--git-path", "index")).Output.Trim());
+        var own = Path.Combine(Path.GetTempPath(), $"factory-index-{Guid.NewGuid():N}");
+        var env = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = own };
+        Task<ProcessResult> Run(string[] args) => RunOwnIndexAsync(worktree, env, ct, args);
+        try
+        {
+            if (File.Exists(shared)) File.Copy(shared, own); // keeps git's file stamps, so unchanged files are not read again
+            else await Run(["read-tree", "HEAD"]);
+            await Run(["add", "-A", "-N", "--", .. Work]);
+            return await Run(diffArgs);
+        }
+        finally
+        {
+            foreach (var f in new[] { own, own + ".lock" }) try { File.Delete(f); } catch (IOException) { }
+        }
+    }
+
+    private async Task<ProcessResult> RunOwnIndexAsync(string worktree, IReadOnlyDictionary<string, string> env, CancellationToken ct, string[] args)
+    {
+        var r = await ProcessRunner.RunAsync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", .. WorktreeFlags, .. args], worktree, GitTimeout, env, ct);
+        if (!r.Succeeded) throw new InvalidOperationException($"git {string.Join(' ', args)} failed in {worktree}:\n{r.Tail()}");
+        return r;
     }
 
     /// The (path, hash) of every file under tests/acceptance on the commit this run's integration branch was cut from: where it
