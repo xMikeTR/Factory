@@ -212,6 +212,10 @@ internal sealed class PlanValidatorExecutor(FactoryServices svc) : Executor("Pla
             outcome: validation.IsValid ? "accepted" : "rejected",
             payload: JsonSerializer.Serialize(new { msg.Attempt, validation.Errors }), ct: cancellationToken);
 
+        if (validation.Warnings.Length > 0)
+            await svc.LogAsync(msg.RunId, "plan_validate", LedgerKinds.Plan, outcome: "file_size_code_area_too_narrow",
+                payload: JsonSerializer.Serialize(new { msg.Attempt, validation.Warnings }), ct: cancellationToken);
+
         object next = validation.IsValid
             ? new PlanAccepted(msg.RunId)
             : new PlanRejected(msg.RunId, Math.Max(msg.Attempt, 1), validation.Errors);

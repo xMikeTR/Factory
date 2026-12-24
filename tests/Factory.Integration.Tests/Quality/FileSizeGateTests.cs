@@ -229,4 +229,20 @@ public class FileSizeGateTests
         Assert.DoesNotContain(Core.ValidatePlan(handover, plan, [], null!, near, 0).Errors, e => e.Contains("folder or stem glob"));
         Assert.DoesNotContain(Core.ValidatePlan(handover, plan, [], null!, null!, 1000).Errors, e => e.Contains("folder or stem glob"));
     }
+
+    [Fact]
+    public void A_design_code_area_with_no_room_for_a_sibling_lets_the_plan_through_with_a_warning()
+    {
+        var examples = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "examples", "fares-v3");
+        var handoverJson = File.ReadAllText(Path.Combine(examples, "handover.json")).Replace("\"src/Bookings.Data/**\"", "\"src/Bookings.Data/Repo.cs\", \"src/Bookings.Data/Logging/**\"");
+        var handover = Core.ParseHandover(handoverJson);
+        var plan = File.ReadAllText(Path.Combine(examples, "plan.json")).Replace("\"src/Bookings.Data/**\"", "\"src/Bookings.Data/Repo.cs\"");
+        var near = new Dictionary<string, int> { ["src/Bookings.Data/Repo.cs"] = 990 };
+
+        var result = Core.ValidatePlan(handover, plan, [], null!, near, 1000);
+
+        Assert.True(result.IsValid, string.Join("; ", result.Errors));
+        Assert.Contains(result.Warnings, w => w.Contains("src/Bookings.Data/Repo.cs") && w.Contains("code area"));
+        Assert.Empty(Core.ValidatePlan(handover, plan, [], null!, null!, 1000).Warnings);
+    }
 }

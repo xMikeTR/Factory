@@ -23,6 +23,15 @@ let private splitErrors sizes (pl: Plan) =
 let private exactPlan (writes: string list) =
     { plan with Tasks = plan.Tasks |> List.map (fun t -> if t.Id = TaskId "T-001" then { t with Writes = writes |> List.map PathPattern.createOrFail } else t) }
 
+/// The Bookings DB element's code areas replaced: a narrow design leaves no room for a file beside the one it names.
+let private withAreas (areas: string list) =
+    { handover with Elements = handover.Elements |> List.map (fun e -> if e.Id.Value.Contains "Bookings DB" then { e with CodeAreas = areas |> List.map PathPattern.createOrFail } else e) }
+let private splitErrorsIn (h: Handover) sizes (pl: Plan) =
+    match PlanValidator.validateWithFiles [] [] sizes 1000 h pl with
+    | Ok _ -> []
+    | Error es -> es |> List.filter (function SplitHasNowhereToGo _ -> true | _ -> false)
+let private exactAreas = [ "src/Bookings.Data/Repo.cs"; "db/migrations/**"; "tests/Bookings.Data.Tests/RepoTests.cs" ]
+
 let private big0 = [ "src/Bookings.Data/Repo.cs", 980 ]
 
 let tests: (string * (unit -> unit)) list =
@@ -105,4 +114,22 @@ let tests: (string * (unit -> unit)) list =
           | Error es -> check (es |> List.forall (function SplitHasNowhereToGo _ -> false | _ -> true)) "limit 0 is off"
       "plan: a test file split needs room among the testWrites, not the writes", fun () ->
           let pl = { plan with Tasks = plan.Tasks |> List.map (fun t -> if t.Id = TaskId "T-001" then { t with TestWrites = [ PathPattern.createOrFail "tests/Bookings.Data.Tests/RepoTests.cs" ] } else t) }
-          equal 1 (splitErrors [ "tests/Bookings.Data.Tests/RepoTests.cs", 1200 ] pl).Length "exact test path, no sibling in testWrites" ]
+          equal 1 (splitErrors [ "tests/Bookings.Data.Tests/RepoTests.cs", 1200 ] pl).Length "exact test path, no sibling in testWrites"
+      "plan: a code area that is one exact file leaves no room for any plan, so the plan passes and is warned about, in writes and in testWrites", fun () ->
+          let h = withAreas exactAreas
+          let one = exactPlan [ "src/Bookings.Data/Repo.cs"; "db/migrations/**" ]
+          equal [] (splitErrorsIn h big0 one) "writes: not refused, no plan could pass"
+          equal [ TaskId "T-001", "src/Bookings.Data/Repo.cs" ] (PlanValidator.splitWarnings big0 1000 h one) "writes: the warning names the task and file"
+          let tests = { plan with Tasks = plan.Tasks |> List.map (fun t -> if t.Id = TaskId "T-001" then { t with TestWrites = [ PathPattern.createOrFail "tests/Bookings.Data.Tests/RepoTests.cs" ] } else t) }
+          let big = [ "tests/Bookings.Data.Tests/RepoTests.cs", 1200 ]
+          equal [] (splitErrorsIn h big tests) "testWrites: not refused"
+          equal [ TaskId "T-001", "tests/Bookings.Data.Tests/RepoTests.cs" ] (PlanValidator.splitWarnings big 1000 h tests) "testWrites: warned"
+          equal 1 (splitErrorsIn handover big tests).Length "the same plan with a folder code area is still refused"
+          equal [] (PlanValidator.splitWarnings big 1000 handover tests) "and then it is not a warning"
+      "plan: a folder code area still refuses an exact file, and a sibling path in writes passes without a warning", fun () ->
+          equal 1 (splitErrorsIn handover big0 (exactPlan [ "src/Bookings.Data/Repo.cs"; "db/migrations/**" ])).Length "folder code area: refused"
+          let h = withAreas exactAreas
+          let withSibling = exactPlan [ "src/Bookings.Data/Repo.cs"; "src/Bookings.Data/split-part.cs" ]
+          equal [] (splitErrorsIn handover big0 withSibling) "folder code area, sibling named: passes"
+          equal [] (splitErrorsIn h big0 withSibling) "sibling named is not refused even outside a narrow code area"
+          equal [] (PlanValidator.splitWarnings big0 1000 handover withSibling) "no warning when the sibling is in writes" ]

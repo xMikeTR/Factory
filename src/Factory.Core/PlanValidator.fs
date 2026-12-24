@@ -355,16 +355,32 @@ module PlanValidator =
 
     /// A task's exact-path file that is at or near the file-size limit, with no write path of the same kind (writes or testWrites)
     /// that covers a sibling beside it. `sizes` is (path, lines) of existing files near or over the limit; empty or limit 0 is off.
-    let private splitErrors (sizes: (string * int) list) (limit: int) (plan: Plan) =
+    /// Each finding is (task, file, lines, roomToWiden): roomToWiden is true when some code area of the task's elements covers a sibling,
+    /// so the planner can fix it; false when the design's code area is itself too narrow, where no plan could (see splitErrors).
+    let private splitFindings (sizes: (string * int) list) (limit: int) (handover: Handover) (plan: Plan) =
         let sizeOf = dict (sizes |> List.map (fun (p, n) -> p.Replace('\\', '/'), n))
+        let elements = handover.Elements |> List.map (fun e -> e.Id, e) |> Map.ofList
         [ if limit > 0 && not sizes.IsEmpty then
               for t in plan.Tasks do
+                  let codeAreas = t.Elements |> List.choose (fun e -> Map.tryFind e elements) |> List.collect (fun e -> e.CodeAreas)
                   for group in [ t.Writes; t.TestWrites ] do
                       for w in group do
-                          if PathPattern.isExact w && sizeOf.ContainsKey(w.Value.Replace('\\', '/')) && sizeOf[w.Value.Replace('\\', '/')] * 10 >= limit * 9 then
+                          let key = w.Value.Replace('\\', '/')
+                          if PathPattern.isExact w && sizeOf.ContainsKey key && sizeOf[key] * 10 >= limit * 9 then
                               let probes = FileSize.siblingProbes w.Value
                               if not (group |> List.exists (fun g -> probes |> List.exists (PathPattern.matches g))) then
-                                  SplitHasNowhereToGo(t.Id, w.Value, sizeOf[w.Value.Replace('\\', '/')], limit) ]
+                                  t.Id, w.Value, sizeOf[key], codeAreas |> List.exists (fun ca -> probes |> List.exists (PathPattern.matches ca)) ]
+
+    /// Refused: the planner can widen the write path, because a code area of the task's elements covers a sibling.
+    let private splitErrors sizes limit handover plan =
+        [ for t, f, n, room in splitFindings sizes limit handover plan do
+              if room then SplitHasNowhereToGo(t, f, n, limit) ]
+
+    /// Not refused, but worth telling: (task, file) where the design's code area leaves no room for a sibling either, so asking the planner
+    /// would waste attempts. The task brief names the file as near the limit and tells the agent to raise a decision.
+    let splitWarnings (sizes: (string * int) list) (limit: int) (handover: Handover) (plan: Plan) : (TaskId * string) list =
+        [ for t, f, _, room in splitFindings sizes limit handover plan do
+              if not room then t, f ]
 
     /// `knownRepos` is the repo names the run was given (--repo Name=path). Empty means "not checked": a single-repo run.
     /// `pagesMissing` is (page file, approved placement ids that are not in the repo today) for each bound page: the caller reads
@@ -377,7 +393,7 @@ module PlanValidator =
             let decisions = handover.Decisions |> List.map (fun d -> d.Id, d) |> Map.ofList
             let taskIds = plan.Tasks |> List.map (fun t -> t.Id) |> Set.ofList
 
-            match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan @ pageErrors pagesMissing plan @ splitErrors sizes limit plan with
+            match planLevel handover plan @ (plan.Tasks |> List.collect (taskLevel knownRepos handover elements decisions taskIds)) @ wholePlan handover plan @ pageErrors pagesMissing plan @ splitErrors sizes limit handover plan with
             | [] -> Ok(ValidatedPlan(plan, handover))
             | errors -> Error errors
 

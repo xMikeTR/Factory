@@ -201,7 +201,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.GetProperty("schema").GetString() != "designc.handover.ui/1") { errors.Add($"{path}: schema is not designc.handover.ui/1"); return screens; }
-            // New-style overlay screens (named in a page's `overlays`) are rendered by their page: they need no page file of their own (a component file beside the page is fine).
+            // New-style overlay screens (named in a page's `overlays`) are rendered by their page: they need no page file of their own (a component in the page's file or in a file beside it).
             var overlayScreens = root.GetProperty("screens").EnumerateArray()
                 .Where(x => x.TryGetProperty("overlays", out var o) && o.ValueKind == JsonValueKind.Array)
                 .SelectMany(x => x.GetProperty("overlays").EnumerateArray().Select(o => o.GetString()!)).ToHashSet();

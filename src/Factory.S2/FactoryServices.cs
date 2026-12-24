@@ -87,10 +87,10 @@ public sealed record FactorySettings(
     /// Frozen inputs (P models, UI specs) are read from it; the registry's ledger and decisions stay in RegistryPath.
     string? ApprovedRegistry = null)
 {
-    /// Where frozen design files are read from: the approved commit's worktree for a change run, else the registry folder.
     /// The file-size ratchet in force (the default when none was resolved, as in tests that build settings by hand).
     public FileSizePolicy FileSizeRule => FileSize ?? FileSizePolicy.Default;
 
+    /// Where frozen design files are read from: the approved commit's worktree for a change run, else the registry folder.
     public string RegistryRead => ApprovedRegistry ?? RegistryPath;
 
     /// The names the plan validator checks task repos against; empty means unchecked (single repo).
