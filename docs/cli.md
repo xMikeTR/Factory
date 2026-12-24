@@ -189,7 +189,7 @@ factory-s2 run --handover ../registry/handovers/fares-v3 --repo . --registry ../
 
 Exit codes: 0 merged / auto_merge_enabled / ready_for_review, 3 parked or checkpoint, 1 anything else, 4 refused (budget), 2 usage error.
 
-A new run opens a worktree and branch, plans, builds, verifies and ends with a PR or a stop. Every exit path writes `.factory/runs/<id>/result.json`. When a run ends parked, at a checkpoint or failed, it prints `To see why: factory-s2 explain <id>`. To resume a parked or checkpointed run, give the same `--run-id`. A run that crashed or was killed before it ended may have no `run_ended` row, so `explain` can say little (see [Debug](#debug)). More: [running.md](running.md).
+A new run opens a worktree and branch, plans, builds, verifies and ends with a PR or a stop. Every exit path writes `.factory/runs/<id>/result.json`. When a run ends parked, at a checkpoint or failed, it prints `To see why: factory-s2 explain <id>`. To resume a parked or checkpointed run, give the same `--run-id`. To build again instead, give a new `--run-id`: it continues `change/<name>` from where the older run stopped, and the older run can then no longer be resumed (its folder is kept, nothing is deleted). A run that is still running is never taken over. A run that crashed or was killed before it ended may have no `run_ended` row, so `explain` can say little (see [Debug](#debug)). More: [running.md](running.md).
 
 ### `rerun`
 

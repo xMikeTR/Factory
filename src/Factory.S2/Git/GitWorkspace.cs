@@ -63,18 +63,87 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     public string IntegrationPath(string runId) => Path.Combine(RunRoot(runId), "integration");
     public string TeamPath(string runId, string teamId) => Path.Combine(RunRoot(runId), teamId);
 
+    /// A change's branch (`change/<name>`) is one branch for every run of that change, so a new run id continues it, but git allows a branch in
+    /// one worktree only. The older run's integration worktree is then detached where it stands: same commit, same files, nothing deleted or
+    /// reset, uncommitted work stays in its folder. A run that is still alive is never touched (see RunLiveness), and neither is a checkout
+    /// that is not a Factory run folder. The detached run cannot be resumed (two runs cannot both move the branch): it says so and names its successor.
     public async Task<string> EnsureIntegrationAsync(string runId, string baseBranch, CancellationToken ct)
     {
         var path = IntegrationPath(runId);
-        if (Directory.Exists(path)) return path;
+        if (Directory.Exists(path)) return await ResumeIntegrationAsync(runId, path, ct);
         await using var _ = await WorktreeGate.EnterAsync(repoPath, ct);
         if (Directory.Exists(path)) return path; // another caller made it while this one waited
         var branch = IntegrationBranch(runId);
         if (await BranchExistsAsync(branch, ct))
+        {
+            await FreeBranchAsync(runId, branch, baseBranch, ct);
             await GitAsync(repoPath, ct, "worktree", "add", path, branch);
+        }
         else
             await GitAsync(repoPath, ct, "worktree", "add", "-b", branch, path, baseBranch);
         return path;
+    }
+
+    private async Task<string> ResumeIntegrationAsync(string runId, string path, CancellationToken ct)
+    {
+        if ((await GitAsync(path, ct, check: false, "symbolic-ref", "-q", "HEAD")).Succeeded) return path;
+        var branch = IntegrationBranch(runId);
+        var successor = (await BranchHolderAsync(branch, ct)) is { } holder ? RunOfIntegration(holder) : null;
+        var loose = (await ChangedPathsAsync(path, ct)).Take(5).ToList();
+        throw new Factory.Core.FactoryRejectedException($"run {runId} cannot be resumed: a newer run took over the branch {branch}",
+        [
+            $"only one run can move {branch}, and its commits are all still on it; run {runId}'s folder {path} is kept as it was",
+            .. loose.Count > 0 ? [$"files not committed in that folder (kept there): {string.Join(", ", loose)}"] : Array.Empty<string>(),
+            successor is { } next ? $"continue with run {next}: re-run with --run-id {next}" : $"continue with the newer run (re-run it with its own --run-id), or start again with a new run id",
+        ]);
+    }
+
+    /// Makes `branch` free to check out in a new worktree: reads which worktree holds it (inside the worktree gate) and, when that is an older,
+    /// not-running Factory run, detaches it. Throws, changing nothing, when the holder is alive, is not a Factory run folder, or cannot be detached.
+    private async Task FreeBranchAsync(string runId, string branch, string baseBranch, CancellationToken ct)
+    {
+        var holder = await BranchHolderAsync(branch, ct);
+        if (holder is { } h && !Directory.Exists(h))
+        {
+            await GitAsync(repoPath, ct, "worktree", "prune"); // a run folder deleted by hand: git still lists it
+            holder = await BranchHolderAsync(branch, ct);
+        }
+        if (holder is not { } held) return;
+        var other = RunOfIntegration(held);
+        if (other is null || other == runId)
+            throw new Factory.Core.FactoryRejectedException($"cannot start run {runId}: the branch {branch} is already checked out in {held}",
+                ["that folder is not one of this run's Factory folders, so the Factory leaves it alone",
+                 $"switch that folder to another branch (for example git switch {baseBranch}), or remove it with git worktree remove, then start again"]);
+        if (RunLiveness.IsAlive(Path.Combine(stateDir, "runs", other)))
+            throw new Factory.Core.FactoryRejectedException($"cannot start run {runId}: run {other} is still running and has the branch {branch} checked out",
+                [$"wait for run {other} to finish, or stop it (Ctrl+C in its terminal), then start again with a new run id"]);
+        var detach = await GitAsync(held, ct, check: false, "checkout", "--detach");
+        if (!detach.Succeeded)
+            throw new Factory.Core.FactoryRejectedException($"cannot start run {runId}: the branch {branch} is held by the earlier run {other} and could not be released",
+                [$"git said: {detach.Tail()}", $"nothing was changed; fix or commit the work in {held}, then start again with a new run id"]);
+    }
+
+    /// The worktree that has `branch` checked out, if any.
+    private async Task<string?> BranchHolderAsync(string branch, CancellationToken ct)
+    {
+        var listed = await GitAsync(repoPath, ct, "worktree", "list", "--porcelain");
+        string? current = null;
+        foreach (var line in listed.Output.Split('\n'))
+        {
+            if (line.StartsWith("worktree ", StringComparison.Ordinal)) current = line["worktree ".Length..].TrimEnd('\r');
+            else if (current is not null && line.TrimEnd('\r') == $"branch refs/heads/{branch}") return current;
+        }
+        return null;
+    }
+
+    /// The run whose integration worktree this is, or null for any other folder.
+    private string? RunOfIntegration(string worktreePath)
+    {
+        var root = Path.GetFullPath(Path.Combine(stateDir, "worktrees")) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(worktreePath);
+        if (!full.StartsWith(root, PathComparison)) return null;
+        var run = full[root.Length..].Split(Path.DirectorySeparatorChar)[0];
+        return run.Length > 0 && string.Equals(full, IntegrationPath(run), PathComparison) ? run : null;
     }
 
     public async Task<string> EnsureTeamAsync(string runId, string teamId, CancellationToken ct)
@@ -179,25 +248,20 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
             .Distinct().ToList();
     }
 
-    /// The task's whole diff against the integration branch, committed and uncommitted, new files
-    /// included (staged as intent-to-add for git to see them, then unstaged). Factory state is left out.
+    /// The task's whole diff against where it was cut, committed and uncommitted, new files included (listed as intent-to-add
+    /// for git to see them). Factory state is left out. Read through a private index, never the worktree's own.
     public async Task<string> TaskDiffAsync(string worktree, string runId, CancellationToken ct)
     {
         var from = await TaskBaseAsync(runId, worktree, ct); // not the tip: a sibling's merged files are not this task's deletions
-        await GitAsync(worktree, ct, ["add", "-A", "-N", "--", .. Work]);
-        var r = await GitAsync(worktree, ct, ["diff", from, "--", .. Work, ":(exclude).factory"]);
-        await GitAsync(worktree, ct, "reset", "-q"); // an index entry would make RevertPathsAsync think a new file is tracked
-        return r.Output;
+        return (await DiffWithOwnIndexAsync(worktree, ct, ["diff", from, "--", .. Work, ":(exclude).factory"])).Output;
     }
 
     /// The task's files that exist now and differ from where it was cut, as (path, path at the base). A file git sees as
-    /// renamed or moved (-M) carries its old path; a new file has none. Same staging dance as TaskDiffAsync.
+    /// renamed or moved (-M) carries its old path; a new file has none. Same private index as TaskDiffAsync.
     public async Task<List<(string Path, string? From)>> TaskChangesAsync(string worktree, string runId, CancellationToken ct)
     {
         var from = await TaskBaseAsync(runId, worktree, ct);
-        await GitAsync(worktree, ct, ["add", "-A", "-N", "--", .. Work]);
-        var r = await GitAsync(worktree, ct, ["diff", "-M", "--name-status", "-z", from, "--", .. Work, ":(exclude).factory"]);
-        await GitAsync(worktree, ct, "reset", "-q");
+        var r = await DiffWithOwnIndexAsync(worktree, ct, ["diff", "-M", "--name-status", "-z", from, "--", .. Work, ":(exclude).factory"]);
         var e = r.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var changes = new List<(string, string?)>();
         for (var i = 0; i < e.Length; i++)
@@ -209,6 +273,98 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return changes;
     }
 
+    /// Runs one `git diff` that must see new files: the worktree's index is copied to a private temporary file, the new files are added
+    /// there as intent-to-add, and the diff reads that copy. Checks run side by side, so the shared index (one lock, and a reset that could
+    /// land between another call's add and diff) is never written. Because the shared index never holds an entry for a new file,
+    /// RevertPathsAsync still sees it as untracked. The copy is deleted whether the diff succeeds, fails or is cancelled.
+    private async Task<ProcessResult> DiffWithOwnIndexAsync(string worktree, CancellationToken ct, string[] diffArgs)
+    {
+        await CheckGitLinkAsync(worktree, ct);
+        var shared = Path.GetFullPath((await GitAsync(worktree, ct, "rev-parse", "--path-format=absolute", "--git-path", "index")).Output.Trim());
+        var own = Path.Combine(Path.GetTempPath(), $"factory-index-{Guid.NewGuid():N}");
+        var env = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = own };
+        Task<ProcessResult> Run(string[] args) => RunOwnIndexAsync(worktree, env, ct, args);
+        try
+        {
+            if (File.Exists(shared)) File.Copy(shared, own); // keeps git's file stamps, so unchanged files are not read again
+            else await Run(["read-tree", "HEAD"]);
+            await Run(["add", "-A", "-N", "--", .. Work]);
+            return await Run(diffArgs);
+        }
+        finally
+        {
+            foreach (var f in new[] { own, own + ".lock" }) try { File.Delete(f); } catch (IOException) { }
+        }
+    }
+
+    private async Task<ProcessResult> RunOwnIndexAsync(string worktree, IReadOnlyDictionary<string, string> env, CancellationToken ct, string[] args)
+    {
+        var r = await ProcessRunner.RunAsync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", .. WorktreeFlags, .. args], worktree, GitTimeout, env, ct);
+        if (!r.Succeeded) throw new InvalidOperationException($"git {string.Join(' ', args)} failed in {worktree}:\n{r.Tail()}");
+        return r;
+    }
+
+    /// The subject every Factory commit of frozen acceptance specs carries (AcceptanceSeed writes it).
+    public const string AcceptanceSeedSubject = "factory: seed acceptance specs for ";
+
+    /// Whether the copy of `path` in a worktree is one the Factory seeded earlier, judged from what any clone holds (git), never from .factory
+    /// or the ledger, which exist on one machine only. The file must be committed with no uncommitted change (its record too). Two kinds of
+    /// evidence, in this order. (1) The seed record committed beside it (AcceptanceSeed.RecordPath): it survives the squash merges the Factory's
+    /// own PRs go through; the committed bytes must hash to what it says, and a record that is unreadable or does not fit refuses outright.
+    /// (2) With no record (a repo built before records existed): every non-merge commit that ever touched the path has the Factory's seed subject
+    /// and touches nothing outside tests/acceptance/, and the committed bytes are exactly what one of them wrote. Git's own view is used, not
+    /// the file in the folder, so a CRLF checkout of an untouched file is untouched. Anything less is `WhyNot`, in plain words.
+    /// `Unchanged`: the committed copy already equals `frozenHash`.
+    public async Task<(bool Unchanged, string? WhyNot)> SeededCopyAsync(string worktree, string path, string frozenHash, CancellationToken ct)
+    {
+        var spec = $":(literal){path}";
+        var record = AcceptanceSeed.RecordPath(path);
+        if (!(await GitAsync(worktree, ct, check: false, "ls-files", "--error-unmatch", "--", spec)).Succeeded)
+            return (false, "it is in the folder but not committed, so nothing shows the Factory wrote it");
+        if ((await GitAsync(worktree, ct, "status", "--porcelain=v1", "--", spec, $":(literal){record}")).Output.Trim().Length > 0)
+            return (false, "it (or its seed record) has changes that are not committed (changed after the Factory wrote it, or not written by it)");
+        var head = await GitAsync(worktree, ct, check: false, "show", $"HEAD:{path}");
+        if (head.Succeeded && Factory.Harness.Registry.DesigncHandoverReader.Hash16(head.Output) == frozenHash) return (true, null);
+
+        // The seed record committed with the file survives a squash merge, which drops the seed commit; when there is one it alone decides (a
+        // record that does not fit is a refusal, never a reason to fall back to history).
+        var written = await GitAsync(worktree, ct, check: false, "show", $"HEAD:{record}");
+        if (written.Succeeded)
+        {
+            if (AcceptanceSeed.ParseRecord(written.Output, path) is not { } recorded)
+                return (false, $"its seed record {record} cannot be read, so nothing shows what the Factory wrote");
+            return head.Succeeded && Factory.Harness.Registry.DesigncHandoverReader.Hash16(head.Output) == recorded ? (false, null)
+                : (false, $"it differs from what the Factory recorded writing ({record}), so it was changed after the Factory wrote it");
+        }
+
+        var headBlob = (await GitAsync(worktree, ct, "rev-parse", $"HEAD:{path}")).Output.Trim();
+        var log = await GitAsync(worktree, ct, "log", "--full-history", "--no-merges", "--format=%H%x09%s", "--", spec);
+        var commits = log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Split('\t', 2)).Where(c => c.Length == 2).Select(c => (Sha: c[0], Subject: c[1].Trim())).ToList();
+        var seeds = new List<string>();
+        string? foreign = null, mixed = null;
+        foreach (var c in commits)
+        {
+            if (!c.Subject.StartsWith(AcceptanceSeedSubject, StringComparison.Ordinal) || c.Subject.Length == AcceptanceSeedSubject.Length) { foreign ??= $"{c.Sha[..7]} \"{c.Subject}\""; continue; }
+            var files = (await GitAsync(worktree, ct, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "-z", c.Sha)).Output
+                .Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (files.Any(f => !f.StartsWith("tests/acceptance/", StringComparison.Ordinal))) { mixed ??= c.Sha[..7]; continue; }
+            var blob = await GitAsync(worktree, ct, check: false, "rev-parse", $"{c.Sha}:{path}");
+            if (blob.Succeeded) seeds.Add(blob.Output.Trim());
+        }
+        if (seeds.Count == 0 && foreign is not null && mixed is null)
+            return (false, $"the Factory did not write it (the commit that added it is {foreign}, not a Factory seed commit)");
+        if (foreign is not null) return (false, $"the Factory wrote an earlier version, but it was changed after: {foreign}");
+        if (mixed is not null) return (false, $"commit {mixed} has the Factory's message but also changed other files, so it is not clearly the Factory's");
+        if (!seeds.Contains(headBlob)) return (false, "no Factory commit holds exactly these contents, so it was changed after the Factory wrote it");
+        return (false, null);
+    }
+
+    /// Whether a path is committed and has no uncommitted change.
+    public async Task<bool> IsCommittedCleanAsync(string worktree, string path, CancellationToken ct) =>
+        (await GitAsync(worktree, ct, check: false, "ls-files", "--error-unmatch", "--", $":(literal){path}")).Succeeded
+        && (await GitAsync(worktree, ct, "status", "--porcelain=v1", "--", $":(literal){path}")).Output.Trim().Length == 0;
+
     /// The (path, hash) of every file under tests/acceptance on the commit this run's integration branch was cut from: where it
     /// leaves `baseBranch`, which stays put however far the base branch moves later (a feature merged since is not on it). Empty when
     /// there is no such commit. Read from git objects, not a worktree, so it is the same on a resumed run.
@@ -219,7 +375,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         var listed = await RawGitAsync(repoPath, ct, check: false, "ls-tree", "-r", "--name-only", "-z", sha, "--", "tests/acceptance/");
         var files = new List<(string, string)>();
         if (listed.ExitCode != 0) return files;
-        foreach (var path in listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var path in listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(p => !Factory.Harness.Registry.AcceptanceFiles.IsRecord(p)))
         {
             var blob = await RawGitAsync(repoPath, ct, check: false, "show", $"{sha}:{path}");
             if (blob.ExitCode == 0) files.Add((path, Factory.Harness.Registry.DesigncHandoverReader.Hash16(blob.Output)));
