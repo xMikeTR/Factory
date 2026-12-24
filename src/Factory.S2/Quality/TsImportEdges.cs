@@ -35,7 +35,9 @@ public static class TsImportEdges
             {
                 var resolved = d.GetProperty("resolved").GetString()!;
                 if (d.GetProperty("coreModule").GetBoolean() || d.GetProperty("couldNotResolve").GetBoolean()
-                    || resolved.StartsWith("node_modules/") || resolved.Contains("/node_modules/")) continue;
+                    || resolved.StartsWith("node_modules/") || resolved.Contains("/node_modules/")
+                    // The Factory's generated page machine is not the agent's code: an import of it is not coupling.
+                    || UiMachineFile.isGenerated(resolved) || UiMachineFile.isGenerated(source)) continue;
                 edges.Add(new CodeEdge(source, resolved));
             }
         }

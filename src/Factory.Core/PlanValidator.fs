@@ -97,7 +97,7 @@ module PlanError =
         | WriteElementWithoutCode(t, p, es) ->
             let names = String.Join(", ", es |> List.map (fun e -> $"'{e.Value}'"))
             $"Task {t.Value} writes '{p.Value}', but its element {names} has no code area (own or inherited from its container), so no path is inside it. Narrowing the path cannot fix this; give the element or its container d.code in designc."
-        | ProtectedWrite(t, p) -> $"Task {t.Value} writes '{p.Value}', which overlaps a protected path. Tasks may not change the registry, CI, or verify scripts."
+        | ProtectedWrite(t, p) -> $"Task {t.Value} writes '{p.Value}', which overlaps a protected path. Tasks may not change the registry, CI, verify scripts, or a generated machine file (`*.machine.g.ts`)."
         | UnknownDecision(t, d) -> $"Task {t.Value} covers decision {d.Value}, which is not bound in this package."
         | CoverWithoutBinding(t, d) -> $"Task {t.Value} covers {d.Value} but touches none of the elements that decision binds."
         | UncoveredDecision d -> $"No task covers bound decision {d.Value}. Every bound decision needs at least one task whose verify proves it."
@@ -304,11 +304,15 @@ module PlanValidator =
               match Map.tryFind e elements with
               | None -> UnknownElement(t.Id, e)
               | Some el -> if not el.InScope then OutOfScopeElement(t.Id, e)
+          // The generated machine glob matches a file in any folder, so it would overlap every write glob: a write is refused when it names such a file.
+          let overlapsProtected (w: PathPattern) =
+              PathPattern.isMachineFile w.Value
+              || handover.ProtectedPaths |> List.exists (fun p -> p.Value <> PathPattern.machineGlob && PathPattern.mayOverlap p w)
           for w in t.Writes do
-              if handover.ProtectedPaths |> List.exists (PathPattern.mayOverlap w) then ProtectedWrite(t.Id, w)
+              if overlapsProtected w then ProtectedWrite(t.Id, w)
               elif not (codeAreas |> List.exists (PathPattern.isWithin w)) then writeOutside w
           for tw in t.TestWrites do
-              if handover.ProtectedPaths |> List.exists (PathPattern.mayOverlap tw) then ProtectedWrite(t.Id, tw)
+              if overlapsProtected tw then ProtectedWrite(t.Id, tw)
               elif not (codeAreas |> List.exists (PathPattern.isWithin tw)) then TestWriteOutsideElement(t.Id, tw)
               for w in t.Writes do
                   if PathPattern.mayOverlap w tw then TestWritesOverlapWrites(t.Id, w, tw)

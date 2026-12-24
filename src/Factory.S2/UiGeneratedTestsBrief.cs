@@ -51,4 +51,16 @@ public static partial class UiGeneratedTestsBrief
             + "Never add one for something listed here: it only stops the merge until a person answers it.\n"
             + sb;
     }
+
+    /// What the planner is told about the generated state-machine files. Null when no screen has one, so the brief stays as it was.
+    public static string? MachineFileSection(Handover handover)
+    {
+        var files = handover.Ui.Where(s => s.MachineFile is not null).Select(s => (s.Screen, File: s.MachineFile!.Value)).ToList();
+        if (files.Count == 0) return null;
+        return "## Generated state machines (written by the Factory before any task starts)\n"
+            + "These files hold the approved state machine of a page. They exist already: no task creates, edits, renames or deletes them, so never put one in a task's `writes` or `testWrites`. "
+            + "The page imports `machine` from its file (a task that writes the page can read the file); no task writes a state machine of its own.\n"
+            + string.Join("\n", files.Select(f => $"- Screen `{f.Screen}`: `{f.File}`"))
+            + "\n";
+    }
 }

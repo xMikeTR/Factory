@@ -28,6 +28,7 @@
     <Compile Include="UiSpecTests.fs" />
     <Compile Include="UiPopupCheckTests.fs" />
     <Compile Include="PageRulesTests.fs" />
+    <Compile Include="UiMachineFileTests.fs" />
     <Compile Include="UiRoutesTests.fs" />
     <Compile Include="UiRouteCompleteTests.fs" />
     <Compile Include="UiFeedbackTests.fs" />

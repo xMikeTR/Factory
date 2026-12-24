@@ -134,7 +134,10 @@ type UiScreen =
       Overlays: string list
       /// Copies of the pack manifests that provide modal behaviour for this popup (`ui.json` `modal.components`, designc docs/ui-state-graph.md);
       /// empty when the popup is not modal, when only a template provides it, or for a handover frozen before designc wrote the field.
-      ModalComponents: UiText list }
+      ModalComponents: UiText list
+      /// Repo path of the machine file the Factory generates for this page (`UiMachineFile`), when the run decided to give it one. Not part of the
+      /// frozen handover: read from the run's own decision (`ui-machine.json`) when the handover is loaded, so None for any handover read without it.
+      MachineFile: string option }
 
 /// Screens that are new-style overlays are rendered by their host page (as components, in its file or in files beside it), never as pages of their own.
 [<RequireQualifiedAccess>]

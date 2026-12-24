@@ -26,7 +26,7 @@ public sealed class UiPopupTaskCheckTests : IDisposable
     private static UiScreen Screen(string name, string component, string file, string spec, string[] overlays, string[] modal, params string[] manifests) =>
         new(name, component, file, Text(spec), Text(""), Core.ToList(manifests.Select(Text)), Core.ToList<Tuple<string, string>>([]), Microsoft.FSharp.Core.FSharpOption<string>.None,
             Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList(overlays),
-            Core.ToList(modal.Select(Text)));
+            Core.ToList(modal.Select(Text)), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     private async Task<Handover> HandoverAsync(params string[] modal)
     {

@@ -133,6 +133,7 @@ module Json =
           Machine = (match o.["machine"] with null -> None | m -> Some(m.ToJsonString()))
           Overlays = (match o.["overlays"] with null -> [] | _ -> strs p o "overlays")
           ModalComponents = (match o.["modalComponents"] with null -> [] | _ -> collect (arr p o "modalComponents") decodeUiText)
+          MachineFile = None
           Paths =
             (match o.["paths"] with
              | null -> []

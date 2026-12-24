@@ -48,6 +48,7 @@ public sealed class UiOverlayPathDockerTests : IDisposable
         var integration = await git.EnsureIntegrationAsync("r1", "main", default);
         await UiContractSeed.SeedAsync(git, "r1", integration, handover, runDir, default);
         Assert.True(File.Exists(Path.Combine(integration, "ui-contract", "tests", "bordereaux.paths.page.test.tsx")));
+        Assert.True(File.Exists(Path.Combine(integration, "src", "bordereaux.machine.g.ts"))); // seeded beside the page, from the approved machine
         var fixtures = Path.Combine(UiPreviewFixture.FixtureRoot);
         File.Copy(Path.Combine(fixtures, page, "BordereauxList.tsx"), Path.Combine(integration, "src", "BordereauxList.tsx"), overwrite: true);
         File.Copy(Path.Combine(fixtures, "overlay-machine.json"), Path.Combine(integration, "overlay-machine.json"), overwrite: true);
@@ -65,6 +66,16 @@ public sealed class UiOverlayPathDockerTests : IDisposable
     {
         if (!Docker) return;
         var report = await RunAsync("OverlayGood");
+
+        Assert.Empty(UiReport.pathFailures("bordereaux", report));
+        Assert.Equal(12, UiReport.pathExecuted("bordereaux", report));
+    }
+
+    [Fact]
+    public async Task A_page_that_imports_the_machine_file_the_Factory_generated_passes_every_generated_test()
+    {
+        if (!Docker) return;
+        var report = await RunAsync("OverlayGenerated");
 
         Assert.Empty(UiReport.pathFailures("bordereaux", report));
         Assert.Equal(12, UiReport.pathExecuted("bordereaux", report));

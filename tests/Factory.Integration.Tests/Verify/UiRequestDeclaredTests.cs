@@ -3,6 +3,7 @@ using Factory.Core;
 using Factory.Harness;
 using Factory.Integration.Tests.Support;
 using Factory.S2;
+using Microsoft.FSharp.Core;
 using Xunit;
 
 namespace Factory.Integration.Tests.Verify;
@@ -97,9 +98,9 @@ public sealed class UiRequestDeclaredTests : IDisposable
     {
         var (h0, page) = await HandoverAsync(Scenario("bordereaux-pop", "POST", "/orders/tags"));
         var pop = new UiScreen("bordereaux-pop", page.Component, page.File, new UiText("ui-contract/specs/bordereaux-pop.json", "x", "{\"data\":{\"tags\":{\"source\":\"GET /api/tags\"}}}"),
-            page.Template, page.Components, page.Previews, page.Holdout, page.HoldoutCases, page.Planned, page.Machine, page.Paths, Core.ToList<string>([]), Core.ToList<UiText>([]));
+            page.Template, page.Components, page.Previews, page.Holdout, page.HoldoutCases, page.Planned, page.Machine, page.Paths, Core.ToList<string>([]), Core.ToList<UiText>([]), FSharpOption<string>.None);
         var host = new UiScreen(page.Screen, page.Component, page.File, page.Spec, page.Template, page.Components, page.Previews, page.Holdout, page.HoldoutCases,
-            page.Planned, page.Machine, page.Paths, Core.ToList(["bordereaux-pop"]), Core.ToList<UiText>([]));
+            page.Planned, page.Machine, page.Paths, Core.ToList(["bordereaux-pop"]), Core.ToList<UiText>([]), FSharpOption<string>.None);
         var h = h0.WithUi(Core.ToList([host, pop]));
         var declared = UiRequestCheck.Declared(h, host);
         Assert.Contains("POST /orders/tags", declared);

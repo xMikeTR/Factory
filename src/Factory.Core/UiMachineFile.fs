@@ -1,0 +1,285 @@
+namespace Factory.Core
+
+open System
+open System.Security.Cryptography
+open System.Text
+open System.Text.Json
+open System.Text.Json.Nodes
+open System.Text.RegularExpressions
+
+/// The state machine of a page screen as a file the Factory writes (`<screen>.machine.g.ts`, beside the page), so the page imports the approved
+/// machine instead of retyping it and nothing has to check a copy. Three parts: the file itself (`generate`, a pure function of the screen),
+/// the decision whether a run gives its screens one (`decide`, from the base branch), and the static check that a page uses it (`check`).
+[<RequireQualifiedAccess>]
+module UiMachineFile =
+
+    let suffix = ".machine.g.ts"
+
+    /// True for any path whose last segment ends `.machine.g.ts`, in any folder, whatever the case.
+    let isGenerated (path: string) = PathPattern.isMachineFile path
+
+    let private safeName (s: string) = Regex.Replace(s, @"[^A-Za-z0-9._-]", "_")
+
+    /// Beside the page file, named for the screen.
+    let pathOf (screen: UiScreen) : string =
+        let file = screen.File.Replace('\\', '/')
+        let dir = match file.LastIndexOf '/' with -1 -> "" | i -> file.Substring(0, i + 1)
+        dir + safeName screen.Screen + suffix
+
+    /// What the file's exports are called, for the brief.
+    let exports = [ "machine"; "unsavedStates"; "errorText"; "openFrom" ]
+
+    let private sha (text: string) = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes text)).ToLowerInvariant().Substring(0, 16)
+
+    // JSON text is a TypeScript literal. The default encoder writes every non-ASCII character, quote, `<`, `&` and backtick as `\uXXXX`.
+    let private literal (n: JsonNode) = n.ToJsonString(JsonSerializerOptions(WriteIndented = true))
+
+    let private obj (n: JsonNode | null) = match n with :? JsonObject as o -> Some o | _ -> None
+
+    let private entries (n: JsonNode | null) =
+        match n with
+        | :? JsonObject as o -> o |> Seq.map (fun kv -> kv.Key, kv.Value) |> List.ofSeq
+        | _ -> []
+
+    // The states of the page (the `page` region of a combined machine, or the machine's own states) and the overlay region's `closed` state.
+    let private regions (root: JsonObject) =
+        let isParallel = match root["type"] with :? JsonValue as v -> (try v.GetValue<string>() = "parallel" with _ -> false) | _ -> false
+        let states = obj root["states"]
+        match states with
+        | Some st when isParallel && not (isNull st["page"]) ->
+            let page = match st["page"] with :? JsonObject as p -> entries p["states"] | _ -> []
+            let closed = match st["overlay"] with :? JsonObject as o -> (match o["states"] with :? JsonObject as s -> s["closed"] | _ -> null) | _ -> null
+            page, closed
+        | Some st -> entries st, null
+        | None -> [], null
+
+    let private metaOf (st: JsonNode | null) = match st with :? JsonObject as o -> o["meta"] | _ -> null
+
+    let private isTrue (n: JsonNode | null) = match n with :? JsonValue as v -> (try v.GetValue<bool>() with _ -> false) | _ -> false
+
+    let private text (n: JsonNode | null) = match n with :? JsonValue as v -> (try v.GetValue<string>() with _ -> null) | _ -> null
+
+    let private tsString (s: string) = literal (JsonValue.Create s)
+
+    /// The file for a page screen: None for a screen without a machine. Same screen, same bytes.
+    let generate (screen: UiScreen) : (string * string) option =
+        match screen.Machine with
+        | None -> None
+        | Some m ->
+            let dismissed = UiBrief.withDismiss m
+            match (try JsonNode.Parse dismissed with :? JsonException -> null) with
+            | :? JsonObject as root ->
+                let page, closed = regions root
+                let unsaved = page |> List.filter (fun (_, st) -> isTrue (match metaOf st with :? JsonObject as mo -> mo["unsaved"] | _ -> null)) |> List.map fst
+                let errors =
+                    page |> List.choose (fun (name, st) ->
+                        match metaOf st with
+                        | :? JsonObject as mo when not (isNull (text mo["error"])) -> Some(name, text mo["error"])
+                        | _ -> None)
+                let openFrom =
+                    match metaOf closed with
+                    | :? JsonObject as mo ->
+                        entries mo["events"] |> List.choose (fun (ev, def) ->
+                            match def with
+                            | :? JsonObject as d ->
+                                match d["from"] with
+                                | :? JsonArray as a -> Some(ev, a |> Seq.choose (fun x -> Option.ofObj (text x)) |> List.ofSeq)
+                                | _ -> None
+                            | _ -> None)
+                    | _ -> []
+                let header = Regex.Replace(screen.Screen, @"[^\x20-\x7E]|""", "?")
+                let sb = StringBuilder()
+                let line (s: string) = sb.Append(s).Append('\n') |> ignore
+                line $"// Generated by the Factory from the approved design (screen \"{header}\", machine sha256 {sha m}). Do not edit."
+                line "/* eslint-disable */"
+                line "import { createMachine } from \"xstate\";"
+                line ""
+                line "/** The approved machine of the page (and its overlays). Import it; never copy or edit it. */"
+                line "// prettier-ignore"
+                line $"export const machine = createMachine({literal root});"
+                line ""
+                line "/** Page states that hold unsaved changes (`meta.unsaved`): warn before leaving the page in these, in no other. */"
+                line "// prettier-ignore"
+                line $"export const unsavedStates: readonly string[] = {literal (JsonArray(unsaved |> List.map (fun s -> JsonValue.Create s :> JsonNode) |> Array.ofList))};"
+                line ""
+                line "/** The text a page state shows as its error (`meta.error`), by page state. */"
+                line "// prettier-ignore"
+                if errors.IsEmpty then line "export const errorText: Readonly<Record<string, string>> = {};"
+                else
+                    line "export const errorText: Readonly<Record<string, string>> = {"
+                    for (name, e) in errors do line $"  {tsString name}: {tsString e},"
+                    line "};"
+                line ""
+                line "/** The page states each overlay-opening event may open from (`meta.events[..].from`); an event not listed here opens from any page state. */"
+                line "// prettier-ignore"
+                if openFrom.IsEmpty then line "export const openFrom: Readonly<Record<string, readonly string[]>> = {};"
+                else
+                    line "export const openFrom: Readonly<Record<string, readonly string[]>> = {"
+                    for (ev, froms) in openFrom do
+                        line $"  {tsString ev}: {literal (JsonArray(froms |> List.map (fun s -> JsonValue.Create s :> JsonNode) |> Array.ofList))},"
+                    line "};"
+                Some(pathOf screen, sb.ToString())
+            | _ -> None
+
+    // ---- reading TypeScript well enough to find a machine ----
+
+    /// The code with comments blanked, and with the inside of strings blanked too unless `keepStrings`. Line breaks stay, so line numbers hold.
+    let strip (keepStrings: bool) (code: string) : string =
+        let sb = StringBuilder(code.Length)
+        let n = code.Length
+        let mutable i = 0
+        while i < n do
+            let c = code[i]
+            if c = '/' && i + 1 < n && code[i + 1] = '/' then
+                while i < n && code[i] <> '\n' do (sb.Append ' ' |> ignore; i <- i + 1)
+            elif c = '/' && i + 1 < n && code[i + 1] = '*' then
+                sb.Append "  " |> ignore
+                i <- i + 2
+                while i < n && not (code[i] = '*' && i + 1 < n && code[i + 1] = '/') do
+                    sb.Append(if code[i] = '\n' then '\n' else ' ') |> ignore
+                    i <- i + 1
+                if i < n then (sb.Append "  " |> ignore; i <- i + 2)
+            elif c = '"' || c = ''' || c = '`' then
+                sb.Append c |> ignore
+                i <- i + 1
+                let mutable closed = false
+                while i < n && not closed do
+                    let d = code[i]
+                    if d = '\\' && i + 1 < n then
+                        sb.Append(if keepStrings then string d + string code[i + 1] else "  ") |> ignore
+                        i <- i + 2
+                    elif d = c then (sb.Append d |> ignore; i <- i + 1; closed <- true)
+                    elif d = '\n' && c <> '`' then closed <- true // an apostrophe in JSX text ends at the line, not at the next quote
+                    else
+                        sb.Append(if keepStrings || d = '\n' then d else ' ') |> ignore
+                        i <- i + 1
+            else
+                sb.Append c |> ignore
+                i <- i + 1
+        sb.ToString()
+
+    let private xstateImport = Regex(@"\bfrom\s*[""']xstate[""']|\brequire\s*\(\s*[""']xstate[""']\s*\)|\bimport\s*[""']xstate[""']", RegexOptions.Compiled)
+    let private builds = Regex(@"\bcreateMachine\s*[(<]|\.\s*createMachine\s*[(<]", RegexOptions.Compiled)
+    let private alias = Regex(@"\b(?:createMachine|setup)\s+as\s+([A-Za-z_$][\w$]*)", RegexOptions.Compiled)
+
+    /// The 1-based line of the first place a file builds its own XState machine (`createMachine(`, `setup(..).createMachine(`, or an alias of
+    /// either), judged on code only: comments and strings are ignored. The generated file itself is never one.
+    let buildsMachine (path: string) (code: string) : int option =
+        if isGenerated path then None
+        else
+            let withStrings = strip true code
+            if not (xstateImport.IsMatch withStrings) then None
+            else
+                let bare = strip false code
+                let names = [ for m in alias.Matches withStrings -> m.Groups[1].Value ]
+                let hits =
+                    [ yield! (builds.Matches bare |> Seq.map (fun m -> m.Index))
+                      for a in names do
+                          for m in Regex.Matches(bare, @"(?<![\w$.])" + Regex.Escape a + @"\s*[(<]") -> m.Index ]
+                match hits with
+                | [] -> None
+                | _ -> Some(1 + (bare.Substring(0, List.min hits) |> Seq.filter ((=) '\n') |> Seq.length))
+
+    // ---- the files a page reaches ----
+
+    /// The page and every local file it reaches through its imports (the files that are there; `read` gives a repo-relative path's text), and
+    /// the repo paths its imports resolve to, read or not.
+    let private walk (read: string -> string option) (pageFile: string) (pageCode: string) : (string * string) list * Set<string> =
+        let page = pageFile.Replace('\\', '/')
+        let seen = System.Collections.Generic.HashSet<string>([ page ])
+        let files = ResizeArray<string * string>([ page, pageCode ])
+        let targets = System.Collections.Generic.HashSet<string>()
+        let rec visit (file: string) (code: string) =
+            for m in Regex.Matches(strip true code, """(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']""") do
+                let spec = m.Groups[1].Value
+                if spec.StartsWith "." then
+                    match UiPageIds.joinRel file spec with
+                    | Some b ->
+                        let cands = UiPageIds.candidates b
+                        for c in cands do targets.Add c |> ignore
+                        match cands |> List.tryPick (fun c -> read c |> Option.map (fun t -> c, t)) with
+                        | Some(path, text) when seen.Add path && seen.Count <= 200 ->
+                            files.Add(path, text)
+                            if not (isGenerated path) then visit path text
+                        | _ -> ()
+                    | None -> ()
+        visit page pageCode
+        List.ofSeq files, Set.ofSeq targets
+
+    /// The local files that build their own machine, in reach order: (file, line).
+    let ownMachines (read: string -> string option) (pageFile: string) (pageCode: string) : (string * int) list =
+        let files, _ = walk read pageFile pageCode
+        files |> List.choose (fun (f, t) -> buildsMachine f t |> Option.map (fun l -> f, l))
+
+    /// A finding of the page check: rule name, detail, the file it is in (None for the page file) and the line.
+    type Finding = { Rule: string; Detail: string; File: string; Line: int option }
+
+    let importRule = "machine-import"
+    let ownRule = "own-machine"
+
+    /// A page that was given `machineFile` must import it (directly or through a local file it reaches), and no file it reaches may build another machine.
+    let check (read: string -> string option) (pageFile: string) (machineFile: string) (pageCode: string) : Finding list =
+        let files, targets = walk read pageFile pageCode
+        let page = pageFile.Replace('\\', '/')
+        let name = machineFile.Substring(machineFile.LastIndexOf '/' + 1)
+        let stem = name.Substring(0, name.Length - 3) // without .ts
+        let imports = targets.Contains machineFile
+        let own = files |> List.choose (fun (f, t) -> buildsMachine f t |> Option.map (fun l -> f, l))
+        let delete = if own.IsEmpty then "" else " and delete the machine the page builds itself"
+        [ if not imports then
+              yield { Rule = importRule; File = page; Line = None
+                      Detail = $"the page does not import its generated machine. Import `machine` from \"./{stem}\" (file `{machineFile}`, written by the Factory from the approved design)"
+                               + $"{delete}: `useMachine(machine)`. Do not copy the machine into the page and do not edit or write `{name}`." }
+          for (f, l) in own do
+              yield { Rule = ownRule; File = f; Line = Some l
+                      Detail = $"this file builds its own XState machine (`createMachine`). Delete it and use `machine` from `{machineFile}` (import it, `useMachine(machine)`); the generated file is the only machine of this page, and agents do not write their own. Keep other state in the component or in a plain hook." } ]
+
+    // ---- deciding, once, from the base branch ----
+
+    /// One page screen's decision: the path of the generated file, or None with the reason it is skipped.
+    type Decision = { Screen: string; File: string option; Reason: string }
+
+    let private depends (packageJson: string) =
+        try
+            use d = JsonDocument.Parse packageJson
+            let has name =
+                [ "dependencies"; "devDependencies"; "peerDependencies" ]
+                |> List.exists (fun k ->
+                    match d.RootElement.TryGetProperty k with
+                    | true, v when v.ValueKind = JsonValueKind.Object -> (match v.TryGetProperty(name: string) with | true, _ -> true | _ -> false)
+                    | _ -> false)
+            has "xstate", has "@xstate/react"
+        with :? JsonException | :? InvalidOperationException -> false, false
+
+    /// Which page screens with a machine get a file, judged on the base branch (`read`: a repo-relative path's text there).
+    /// Skipped, and left exactly as before: no `xstate` and `@xstate/react` in the repo's package.json; or a page already on the base that
+    /// (or a local file it imports) builds its own machine and does not use a generated one.
+    let decide (read: string -> string option) (screens: UiScreen list) : Decision list =
+        let pages = UiOverlay.pages screens |> List.filter (fun s -> s.Machine.IsSome)
+        let hasX, hasR =
+            match read "package.json" with
+            | Some p -> depends p
+            | None -> false, false
+        pages |> List.map (fun s ->
+            let skip why = { Screen = s.Screen; File = None; Reason = why }
+            if not hasX || not hasR then
+                let missing = String.Join(" or ", [ (if hasX then None else Some "xstate"); (if hasR then None else Some "@xstate/react") ] |> List.choose id)
+                skip $"package.json has no {missing}"
+            else
+                match read s.File with
+                | Some code ->
+                    let usesGenerated = walk read s.File code |> fst |> List.exists (fun (f, _) -> isGenerated f)
+                    match ownMachines read s.File code with
+                    | (f, _) :: _ when not usesGenerated -> skip $"the page on the base branch builds its own machine ({f})"
+                    | _ -> { Screen = s.Screen; File = Some(pathOf s); Reason = "generated" }
+                | None -> { Screen = s.Screen; File = Some(pathOf s); Reason = "generated" })
+
+    /// The handover with each decided screen's machine file set (screen, path); a screen not listed keeps None.
+    let hydrate (files: (string * string) list) (handover: Handover) : Handover =
+        if files.IsEmpty then handover
+        else
+            { handover with
+                Ui = handover.Ui |> List.map (fun s ->
+                        match files |> List.tryFind (fun (name, _) -> name = s.Screen) with
+                        | Some(_, f) -> { s with MachineFile = Some f }
+                        | None -> s) }

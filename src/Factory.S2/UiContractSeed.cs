@@ -3,6 +3,7 @@ using Factory.Core;
 using Factory.Harness.Registry;
 using Factory.S2.Git;
 using Microsoft.FSharp.Collections;
+using Microsoft.FSharp.Core;
 
 namespace Factory.S2;
 
@@ -12,10 +13,54 @@ namespace Factory.S2;
 public static class UiContractSeed
 {
     private const string BaselineFile = "ui-baseline.json";
+    private const string MachineDecisionFile = "ui-machine.json";
 
-    public static async Task SeedAsync(GitWorkspace git, string runId, string integration, Handover handover, string runDir, CancellationToken ct)
+    /// Which page screens got a generated machine file (`File`), or were skipped and why (`Reason`).
+    public sealed record MachineDecision(string Screen, string? File, string Reason);
+
+    /// The run's decision about generated machine files (`UiMachineFile`), made once and kept in the run folder: read from `checkout`, the repo
+    /// as the base branch has it, the first time it is asked (the planner's brief, or the seed), and the same afterwards, so a resume never
+    /// decides again. Empty when no page has a machine.
+    public static IReadOnlyList<MachineDecision> DecideMachines(Handover handover, string runDir, string checkout)
     {
-        if (handover.Ui.IsEmpty || File.Exists(Path.Combine(runDir, BaselineFile))) return;
+        var path = Path.Combine(runDir, MachineDecisionFile);
+        if (File.Exists(path)) return JsonSerializer.Deserialize<List<MachineDecision>>(File.ReadAllText(path))!;
+        FSharpOption<string> Read(string rel)
+        {
+            var full = Path.GetFullPath(Path.Combine(checkout, rel));
+            return full.StartsWith(Path.GetFullPath(checkout) + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(full)
+                ? FSharpOption<string>.Some(File.ReadAllText(full)) : FSharpOption<string>.None;
+        }
+        var made = UiMachineFile.decide(FuncConvert.FromFunc<string, FSharpOption<string>>(Read), handover.Ui)
+            .Select(d => new MachineDecision(d.Screen, d.File is { } f ? f.Value : null, d.Reason)).ToList();
+        if (made.Count == 0) return made;
+        Directory.CreateDirectory(runDir);
+        File.WriteAllText(path, JsonSerializer.Serialize(made));
+        return made;
+    }
+
+    /// The decision as the run kept it; empty for a run that made none (an older run, or no page with a machine).
+    private static List<MachineDecision> KeptDecisions(string runDir)
+    {
+        var path = Path.Combine(runDir, MachineDecisionFile);
+        return File.Exists(path) ? JsonSerializer.Deserialize<List<MachineDecision>>(File.ReadAllText(path))! : [];
+    }
+
+    /// The handover with each screen's machine file set from the run's kept decision.
+    public static Handover WithMachineFiles(Handover handover, string runDir)
+    {
+        var files = KeptDecisions(runDir).Where(d => d.File is not null).Select(d => Tuple.Create(d.Screen, d.File!)).ToList();
+        return files.Count == 0 ? handover : UiMachineFile.hydrate(ListModule.OfSeq(files), handover);
+    }
+
+    private static IEnumerable<string> MachineFiles(string runDir) => KeptDecisions(runDir).Where(d => d.File is not null).Select(d => d.File!);
+
+    /// Seeds once per run; returns the machine-file decisions it applied (empty when it did nothing).
+    public static async Task<IReadOnlyList<MachineDecision>> SeedAsync(GitWorkspace git, string runId, string integration, Handover handover, string runDir, CancellationToken ct)
+    {
+        if (handover.Ui.IsEmpty || File.Exists(Path.Combine(runDir, BaselineFile))) return [];
+        var decisions = DecideMachines(handover, runDir, integration);
+        handover = WithMachineFiles(handover, runDir);
         var contract = Path.Combine(integration, "ui-contract");
         var written = new List<string>();
         async Task Put(string rel, string text)
@@ -36,6 +81,10 @@ public static class UiContractSeed
             await Put($"ui-contract/templates/{Path.GetFileName(screen.Template.Path)}", screen.Template.Text);
             // The generated page and path tests: one source for what is seeded and what the planner's brief says is already tested (UiGeneratedTestsBrief).
             foreach (var (rel, text) in GeneratedTests(handover, screen, overlayScreens)) await Put(rel, text);
+
+            // The page's state machine, generated from the approved design; seeded in the same commit and held in the baseline like the tests.
+            if (screen.MachineFile is not null && UiMachineFile.generate(screen) is { Value: var gen })
+                await Put(gen.Item1, gen.Item2);
 
             // designc's scenario test for this screen, as written: the Factory never regenerates it, and it sits in the drift baseline with the page test.
             foreach (var sc in handover.ScenarioTests.Where(t => t.Screen == screen.Screen)) await Put(sc.Test.Path, sc.Test.Text);
@@ -59,8 +108,9 @@ public static class UiContractSeed
         await git.CommitPathsAsync(integration, [.. written.Where(w => !w.StartsWith("ui-contract/previews/")), .. folders],
             $"factory: seed ui contract for {runId}", ct);
 
-        var baseline = Hashes(integration);
+        var baseline = Hashes(integration, MachineFiles(runDir));
         await File.WriteAllTextAsync(Path.Combine(runDir, BaselineFile), JsonSerializer.Serialize(baseline), ct);
+        return decisions;
     }
 
     /// The page test and the path test the Factory generates for one screen, as (repo-relative path, text). Pure: seeding writes them and the
@@ -85,7 +135,8 @@ public static class UiContractSeed
     }
 
     /// Repo-relative path to sha256 of every file the check relies on.
-    public static SortedDictionary<string, string> Hashes(string integration)
+    /// `machineFiles`: the generated machine files this run seeded (repo-relative); only these, never an app's other `*.g.ts` files.
+    public static SortedDictionary<string, string> Hashes(string integration, IEnumerable<string>? machineFiles = null)
     {
         var map = new SortedDictionary<string, string>(StringComparer.Ordinal);
         void Add(string full) => map[Path.GetRelativePath(integration, full).Replace('\\', '/')] =
@@ -96,6 +147,8 @@ public static class UiContractSeed
             if (Directory.Exists(d)) foreach (var f in Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)) Add(f);
         }
         foreach (var f in Directory.EnumerateFiles(integration, "vitest.config.*", SearchOption.TopDirectoryOnly)) Add(f);
+        foreach (var rel in machineFiles ?? [])
+            if (File.Exists(Path.Combine(integration, rel))) Add(Path.Combine(integration, rel));
         // The app's own registry and theme setup decide what a render looks like: a change during a run is drift.
         var top = Path.Combine(integration, "ui-contract");
         if (Directory.Exists(top))
@@ -110,7 +163,7 @@ public static class UiContractSeed
         var path = Path.Combine(runDir, BaselineFile);
         if (!File.Exists(path)) return [];
         var baseline = JsonSerializer.Deserialize<Dictionary<string, string>>(await File.ReadAllTextAsync(path, ct))!;
-        var now = Hashes(integration);
+        var now = Hashes(integration, MachineFiles(runDir));
         return [.. baseline.Where(kv => now.TryGetValue(kv.Key, out var h) && h == kv.Value).Select(kv => kv.Key)];
     }
 
@@ -121,6 +174,6 @@ public static class UiContractSeed
         if (!File.Exists(path)) return [];
         var baseline = JsonSerializer.Deserialize<Dictionary<string, string>>(await File.ReadAllTextAsync(path, ct))!;
         return [.. UiBaseline.drift(MapModule.OfSeq(baseline.Select(kv => Tuple.Create(kv.Key, kv.Value))),
-            MapModule.OfSeq(Hashes(integration).Select(kv => Tuple.Create(kv.Key, kv.Value))))];
+            MapModule.OfSeq(Hashes(integration, MachineFiles(runDir)).Select(kv => Tuple.Create(kv.Key, kv.Value))))];
     }
 }

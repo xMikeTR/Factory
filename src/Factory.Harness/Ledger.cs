@@ -37,6 +37,7 @@ public static class LedgerKinds
     public const string Probe = "probe";            // stage probe, outcome judged|skipped, payload = probe.json (factory.probe/1) or {reason}: the baseline probe before planning (FACTORY_PROBE=1). Run ledger only: not in RegistryStreams
     public const string AcceptanceBaseline = "acceptance_baseline"; // stage acceptance_baseline, outcome recorded|unknown (the visible frozen specs run once on the untouched base; payload {ms, tests, reason?}) or compared|unknown (at integration verify; payload {lines, warned, still_works}). Never blocks. Run ledger only: not in RegistryStreams
     public const string Dispatch = "dispatch";
+    public const string UiMachineFile = "ui_machine_file"; // stage dispatch, outcome generated|skipped, payload {screen, file, reason}, one row per page screen with a machine: whether the Factory wrote its state machine file, or why it left the page as it was
     public const string AcceptanceReplaced = "acceptance_replaced"; // stage dispatch, outcome replaced, payload {paths, reason}: frozen acceptance specs an earlier Factory run seeded, replaced with this run's version (git history showed the Factory wrote exactly those bytes)
     public const string TaskEvent = "task";         // payload = encoded F# TaskEvent; replayed on resume
     public const string Turn = "turn";              // one agent turn: model, tokens, tool calls
