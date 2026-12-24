@@ -48,9 +48,9 @@ public static class PlaywrightReport
                         var status = t.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
                         var one = status switch
                         {
-                            "skipped" => new TestCounts(0, 0, 1),
+                            "expected" or "flaky" => new TestCounts(1, 0, 0), // flaky passed on a retry
                             "unexpected" => new TestCounts(0, 1, 0),
-                            _ => new TestCounts(1, 0, 0), // expected, flaky (passed on a retry)
+                            _ => new TestCounts(0, 0, 1), // skipped, or a status this reader does not know (or none): not a pass, counted with the skipped
                         };
                         byFile[specFile] = byFile.TryGetValue(specFile, out var had) ? new TestCounts(had.Passed + one.Passed, had.Failed + one.Failed, had.Skipped + one.Skipped) : one;
                     }

@@ -24,7 +24,10 @@ let private handover checks : Handover =
 let private orders = { Criterion = "AC-ORD-1"; Spec = spec; Cases = [ case 0 "ready" 2; case 1 "loading" 0; case 2 "empty" 0; case 3 "error" 0 ] }
 
 let tests: (string * (unit -> unit)) list =
-    [ "acceptance checks: a case with no assertion makes its criterion unproven, naming the missing states in order", fun () ->
+    [ "acceptance checks: a criterion with no visible case is not refused (designc lists visible cases only, so it can be all holdouts)", fun () ->
+          equal [] (AcceptanceChecks.unproven (handover (Some [ { orders with Cases = [] } ]))) "cases: []"
+
+      "acceptance checks: a case with no assertion makes its criterion unproven, naming the missing states in order", fun () ->
           match AcceptanceChecks.unproven (handover (Some [ orders ])) with
           | [ u ] ->
               equal "AC-ORD-1" u.Criterion "criterion"

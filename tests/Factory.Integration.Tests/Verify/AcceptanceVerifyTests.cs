@@ -98,4 +98,17 @@ public class AcceptanceVerifyTests
 
         Assert.Equal(["A.x"], results.Select(r => r.Name));
     }
+
+    [Fact]
+    public void A_test_with_no_status_or_an_unknown_one_is_never_counted_as_passed()
+    {
+        const string json = """
+            { "suites": [ { "file": "a/AC-1.spec.ts", "specs": [
+                { "ok": true, "file": "a/AC-1.spec.ts", "tests": [ { "results": [] }, { "status": "interrupted" }, { "status": 7 } ] } ] } ] }
+            """;
+
+        var counts = PlaywrightReport.Counts(json, ["tests/acceptance/a/AC-1.spec.ts"]);
+
+        Assert.Equal(new Factory.Core.TestCounts(0, 0, 3), Assert.Single(counts).Counts);
+    }
 }
