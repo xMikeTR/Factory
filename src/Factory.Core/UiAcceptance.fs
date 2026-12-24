@@ -23,23 +23,34 @@ module AcceptanceSpecs =
 
     let isAcceptancePath (path: string) = path.Replace('\\', '/').StartsWith(root, StringComparison.Ordinal)
 
-    /// Frozen specs against `actual` (path, hash) pairs read from tests/acceptance/** in the worktree.
-    /// Anything but an exact match is a hard fail: the coding agent never owns these files.
-    let drift (frozen: AcceptanceSpec list) (actual: (string * string) list) : SpecDrift list =
+    /// Frozen specs against `actual` (path, hash) pairs read from tests/acceptance/** in the worktree, given what the run's base commit
+    /// already held there (`onBase`): files an earlier feature merged, which this handover does not carry. A base file that is
+    /// still there with the same bytes is not drift; one that is gone or changed is, and so is a file that is neither frozen nor on the base.
+    /// Anything else is a hard fail: the coding agent never owns these files. A frozen file is judged against its frozen hash alone.
+    let driftFromBase (frozen: AcceptanceSpec list) (onBase: (string * string) list) (actual: (string * string) list) : SpecDrift list =
         let now = Map.ofList actual
         let was = frozen |> List.map (fun s -> s.Path, s.Hash) |> Map.ofList
+        let before = onBase |> List.filter (fun (p, _) -> not (Map.containsKey p was)) |> Map.ofList
         [ for s in frozen do
               match Map.tryFind s.Path now with
               | None -> yield MissingSpec s.Path
               | Some h when h <> s.Hash -> yield ModifiedSpec s.Path
               | Some _ -> ()
+          for KeyValue(p, h) in before do
+              match Map.tryFind p now with
+              | None -> yield MissingSpec p
+              | Some now when now <> h -> yield ModifiedSpec p
+              | Some _ -> ()
           for (p, _) in actual do
-              if not (Map.containsKey p was) then yield AddedSpec p ]
+              if not (Map.containsKey p was) && not (Map.containsKey p before) then yield AddedSpec p ]
+
+    /// Frozen specs against `actual`, with nothing else allowed under tests/acceptance.
+    let drift (frozen: AcceptanceSpec list) (actual: (string * string) list) : SpecDrift list = driftFromBase frozen [] actual
 
     let describe =
         function
-        | MissingSpec p -> $"{p} is frozen in the handover but missing from the worktree"
-        | ModifiedSpec p -> $"{p} differs from its frozen hash"
+        | MissingSpec p -> $"{p} is frozen in the handover, or was on the run's base commit, but is missing from the worktree"
+        | ModifiedSpec p -> $"{p} differs from its frozen hash, or from the run's base commit"
         | AddedSpec p -> $"{p} is not in the handover's frozen acceptance specs"
 
     /// Designc's directory slug for an element label.

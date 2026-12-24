@@ -23,6 +23,14 @@ let tests: (string * (unit -> unit)) list =
           equal [ ModifiedSpec spec ] (AcceptanceSpecs.drift frozen [ spec, "bbbb" ]) "modified"
           equal [ MissingSpec spec ] (AcceptanceSpecs.drift frozen []) "missing"
           equal [ AddedSpec "tests/acceptance/x/AC-1.spec.ts" ] (AcceptanceSpecs.drift frozen [ spec, "aaaa"; "tests/acceptance/x/AC-1.spec.ts", "c" ]) "added"
+      "acceptance: a spec on the run's base, unchanged, is not drift; changed, gone or unknown files still are", fun () ->
+          let prior = "tests/acceptance/x/AC-1.spec.ts"
+          let onBase = [ prior, "c" ]
+          equal [] (AcceptanceSpecs.driftFromBase frozen onBase [ spec, "aaaa"; prior, "c" ]) "unchanged"
+          equal [ ModifiedSpec prior ] (AcceptanceSpecs.driftFromBase frozen onBase [ spec, "aaaa"; prior, "d" ]) "modified"
+          equal [ MissingSpec prior ] (AcceptanceSpecs.driftFromBase frozen onBase [ spec, "aaaa" ]) "deleted"
+          equal [ AddedSpec "tests/acceptance/x/new.spec.ts" ] (AcceptanceSpecs.driftFromBase frozen onBase [ spec, "aaaa"; prior, "c"; "tests/acceptance/x/new.spec.ts", "e" ]) "added"
+          equal [ ModifiedSpec spec ] (AcceptanceSpecs.driftFromBase frozen onBase [ spec, "bbbb"; prior, "c" ]) "own file modified"
       "acceptance: a failing spec resolves to its AC and element by directory slug", fun () ->
           match AcceptanceSpecs.failure elements spec with
           | Some f ->

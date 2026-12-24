@@ -209,6 +209,24 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return changes;
     }
 
+    /// The (path, hash) of every file under tests/acceptance on the commit this run's integration branch was cut from: where it
+    /// leaves `baseBranch`, which stays put however far the base branch moves later (a feature merged since is not on it). Empty when
+    /// there is no such commit. Read from git objects, not a worktree, so it is the same on a resumed run.
+    public async Task<List<(string Path, string Hash)>> AcceptanceOnBaseAsync(string runId, string baseBranch, CancellationToken ct)
+    {
+        var mb = await RawGitAsync(repoPath, ct, check: false, "merge-base", baseBranch, IntegrationBranch(runId));
+        if (mb.ExitCode != 0 || mb.Output.Trim() is not { Length: > 0 } sha) return [];
+        var listed = await RawGitAsync(repoPath, ct, check: false, "ls-tree", "-r", "--name-only", "-z", sha, "--", "tests/acceptance/");
+        var files = new List<(string, string)>();
+        if (listed.ExitCode != 0) return files;
+        foreach (var path in listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var blob = await RawGitAsync(repoPath, ct, check: false, "show", $"{sha}:{path}");
+            if (blob.ExitCode == 0) files.Add((path, Factory.Harness.Registry.DesigncHandoverReader.Hash16(blob.Output)));
+        }
+        return files;
+    }
+
     /// A file as the integration branch has it; null when the branch does not have it.
     public async Task<string?> BaseFileAsync(string worktree, string runId, string path, CancellationToken ct)
     {
