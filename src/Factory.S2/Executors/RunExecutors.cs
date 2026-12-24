@@ -540,7 +540,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
     private async Task<VerifyOutcome> AcceptanceAsync(string runId, string integration, CancellationToken ct)
     {
         var handover = svc.LoadHandover(runId);
-        var (outcome, failures) = await svc.Verify.AcceptanceAsync(runId, svc.Settings.AcceptanceCommand, integration,
+        var (outcome, failures, _) = await svc.Verify.AcceptanceAsync(runId, svc.Settings.AcceptanceCommand, integration,
             handover.AcceptanceSpecs.Select(a => a.Path).ToList(), ct);
         if (failures.Count == 0) return outcome;
 

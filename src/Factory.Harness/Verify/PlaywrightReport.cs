@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Factory.Core;
 
 namespace Factory.Harness.Verify;
 
@@ -18,6 +19,44 @@ public static class PlaywrightReport
         return failures
             .Select(f => new Failure(Resolve(f.Key, frozenPaths), f.Value))
             .OrderBy(f => f.File, StringComparer.Ordinal).ToList();
+    }
+
+    /// How many tests of one spec file passed, failed or were skipped. A skipped test (`test.fixme`, `test.skip`) is only skipped, never passed:
+    /// Playwright exits 0 and marks the spec ok when everything in it is skipped.
+    public sealed record FileCounts(string File, TestCounts Counts);
+
+    public static IReadOnlyList<FileCounts> Counts(string json, IReadOnlyCollection<string> frozenPaths)
+    {
+        var byFile = new Dictionary<string, TestCounts>();
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.TryGetProperty("suites", out var suites)) CountIn(suites, null, byFile);
+        return byFile.Select(f => new FileCounts(Resolve(f.Key, frozenPaths), f.Value)).OrderBy(f => f.File, StringComparer.Ordinal).ToList();
+    }
+
+    private static void CountIn(JsonElement suites, string? file, Dictionary<string, TestCounts> byFile)
+    {
+        foreach (var suite in suites.EnumerateArray())
+        {
+            var f = suite.TryGetProperty("file", out var fe) && fe.ValueKind == JsonValueKind.String ? fe.GetString() : file;
+            if (suite.TryGetProperty("specs", out var specs))
+                foreach (var spec in specs.EnumerateArray())
+                {
+                    var specFile = spec.TryGetProperty("file", out var sf) && sf.ValueKind == JsonValueKind.String ? sf.GetString() : f;
+                    if (specFile is null || !spec.TryGetProperty("tests", out var tests)) continue;
+                    foreach (var t in tests.EnumerateArray())
+                    {
+                        var status = t.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
+                        var one = status switch
+                        {
+                            "skipped" => new TestCounts(0, 0, 1),
+                            "unexpected" => new TestCounts(0, 1, 0),
+                            _ => new TestCounts(1, 0, 0), // expected, flaky (passed on a retry)
+                        };
+                        byFile[specFile] = byFile.TryGetValue(specFile, out var had) ? new TestCounts(had.Passed + one.Passed, had.Failed + one.Failed, had.Skipped + one.Skipped) : one;
+                    }
+                }
+            if (suite.TryGetProperty("suites", out var nested)) CountIn(nested, f, byFile);
+        }
     }
 
     private static void Walk(JsonElement suites, string? file, Dictionary<string, string?> failures)

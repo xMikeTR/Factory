@@ -270,11 +270,24 @@ public class VerifyRunnerTests : IDisposable
     [Fact]
     public async Task An_unreadable_acceptance_report_fails_even_when_the_command_exits_zero()
     {
-        var (outcome, _) = await Runner.AcceptanceAsync("run-1", $"mkdir -p .factory-results && echo '<not json' > {VerifyRunner.AcceptanceReportPath}", _dir, [], default);
+        var (outcome, _, _) = await Runner.AcceptanceAsync("run-1", $"mkdir -p .factory-results && echo '<not json' > {VerifyRunner.AcceptanceReportPath}", _dir, [], default);
         Assert.Equal(1, outcome.ExitCode);
 
-        (outcome, _) = await Runner.AcceptanceAsync("run-1", $"mkdir -p .factory-results && echo '{{\"suites\":[]}}' > {VerifyRunner.AcceptanceReportPath}", _dir, [], default);
+        (outcome, _, _) = await Runner.AcceptanceAsync("run-1", $"mkdir -p .factory-results && echo '{{\"suites\":[]}}' > {VerifyRunner.AcceptanceReportPath}", _dir, [], default);
         Assert.Equal(0, outcome.ExitCode);
+    }
+
+    /// Playwright exits 0 when every test was skipped (test.fixme): that run proved nothing, so it is ledgered `unproven`, not `passed`.
+    [Fact]
+    public async Task An_acceptance_run_where_every_test_was_skipped_is_unproven_not_passed()
+    {
+        var report = "{\"suites\":[{\"file\":\"a/AC-1.spec.ts\",\"specs\":[{\"ok\":true,\"file\":\"a/AC-1.spec.ts\",\"tests\":[{\"status\":\"skipped\"}]}]}]}";
+        var (outcome, failures, onlySkipped) = await Runner.AcceptanceAsync("run-1", $"mkdir -p .factory-results && echo '{report}' > {VerifyRunner.AcceptanceReportPath}", _dir, ["tests/acceptance/a/AC-1.spec.ts"], default);
+
+        Assert.Equal(0, outcome.ExitCode);
+        Assert.Empty(failures);
+        Assert.Equal(["tests/acceptance/a/AC-1.spec.ts"], onlySkipped);
+        Assert.Equal("unproven", _ledger.Events.Last(e => e.Stage == "integration_verify").Outcome);
     }
 
     /// `close` runs the same commands on the merged commit; their rows say so, apart from integration verify's.

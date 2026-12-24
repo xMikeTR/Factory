@@ -972,6 +972,7 @@ let tests: (string * (unit -> unit)) list =
     @ Factory.Core.Tests.UiRouteCompleteTests.tests
     @ Factory.Core.Tests.PlanPreflightTests.tests
     @ Factory.Core.Tests.AcceptanceChecksTests.tests
+    @ Factory.Core.Tests.SkippedIsNotPassedTests.tests
     @ Factory.Core.Tests.RunnableChecksTests.tests
 
 [<EntryPoint>]

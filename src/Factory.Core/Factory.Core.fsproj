@@ -42,6 +42,7 @@
     <Compile Include="Metrics.fs" />
     <Compile Include="UiAcceptance.fs" />
     <Compile Include="AcceptanceChecks.fs" />
+    <Compile Include="TestCounts.fs" />
     <Compile Include="RunnableChecks.fs" />
     <Compile Include="DesignTokens.fs" />
     <Compile Include="UxReview.fs" />

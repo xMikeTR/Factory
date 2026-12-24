@@ -70,6 +70,12 @@ type Core =
         | Ok r -> System.Tuple.Create(r, null)
         | Error why -> System.Tuple.Create(null, why)
 
+    /// The ledger outcome of an acceptance run (passed, failed, or unproven when every test was skipped). `counts` is None when there was no readable report.
+    static member AcceptanceOutcome(exitCode: int, counts: TestCounts option) : string = TestCounts.acceptanceOutcome exitCode counts
+
+    /// A run that skipped tests and passed none proved nothing.
+    static member ProvedNothing(counts: TestCounts) : bool = TestCounts.provedNothing counts
+
     /// The refusal text when an in-scope UI criterion has a case with no check of its own; null when none (or the handover does not say).
     static member UnprovenCriteriaRefusal(handover: Handover) : string =
         match AcceptanceChecks.unproven handover with
