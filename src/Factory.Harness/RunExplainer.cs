@@ -420,7 +420,9 @@ public static class RunExplainer
                 var calls = p is not null && Prop(p, "tool_calls") is { ValueKind: JsonValueKind.Number } n ? n.GetInt32() : 0;
                 var files = p is not null && Prop(p, "files") is { ValueKind: JsonValueKind.Array } f ? f.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : [];
                 var wrote = files.Count == 0 ? "changed no files" : "wrote " + string.Join(", ", files.Take(3).Select(x => Clean(x, 60))) + (files.Count > 3 ? $" and {files.Count - 3} more" : "");
-                return $"{role} turn: {calls} tool call{(calls == 1 ? "" : "s")}, {wrote}";
+                var ended = p is not null && Prop(p, "repeat_capped") is { ValueKind: JsonValueKind.True } ? "; ended: it kept checking code that had not changed"
+                    : p is not null && Prop(p, "exempt_capped") is { ValueKind: JsonValueKind.True } ? "; ended: too many free checks in one turn" : "";
+                return $"{role} turn: {calls} tool call{(calls == 1 ? "" : "s")}, {wrote}{ended}";
             }
             case LedgerKinds.ModelText:
             {

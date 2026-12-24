@@ -527,8 +527,9 @@ internal sealed partial class TaskLoop(
     private async Task RunActAsync(string role, string prompt, IEnumerable<PathPattern> writable, ModelTier tier, TurnSignals signals, CancellationToken ct)
     {
         await using var sandbox = await svc.Sandboxes.ForTeamAsync(_teamId, worktree, ct);
-        var workspace = Workspace(signals, sandbox, writable);
         var budget = new TurnBudget(exempt: ExemptFromCap, idleLimit: IdleLimit);
+        await using var check = _check = new CheckSession(svc.Git, worktree, budget, _ => NewReads(ct));
+        var workspace = Workspace(signals, sandbox, writable);
         var agent = svc.Agents.Create(new AgentScope(runId, role, _teamId, _taskId), tier,
             Briefs.Prompt(prompt), role == Roles.Implementer ? workspace.ImplementerTools(svc.Settings.PlaywrightCli) : role == Roles.TestAuthor ? workspace.TestAuthorTools() : workspace.ExecutorTools(), budget);
         await RefreshNearLimitAsync(writable, ct);
@@ -540,10 +541,10 @@ internal sealed partial class TaskLoop(
                 + "Your edits are on the worktree; read what you need again and carry on, do not start over.";
         foreach (var (id, reason) in signals.DeclaredEquivalents)
             if (_lastMutants.TryGetValue(id, out var claimed)) _claims[MutantKey(claimed)] = reason; // a mutant of the last run only
-        // At a cap the turn counts as done (verify or the red run judges the worktree) unless nothing was written; the row says which cap.
-        if (budget.Exhausted || budget.RefusalsExhausted) signals.Capped = true;
+        // At a cap the turn counts as done (verify or the red run judges the worktree) unless nothing was written; the row says which cap (calls, refusals, repeated checks, free calls).
+        if (budget.Exhausted || budget.RefusalsExhausted || budget.RepeatsExhausted || budget.ExemptExhausted) signals.Capped = true;
         await LogTurnAsync("act", role, tier, response.Usage,
-            new { role, tool_calls = budget.Calls, handoff = budget.IdleHandoff ? "idle" : null, browser = svc.Settings.BrowserVariant, files = signals.FilesWritten, done = signals.DoneSummary, capped = budget.Exhausted, refusal_capped = budget.RefusalsExhausted, refused_calls = budget.Refusals, needs_decision = signals.NeedsDecision?.Question, returned_to_test_author = signals.ReturnedToTestAuthor }, ct);
+            new { role, tool_calls = budget.Calls, handoff = budget.IdleHandoff ? "idle" : null, browser = svc.Settings.BrowserVariant, files = signals.FilesWritten, done = signals.DoneSummary, capped = budget.Exhausted, refusal_capped = budget.RefusalsExhausted, repeat_capped = budget.RepeatsExhausted, exempt_capped = budget.ExemptExhausted, exempt_calls = budget.ExemptCalls, refused_calls = budget.Refusals, needs_decision = signals.NeedsDecision?.Question, returned_to_test_author = signals.ReturnedToTestAuthor }, ct);
     }
 
     /// The TestAuthor declared done: run its tests without the implementation. They must fail;
@@ -958,32 +959,6 @@ internal sealed partial class TaskLoop(
         new(worktree, writable.ToList(), handover.ProtectedPaths.ToList(), svc.Settings.CommandAllowList, signals, sandbox,
             svc.Settings.QualityPolicy is { Mode: not QualityMode.Off } or { Ui: not null } || svc.Settings.FileSizeRule.Mode != QualityMode.Off ? ct => FastFindingsAsync(writable, ct) : null,
             svc.Settings.References, referenceMaps: new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList()));
-
-    /// What `check_quality` shows the Implementer: the same ratchet verify applies (and the UI guard's findings), so nothing surprises it there,
-    /// plus the paths changed outside the writable ones (which verify would revert). The parts run side by side under one 3 s budget; a part
-    /// that does not finish is named as not run and left to verify, so a slow check never holds the turn (and the prompt cache).
-    private async Task<string> FastFindingsAsync(IReadOnlyList<PathPattern> writable, CancellationToken ct)
-    {
-        var policy = svc.Settings.QualityPolicy;
-        var parts = new List<FastCheck.Part>
-        {
-            new("scope", async c => (await svc.Git.ChangedPathsAsync(worktree, c)).Where(p => !InScope(p, writable)).Select(p => $"- {p} is outside your write paths; verify reverts it").ToList()),
-            new("ui", async c => (await UiViolationsAsync(c)).Select(UiLine).ToList()),
-        };
-        await using var reads = NewReads(ct);
-        if (policy is { Mode: not QualityMode.Off })
-        {
-            parts.Add(new("quality", async c => await QualityLinesAsync(policy, reads, c)));
-            parts.Add(new("allow_list", async c => (await AllowedAsync(reads, Repo, c)).New.Select(AllowedEdges.line).ToList()));
-        }
-        if (svc.Settings.FileSizeRule.Mode != QualityMode.Off)
-            parts.Add(new("file_size", async c => await FileSizeLinesAsync(writable, c)));
-        if (svc.Settings.CodegenHandWritten != QualityMode.Off)
-            parts.Add(new("generated_boundary", async c => (await BoundaryFindingsAsync(c) ?? []).Select(f => GeneratedBoundary.line(f)).ToList()));
-        // awaited, not ContinueWith(OnlyOnRanToCompletion): that turned a fault in a part into a bare TaskCanceledException.
-        var found = await FastCheck.RunAsync(parts, FastCheck.DefaultBudget, ct);
-        return found == "no findings" ? "" : found;
-    }
 
     private async Task<TaskState> ApplyAsync(TaskState state, TaskEvent ev, CancellationToken ct)
     {

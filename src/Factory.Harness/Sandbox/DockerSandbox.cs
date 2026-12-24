@@ -79,6 +79,7 @@ public sealed class DockerSandbox : ICommandSandbox
 
     public static async Task<DockerSandbox> StartAsync(string teamId, string worktree, DockerSandboxOptions o, CancellationToken ct)
     {
+        using var _setup = SetupWatch.Current?.Enter(); // a fast check does not count getting ready against its budget
         worktree = Path.GetFullPath(worktree);
         // Before any container exists: the login's file is checked against the worktree too.
         if (o.NpmFeed?.Problems(("the worktree", worktree)) is { Count: > 0 } feedProblems) throw new ArgumentException(string.Join("\n", feedProblems));
@@ -96,7 +97,7 @@ public sealed class DockerSandbox : ICommandSandbox
                 using var _ = await WorktreeLocks.EnterAsync(worktree, ct);
                 var plan = await RestoreGate.PlanAsync(worktree, ct, o.NpmFeed);
                 if (plan.Refusals.Count > 0) sandbox.RestoreRefusal = plan.Refusals;
-                else if (plan.Projects.Count > 0 || plan.NpmDirs.Count > 0)
+                else if ((plan.Projects.Count > 0 || plan.NpmDirs.Count > 0) && !(SetupWatch.Current?.ReuseRestore == true && RestoreStamp.IsCurrent(worktree, plan)))
                 {
                     sandbox.Restored = plan.Projects;
                     // With a private feed, npm restores in a container of its own (the only one that sees the login); dotnet never does.
@@ -104,6 +105,7 @@ public sealed class DockerSandbox : ICommandSandbox
                         ? await sandbox.RestoreWithLoginAsync(plan, user, o, ct)
                         : await sandbox.RestoreWindowAsync(RestoreGate.FullCommand(plan), user, o, withLogin: false, ct);
                     sandbox.Restore = Finish(sandbox.Restore, o.NpmFeed, sandbox.HeadSecrets);
+                    if (sandbox.Restore.Succeeded) RestoreStamp.Record(worktree, plan);
                     if (sandbox.Restore.Succeeded && plan.NpmDirs.Count > 0)
                     {
                         var allowed = o.NpmRebuild ?? [];
