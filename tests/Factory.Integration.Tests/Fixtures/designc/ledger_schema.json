@@ -1099,6 +1099,27 @@
         "resume_shape"
       ]
     },
+    "sentence_not_needed": {
+      "stream": "designc.jsonl",
+      "required": [
+        "requirement",
+        "sentence",
+        "reason",
+        "by"
+      ],
+      "optional": [
+        "undone"
+      ],
+      "enums": {},
+      "types": {
+        "requirement": "string",
+        "sentence": "string",
+        "reason": "string",
+        "by": "string",
+        "undone": "boolean"
+      },
+      "rules": []
+    },
     "stage_verdict": {
       "stream": "pipeline.jsonl",
       "required": [

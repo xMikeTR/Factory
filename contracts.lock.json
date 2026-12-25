@@ -1,5 +1,5 @@
 {
-  "designc_commit": "09972ad80739b32520fdf1282204da9a83d7ddd5",
+  "designc_commit": "0e21d2db81c247f337dc83e16f46abb2b0596892",
   "files": [
     {
       "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/ledger_schema.json",
