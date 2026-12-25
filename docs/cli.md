@@ -347,7 +347,7 @@ factory-s2 stop first --pause --repo .
 
 Exit codes: 0 asked, recorded, or already ended, 1 no such run or cannot tell, 2 usage error.
 
-`stop` writes a request file (`stop-request.json`) in the run folder; the running run reads it within a second, so it works from another terminal and on every OS. Without `--pause` the run is cancelled and ends as `cancelled` (resume with the same `--run-id`). A merge in progress is finished first, so nothing is left half-merged. With `--pause` the run starts no new task, the running ones finish, and it ends as `parked`; `explain` then says "paused by you, resume with ...". If the run's process is gone, `stop` records the run as cancelled instead. If it cannot tell, it says so and changes nothing. See `docs/reference.md`, "Stopping a run".
+`stop` writes a request file (`stop-request.json`) in the run folder; the running run reads it within a second, so it works from another terminal and on every OS. Without `--pause` the run is cancelled and ends as `cancelled` (resume with the same `--run-id`). A merge in progress is finished first, so nothing is left half-merged; if the run then ends with its real result (for example `ready_for_review`), that result stands, the stop is dropped, and the run says it had already finished. With `--pause` the run starts no new task, the running ones finish, and it ends as `parked`; `explain` then says "paused by you, resume with ...". If the run's process is gone, `stop` records the run as cancelled instead. If it cannot tell, it says so and changes nothing. See `docs/reference.md`, "Stopping a run".
 
 ### `qa`
 

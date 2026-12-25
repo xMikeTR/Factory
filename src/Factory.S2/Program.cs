@@ -94,6 +94,7 @@ try
 
         case "run":
         {
+            SafeConsole.Install(); // a closed terminal must not be able to crash the run before its end is recorded
             // --repair <failed run id>: cut from that run's integration branch, re-run only the tasks its failures blame.
             var repairOf = opts.GetValueOrDefault("repair");
             // A brand-new project has no repository yet: create it with an empty baseline before anything reads it.

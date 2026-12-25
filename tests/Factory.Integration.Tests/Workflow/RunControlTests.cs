@@ -17,7 +17,8 @@ namespace Factory.Integration.Tests.Workflow;
 /// and the request file, process record, guard and command around them.
 public class RunControlTests
 {
-    private const string Run = TeamHarness.RunId;
+    // not TeamHarness.RunId: RunGuard is keyed by run id and is shared by every test in the process, so this class has ids of its own
+    private static readonly string Run = "rc-" + Guid.NewGuid().ToString("N")[..8];
     private const string Db = "Fares Platform/Bookings DB";
     private const string One = "src/Fares.Data/one.txt";
     private const string Two = "src/Fares.Data/two.txt";
@@ -37,10 +38,10 @@ public class RunControlTests
 
         private Fixture(TeamHarness h, TaskAwareModel model, string handover) { (H, Model, _handover) = (h, model, handover); }
 
-        public static async Task<Fixture> CreateAsync(string? oneScript = null)
+        public static async Task<Fixture> CreateAsync(string? oneScript = null, IPullRequests? pullRequests = null, MergePolicy? mergePolicy = null)
         {
             var model = new TaskAwareModel();
-            var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), seedRepo: repo =>
+            var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), pullRequests: pullRequests, mergePolicy: mergePolicy, seedRepo: repo =>
             {
                 File.WriteAllText(Path.Combine(repo, "tests", "Fares.Data.Tests", "one.sh"), oneScript ?? $"test -f {One}\n");
                 File.WriteAllText(Path.Combine(repo, "tests", "Fares.Data.Tests", "two.sh"), $"test -f {Two}\n");
@@ -204,9 +205,46 @@ public class RunControlTests
         RunGuard.Attach("guard-2", cts2);
         using var merge2 = RunGuard.Critical("guard-2");
         Assert.False(RunGuard.Cancel("guard-2", "first"));
-        Assert.True(RunGuard.Cancel("guard-2", "stopped with Ctrl+C"));   // forced
+        Assert.False(RunGuard.Cancel("guard-2", "the terminal was closed"));           // a second cancel of any other kind does not force it
+        Assert.False(RunGuard.Cancel("guard-2", "the process was asked to stop (SIGTERM)"));
+        Assert.False(cts2.IsCancellationRequested);
+        Assert.True(RunGuard.Cancel("guard-2", "stopped with Ctrl+C", force: true));    // only an explicit force (Ctrl+C, second press) cuts through
         Assert.True(cts2.IsCancellationRequested);
+        Assert.Equal("stopped with Ctrl+C", RunGuard.ReasonOf("guard-2"));
         RunGuard.Detach("guard-2");
+    }
+
+    [Fact]
+    public void Only_the_second_Ctrl_C_forces_a_cancel_through_a_merge_and_a_stop_held_before_it_does_not_count_as_a_press()
+    {
+        using var cts = new CancellationTokenSource();
+        RunGuard.Attach("ctrlc-1", cts);
+        using var merge = RunGuard.Critical("ctrlc-1");
+        Assert.False(RunGuard.Cancel("ctrlc-1", "cancelled by you (factory-s2 stop)", _ => { }));   // `stop` first: held
+        var press = RunControlHost.CtrlCPress("ctrlc-1", _ => { });
+        press();                                                                                     // the first Ctrl+C: still held
+        Assert.False(cts.IsCancellationRequested);
+        press();                                                                                     // the second: forced
+        Assert.True(cts.IsCancellationRequested);
+        RunGuard.Detach("ctrlc-1");
+    }
+
+    [Fact]
+    public void A_cancel_held_for_a_merge_is_dropped_once_the_run_has_its_final_result()
+    {
+        using var cts = new CancellationTokenSource();
+        var said = new List<string>();
+        RunGuard.Attach("done-1", cts);
+        var merge = RunGuard.Critical("done-1");
+        Assert.False(RunGuard.Cancel("done-1", "cancelled by you (factory-s2 stop)"));
+        RunGuard.Complete("done-1", said.Add);
+        merge.Dispose();
+        Assert.False(cts.IsCancellationRequested);
+        Assert.Contains(said, t => t.Contains("had already finished"));
+        Assert.False(RunGuard.Cancel("done-1", "stopped with Ctrl+C", force: true));    // not even a force changes a finished run
+        Assert.False(cts.IsCancellationRequested);
+        Assert.Null(RunGuard.ReasonOf("done-1"));
+        RunGuard.Detach("done-1");
     }
 
     [Fact]
@@ -228,6 +266,126 @@ public class RunControlTests
         Assert.Equal("", (await f.H.GitIn(integration, "status", "--porcelain")).Output.Trim());
         var mergeHead = (await f.H.GitIn(integration, "rev-parse", "--git-path", "MERGE_HEAD")).Output.Trim();
         Assert.False(File.Exists(Path.IsPathRooted(mergeHead) ? mergeHead : Path.Combine(integration, mergeHead)));            // no half-merged state
+    }
+
+    /// A PR host whose "open the PR" step is where the stop arrives, and which waits until the guard has held it.
+    private sealed class StopsDuringPr(string runId) : IPullRequests
+    {
+        public string RunDir = "";
+        public Task<string> EnsurePullRequestAsync(string head, string baseBranch, string title, string body, CancellationToken ct)
+        {
+            StopRequest.Write(RunDir, StopRequest.Cancel);
+            var waited = Stopwatch.StartNew();
+            while (!RunGuard.IsHeld(runId) && waited.Elapsed < TimeSpan.FromSeconds(10)) Thread.Sleep(20);
+            Assert.True(RunGuard.IsHeld(runId), "the stop was never held while the PR step ran");
+            return Task.FromResult("https://github.com/o/r/pull/1");
+        }
+        public Task EnableAutoMergeAsync(string url, string headSha, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_stop_that_arrives_while_the_pull_request_is_opened_does_not_turn_the_finished_run_into_cancelled()
+    {
+        var pr = new StopsDuringPr(Run);
+        using var f2 = await Fixture.CreateAsync(pullRequests: pr);
+        pr.RunDir = f2.RunDir;
+        f2.Model.ForTask("T-001", Works(One)).ForTask("T-002", Works(Two));
+        using var cts = new CancellationTokenSource();
+        using var host = RunControlHost.Start(f2.RunDir, Run, cts, poll: TimeSpan.FromMilliseconds(30), signals: false, say: _ => { });
+
+        var code = await RunOutcomeFile.RecordAsync(f2.RunDir, Run, async () =>
+        {
+            var r = await f2.RunAsync(cts.Token);
+            return new RunOutcome(r!.Status, r.Detail, 0);
+        });
+
+        Assert.Equal(0, code);
+        Assert.False(cts.IsCancellationRequested);
+        var json = JsonDocument.Parse(File.ReadAllText(RunOutcomeFile.PathIn(f2.RunDir))).RootElement;
+        Assert.Equal("ready_for_review", json.GetProperty("status").GetString());                     // result.json
+        var ends = f2.H.Ledger.Events.Where(e => e.RunId == Run && RunExplainer.IsEnd(e)).ToList();   // the ledger end rows
+        Assert.NotEmpty(ends);
+        Assert.DoesNotContain(ends, e => e.Outcome == "cancelled");
+        Assert.DoesNotContain(f2.H.Ledger.Events, e => e.RunId == Run && e.Kind == LedgerKinds.RunAborted && e.Outcome == "cancelled");
+    }
+
+    [Fact]
+    public async Task A_stop_held_for_the_pull_request_still_cancels_when_the_merge_step_ends_by_asking_a_person()
+    {
+        var tiered = new MergePolicy(MergeEnforcement.NewTiered(ListModule.Empty<string>()), Core.Core.DefaultMergePolicy.AutoMergeMaxRisk, Core.Core.DefaultMergePolicy.AutoMergeMaxChangedLines);
+        using var f = await Fixture.CreateAsync(mergePolicy: tiered);       // the default host cannot merge: the step asks a person (MergeApprovalRequest)
+        f.Model.ForTask("T-001", Works(One)).ForTask("T-002", Works(Two));
+        using var cts = new CancellationTokenSource();
+        using var host = RunControlHost.Start(f.RunDir, Run, cts, poll: TimeSpan.FromMilliseconds(30), signals: false, say: _ => { });
+        f.H.Ledger.OnAppend = e => { if (e.Kind == LedgerKinds.Merge) RunGuard.Cancel(Run, "cancelled by you (factory-s2 stop)", _ => { }); };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => f.RunAsync(cts.Token));
+
+        Assert.Equal("cancelled by you (factory-s2 stop)", RunGuard.ReasonOf(Run));
+    }
+
+    [Fact]
+    public async Task A_stop_that_arrives_during_finalize_cannot_replace_the_result()
+    {
+        using var f = await Fixture.CreateAsync();
+        f.Model.ForTask("T-001", Works(One)).ForTask("T-002", Works(Two));
+        using var cts = new CancellationTokenSource();
+        using var host = RunControlHost.Start(f.RunDir, Run, cts, poll: TimeSpan.FromMilliseconds(30), signals: false, say: _ => { });
+        f.H.Ledger.OnAppend = e => { if (e.Kind == LedgerKinds.Run && e.TaskId is null) RunGuard.Cancel(Run, "stopped with Ctrl+C", _ => { }, force: true); };
+
+        var r = await f.RunAsync(cts.Token);
+
+        Assert.Equal("ready_for_review", r!.Status);
+        Assert.False(cts.IsCancellationRequested);
+    }
+
+    // ---- a stop inside a real git merge
+
+    [Fact]
+    public async Task A_stop_that_lands_inside_a_real_team_merge_waits_for_the_merge_to_be_whole_then_ends_the_run_cancelled()
+    {
+        using var f = await Fixture.CreateAsync();
+        f.Model.ForTask("T-001", Works(One)).ForTask("T-002", Works(Two));
+        // Git runs no hooks here (the Factory turns them off), so the pause inside the merge is a smudge filter: git runs it while it writes the merged files into the
+        // integration worktree. Armed just before the team merge, it fires once, only for a `git ... merge`, notes it, and takes two seconds.
+        var dir = Directory.CreateTempSubdirectory("rc-merge-").FullName;
+        var marker = Path.Combine(dir, "marker");
+        var armed = Path.Combine(dir, "armed");
+        var script = Path.Combine(dir, "slow.sh");
+        File.WriteAllText(script, $"#!/bin/sh\nG=$(ps -o ppid= -p $PPID); if [ -f {armed} ] && ps -o args= -p $G | grep -q ' merge '; then rm -f {armed} && {{ ps -o args= -p $G > {marker}; sleep 2; }}; fi\ncat\n");
+        await f.H.GitIn(f.H.Repo, "config", "filter.slow.smudge", $"sh {script}");
+        File.AppendAllText(Path.Combine(f.H.Repo, ".git", "info", "attributes"), "src/Fares.Data/*.txt filter=slow\n");
+        f.H.Ledger.OnAppend = e => { if (e.Kind == LedgerKinds.TaskEvent && e.TaskId == "T-002" && e.Outcome == "Passed") File.WriteAllText(armed, ""); };
+        using var cts = new CancellationTokenSource();
+        using var host = RunControlHost.Start(f.RunDir, Run, cts, poll: TimeSpan.FromMilliseconds(30), signals: false, say: _ => { });
+        try
+        {
+            var running = Task.Run(async () => await RunOutcomeFile.RecordAsync(f.RunDir, Run, async () =>
+            {
+                var r = await f.RunAsync(cts.Token);
+                return new RunOutcome(r!.Status, r.Detail, 0);
+            }));
+            var waited = Stopwatch.StartNew();
+            while (!File.Exists(marker) && waited.Elapsed < TimeSpan.FromSeconds(90)) await Task.Delay(20);
+            Assert.True(File.Exists(marker), "the merge never reached the slow filter");
+            StopRequest.Write(f.RunDir, StopRequest.Cancel);                                           // the stop lands while git is mid-merge
+            var held = Stopwatch.StartNew();
+            while (!RunGuard.IsHeld(Run) && held.Elapsed < TimeSpan.FromSeconds(1)) await Task.Delay(10);
+            Assert.True(RunGuard.IsHeld(Run), "the stop was not held for the merge");
+            Assert.False(cts.IsCancellationRequested);
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        }
+        finally { f.H.Ledger.OnAppend = null; }
+        Assert.Contains(" merge ", File.ReadAllText(marker));                                          // the pause really was inside a git merge
+
+        var integration = f.H.Services.Git.IntegrationPath(Run);
+        var log = (await f.H.GitIn(integration, "log", "--merges", "--format=%s")).Output;
+        Assert.Contains("factory: merge", log);                                                        // the merge commit is there: it finished
+        var mergeHead = (await f.H.GitIn(integration, "rev-parse", "--git-path", "MERGE_HEAD")).Output.Trim();
+        Assert.False(File.Exists(Path.IsPathRooted(mergeHead) ? mergeHead : Path.Combine(integration, mergeHead)));
+        Assert.Equal("", (await f.H.GitIn(integration, "status", "--porcelain")).Output.Trim());
+        Assert.Equal("cancelled", JsonDocument.Parse(File.ReadAllText(RunOutcomeFile.PathIn(f.RunDir))).RootElement.GetProperty("status").GetString());
     }
 
     // ---- the request file, the process record, the command

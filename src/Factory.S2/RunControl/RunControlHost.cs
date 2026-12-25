@@ -24,7 +24,8 @@ public sealed class RunControlHost : IDisposable
         (_runDir, _runId, _say, _holdsRun) = (runDir, runId, say, holdsRun);
         if (signals)
         {
-            _ctrlC = (_, e) => { e.Cancel = true; RunGuard.Cancel(runId, "stopped with Ctrl+C", say); };
+            var press = CtrlCPress(runId, say);
+            _ctrlC = (_, e) => { e.Cancel = true; press(); };
             Console.CancelKeyPress += _ctrlC;
             foreach (var (sig, why) in new[] { (PosixSignal.SIGTERM, "the process was asked to stop (SIGTERM)"), (PosixSignal.SIGHUP, "the terminal was closed") })
             {
@@ -33,6 +34,13 @@ public sealed class RunControlHost : IDisposable
             }
         }
         _watcher = Task.Run(() => WatchAsync(poll, _watchStop.Token));
+    }
+
+    /// What one Ctrl+C does. The first asks for a cancel (held while a merge runs); the second is the only thing that forces one through a merge.
+    public static Action CtrlCPress(string runId, Action<string> say)
+    {
+        var presses = 0;
+        return () => RunGuard.Cancel(runId, "stopped with Ctrl+C", say, force: Interlocked.Increment(ref presses) > 1);
     }
 
     /// Begins controlling a run owned by this process. `holdsRun` is false when another process already holds the run: then this one leaves its files alone.
