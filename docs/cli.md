@@ -325,7 +325,29 @@ factory-s2 explain first --repo .
 
 Exit codes: 0 explained, 1 no runs or no ledger rows.
 
-Reads the ledger and the run folder; no model, no network, no container. The cause is one of: `in_progress`, `none`, `drift`, `setup`, `plan_preflight`, `checks_unrunnable`, `codegen_failed`, `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress`, `turn_budget`, `verify_budget`, `usage_limit`, `worktree_race`, `tests_failed`, `needs_decision`, `review_open`, `cancelled`, `unknown`, and it says where to fix it (design, setup, code, factory). If the run has no `run_ended` row (a crash or a kill), it says the run "has not ended" and has little else to report. Some causes say to start again with a new run id, because the same id does not retry an abandoned task; others say to re-run with `--run-id <id>` to resume.
+Reads the ledger and the run folder; no model, no network, no container. The cause is one of: `in_progress`, `none`, `drift`, `setup`, `plan_preflight`, `checks_unrunnable`, `codegen_failed`, `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress`, `turn_budget`, `verify_budget`, `usage_limit`, `worktree_race`, `tests_failed`, `needs_decision`, `review_open`, `cancelled`, `paused`, `unknown`, and it says where to fix it (design, setup, code, factory). If the run has no `run_ended` row (a crash or a kill), it says the run "has not ended" and has little else to report. Some causes say to start again with a new run id, because the same id does not retry an abandoned task; others say to re-run with `--run-id <id>` to resume.
+
+### `stop`
+
+Stop a run: cancel it now, or pause it after the tasks running now. Never kills a process.
+
+```
+factory-s2 stop <run-id> [--pause] [--repo <dir>]
+```
+
+- `run-id`: the run to stop
+- `--pause`: start no new task, let the running ones finish, then park the run ("paused by you")
+- `--repo <dir>`: the code repo the run used (default .)
+
+Example:
+
+```bash
+factory-s2 stop first --pause --repo .
+```
+
+Exit codes: 0 asked, recorded, or already ended, 1 no such run or cannot tell, 2 usage error.
+
+`stop` writes a request file (`stop-request.json`) in the run folder; the running run reads it within a second, so it works from another terminal and on every OS. Without `--pause` the run is cancelled and ends as `cancelled` (resume with the same `--run-id`). A merge in progress is finished first, so nothing is left half-merged; if the run then ends with its real result (for example `ready_for_review`), that result stands, the stop is dropped, and the run says it had already finished. With `--pause` the run starts no new task, the running ones finish, and it ends as `parked`; `explain` then says "paused by you, resume with ...". If the run's process is gone, `stop` records the run as cancelled instead. If it cannot tell, it says so and changes nothing. See `docs/reference.md`, "Stopping a run".
 
 ### `qa`
 

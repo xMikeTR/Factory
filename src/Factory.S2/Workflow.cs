@@ -94,11 +94,13 @@ public static class WorkflowHost
                     break;
 
                 case WorkflowErrorEvent error:
+                    ct.ThrowIfCancellationRequested(); // a stopped run is cancelled, not an error
                     Console.Error.WriteLine($"workflow error: {error.Data}");
                     if (limit is not null) throw limit;
                     return new RunFinished(start.RunId, "error", failure ?? Describe(error.Data));
             }
         }
+        ct.ThrowIfCancellationRequested(); // the stream ended because the run was stopped: say so, not "no result"
         if (limit is not null) throw limit;
         return failure is null ? null : new RunFinished(start.RunId, "error", failure);
     }

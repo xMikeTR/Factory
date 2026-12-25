@@ -34,6 +34,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
 
     private async Task RunWaveAsync(string runId, int index, DecisionAnswer[] answers, IWorkflowContext context, CancellationToken ct)
     {
+        if (RunPause.Requested(svc, runId)) { await context.SendMessageAsync(await RunPause.ParkAsync(svc, runId, ct), cancellationToken: ct); return; } // `stop --pause`: start nothing more
         await svc.EnsureRoutedAsync(runId, ct); // a resumed run is a new process: route again (same seed, same ladders)
         var handover = svc.LoadHandover(runId);
         var wave = svc.LoadDispatch(runId).Waves[index];
@@ -60,6 +61,9 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
             await context.SendMessageAsync(new RunFinished(runId, "parked", stop), cancellationToken: ct);
             return;
         }
+
+        // `stop --pause` was honoured by a team: the tasks that were running finished, none was started after. Park to be resumed as it is.
+        if (results.Any(r => r.Status == TeamStatus.Paused)) { await context.SendMessageAsync(await RunPause.ParkAsync(svc, runId, ct), cancellationToken: ct); return; }
 
         var failed = results.Where(r => r.Status == TeamStatus.Failed).ToList();
         var blocked = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
@@ -215,6 +219,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
     private async ValueTask HandleAsync(IntegrationReady msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
         var s = svc.Settings;
+        if (RunPause.Requested(svc, msg.RunId)) { await context.SendMessageAsync(await RunPause.ParkAsync(svc, msg.RunId, cancellationToken), cancellationToken: cancellationToken); return; } // `stop --pause`
         // Parked only for the merge question, same commit: nothing is verified again, the question is asked straight away.
         if (await MergeWait.StillWaitingAsync(svc, msg.RunId, cancellationToken))
         {
@@ -605,7 +610,21 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         .SendsMessage<MergeApprovalRequest>()
         .SendsMessage<RunFinished>();
 
+    /// Sends the run's final result. From here the result wins: a stop held for the merge is dropped (RunGuard.Complete), not applied after it.
+    private static ValueTask Final(IWorkflowContext context, RunFinished end, CancellationToken cancellationToken)
+    {
+        RunGuard.Complete(end.RunId);
+        return context.SendMessageAsync(end, cancellationToken: cancellationToken);
+    }
+
+    /// Opening the PR and merging is not cut by a stop request: it is held until this handler is done (RunGuard), so nothing is left half-merged.
     private async ValueTask HandleVerifiedAsync(IntegrationVerified msg, IWorkflowContext context, CancellationToken cancellationToken = default)
+    {
+        using var noStopMidMerge = RunGuard.Critical(msg.RunId);
+        await MergeVerifiedAsync(msg, context, cancellationToken);
+    }
+
+    private async ValueTask MergeVerifiedAsync(IntegrationVerified msg, IWorkflowContext context, CancellationToken cancellationToken)
     {
         var s = svc.Settings;
         await svc.StageAsync(msg.RunId, "merge", "opening the pull request and applying the merge policy", ct: cancellationToken);
@@ -615,7 +634,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         {
             var text = Checkpoint.DriftMessage(msg.RunId, approved.Change, drift);
             await Checkpoint.LogAsync(svc, msg.RunId, "drift", approved.Change, text, commits: drift, ct: cancellationToken);
-            await context.SendMessageAsync(new RunFinished(msg.RunId, Checkpoint.DriftStatus, text), cancellationToken: cancellationToken);
+            await Final(context, new RunFinished(msg.RunId, Checkpoint.DriftStatus, text), cancellationToken: cancellationToken);
             return;
         }
         var handover = svc.LoadHandover(msg.RunId);
@@ -666,7 +685,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         // A split run ends at its PRs whatever the tier: a person merges them, Api first. Blocks and manual waits still end as they would.
         if (svc.IsSplit && !action.IsBlocked)
         {
-            await context.SendMessageAsync(SplitMerge.Finished(msg.RunId, prs), cancellationToken: cancellationToken);
+            await Final(context, SplitMerge.Finished(msg.RunId, prs), cancellationToken);
             return;
         }
         await ApplyMergeActionAsync(msg.RunId, action, verdict, github, comments, url, branch, teams, context, cancellationToken);
@@ -711,15 +730,15 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         {
             case { IsOpenForReview: true }:
                 // The factory never merges in review mode: the run ends at the PR and a person merges it.
-                await context.SendMessageAsync(new RunFinished(runId, "ready_for_review",
+                await Final(context, new RunFinished(runId, "ready_for_review",
                     svc.PullRequests is DryRunPullRequests ? $"merge {branch} into {s.BaseBranch} yourself ({url})" : url), cancellationToken: cancellationToken);
                 break;
             case MergeAction.Blocked when verdict.Blocks.All(b => b.IsManualVerifyPending):
                 // Nothing failed: the run waits on a person doing a check, so it parks and says how to record it.
-                await context.SendMessageAsync(new RunFinished(runId, "parked", ManualWait(runId, teams, verdict.Blocks)), cancellationToken: cancellationToken);
+                await Final(context, new RunFinished(runId, "parked", ManualWait(runId, teams, verdict.Blocks)), cancellationToken: cancellationToken);
                 break;
             case MergeAction.Blocked:
-                await context.SendMessageAsync(new RunFinished(runId, "merge_blocked", string.Join("\n", blocks)), cancellationToken: cancellationToken);
+                await Final(context, new RunFinished(runId, "merge_blocked", string.Join("\n", blocks)), cancellationToken: cancellationToken);
                 break;
             case MergeAction.AwaitApproval approval when github is not null:
                 // An approval names the commit it was given for. The PR on the host is what gets merged, so its head must be the
@@ -728,7 +747,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 var prHead = await github.HeadAsync(url, cancellationToken);
                 if (!string.Equals(prHead, head, StringComparison.OrdinalIgnoreCase))
                 {
-                    await context.SendMessageAsync(new RunFinished(runId, "parked",
+                    await Final(context, new RunFinished(runId, "parked",
                         $"pr_head_moved {url}: the PR branch is at {prHead} but the Factory pushed {head}. Someone pushed commits the Factory did not make (or GitHub is still catching up after our push); " +
                         "no approval counts until a person looks. Review the PR, then re-run with --run-id once it is settled."), cancellationToken: cancellationToken);
                     break;
@@ -741,7 +760,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     var p = await policies.ApprovedPerPolicyAsync(url, cancellationToken);
                     if (!p.Approved)
                     {
-                        await context.SendMessageAsync(new RunFinished(runId, "parked",
+                        await Final(context, new RunFinished(runId, "parked",
                             p.PolicyMissing ? $"policy_missing {url}: {p.Why}" : $"{WaitAdvice.ApprovalOutcome} {url}: Azure DevOps policies are not satisfied at {head}: {p.Why}. Approve the PR on Azure DevOps, then re-run with --run-id."), cancellationToken: cancellationToken);
                         break;
                     }
@@ -753,7 +772,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     if (!a.Approved)
                     {
                         var stale = a.Stale > 0 ? $"; {a.Stale} earlier /approve named another commit, so it no longer counts" : "";
-                        await context.SendMessageAsync(new RunFinished(runId, "parked",
+                        await Final(context, new RunFinished(runId, "parked",
                             $"{WaitAdvice.ApprovalOutcome} {url} ({a.Missing} more /approve from {string.Join(", ", approval.approvers)}{stale}). Comment on the PR: {Core.ApproveLine(head)}"), cancellationToken: cancellationToken);
                         break;
                     }
@@ -764,7 +783,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 catch (InvalidOperationException e)
                 {
                     // The host refused: usually the head moved between the check and the merge. Nothing merged.
-                    await context.SendMessageAsync(new RunFinished(runId, "parked",
+                    await Final(context, new RunFinished(runId, "parked",
                         $"merge_refused {url}: the host would not merge commit {head} (the PR head probably moved after approval, or a required check is pending). Nothing was merged. Look at the PR and re-run with --run-id. {e.Message}"), cancellationToken: cancellationToken);
                     break;
                 }
@@ -773,12 +792,12 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     // A change run: the code is merged, now the registry PR at the approved commit. One `merged` row carries both.
                     var code = new CodeMerge(url, head, by, singleOperator, registry.Commit);
                     await PairedMerge.RecordCodeMergedAsync(svc, runId, code, cancellationToken);
-                    await context.SendMessageAsync(await PairedMerge.FinishAsync(svc, runId, registry, code, cancellationToken), cancellationToken: cancellationToken);
+                    await Final(context, await PairedMerge.FinishAsync(svc, runId, registry, code, cancellationToken), cancellationToken);
                     break;
                 }
                 await svc.LogAsync(runId, "merge", LedgerKinds.Merge, outcome: "merged",
                     payload: JsonSerializer.Serialize(new { url, head, by, single_operator = singleOperator }), ct: cancellationToken);
-                await context.SendMessageAsync(new RunFinished(runId, "merged", string.Join(", ", by)), cancellationToken: cancellationToken);
+                await Final(context, new RunFinished(runId, "merged", string.Join(", ", by)), cancellationToken: cancellationToken);
                 break;
             case MergeAction.AwaitApproval approval: // no PR host to read: ask a human
                 await context.SendMessageAsync(new MergeApprovalRequest(runId, url, approval.tier.ToString(), verdict.Reasons.ToArray()),
@@ -791,7 +810,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 break;
             case { IsMergeNow: true } when RegistryApproval.Recorded(s.RunDir(runId)) is not null:
                 // Host auto-merge completes the code PR later, unpinned and without the registry PR: a change run ships both together or neither.
-                await context.SendMessageAsync(new RunFinished(runId, "parked",
+                await Final(context, new RunFinished(runId, "parked",
                     $"auto_merge_refused {url}: a change run completes its code PR and its registry PR together, each pinned to the commit that was approved, and host auto-merge cannot do that. " +
                     "Nothing was merged. Use a tiered merge policy (Merge.enforcement tiered in .factory/policy.yaml) and re-run with --run-id."), cancellationToken: cancellationToken);
                 break;
@@ -801,13 +820,13 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                 var autoHead = await svc.Git.HeadAsync(svc.Git.IntegrationPath(runId), cancellationToken);
                 if (github is not null && await github.HeadAsync(url, cancellationToken) is var seen && !string.Equals(seen, autoHead, StringComparison.OrdinalIgnoreCase))
                 {
-                    await context.SendMessageAsync(new RunFinished(runId, "parked",
+                    await Final(context, new RunFinished(runId, "parked",
                         $"pr_head_moved {url}: the PR branch is at {seen} but the Factory pushed {autoHead}. Someone pushed commits the Factory did not make (or GitHub is still catching up after our push); " +
                         "auto-merge was not enabled. Review the PR, then re-run with --run-id once it is settled."), cancellationToken: cancellationToken);
                     break;
                 }
                 await svc.PullRequests.EnableAutoMergeAsync(url, autoHead, cancellationToken);
-                await context.SendMessageAsync(new RunFinished(runId, "auto_merge_enabled", url), cancellationToken: cancellationToken);
+                await Final(context, new RunFinished(runId, "auto_merge_enabled", url), cancellationToken: cancellationToken);
                 break;
         }
     }
@@ -828,12 +847,13 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         if (msg.NoAnswer)
         {
             // Nobody could be asked: the build is done and passed, so the run parks and says how to answer (never a merge, never a failure).
-            await context.SendMessageAsync(await MergeWait.ParkAsync(svc, msg.RunId, cancellationToken), cancellationToken: cancellationToken);
+            await Final(context, await MergeWait.ParkAsync(svc, msg.RunId, cancellationToken), cancellationToken);
             return;
         }
+        using var noStopMidMerge = RunGuard.Critical(msg.RunId);
         await svc.LogAsync(msg.RunId, "merge", LedgerKinds.Merge, outcome: msg.Merged ? "merged" : "not_merged",
             payload: JsonSerializer.Serialize(new { msg.ApprovedBy }), ct: cancellationToken);
-        await context.SendMessageAsync(new RunFinished(msg.RunId, msg.Merged ? "merged" : "not_merged", msg.ApprovedBy ?? ""),
+        await Final(context, new RunFinished(msg.RunId, msg.Merged ? "merged" : "not_merged", msg.ApprovedBy ?? ""),
             cancellationToken: cancellationToken);
     }
 
@@ -947,6 +967,7 @@ internal sealed class FinalizeExecutor(FactoryServices svc) : Executor("Finalize
 
     private async ValueTask HandleAsync(RunFinished msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
+        RunGuard.Complete(msg.RunId); // a stop during Finalize cannot replace the result
         await svc.LogAsync(msg.RunId, "finalize", LedgerKinds.Run, outcome: msg.Status, payload: JsonSerializer.Serialize(msg), ct: cancellationToken);
         if (Directory.Exists(svc.Settings.RegistryPath))
         {

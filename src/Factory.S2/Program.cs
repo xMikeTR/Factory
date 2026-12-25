@@ -94,6 +94,7 @@ try
 
         case "run":
         {
+            SafeConsole.Install(); // a closed terminal must not be able to crash the run before its end is recorded
             // --repair <failed run id>: cut from that run's integration branch, re-run only the tasks its failures blame.
             var repairOf = opts.GetValueOrDefault("repair");
             // A brand-new project has no repository yet: create it with an empty baseline before anything reads it.
@@ -131,10 +132,10 @@ try
                 await Factory.Harness.Registry.RunAttempt.EndAsync(ProgressLedger(settings), runId, o.Status, o.Reason, CancellationToken.None);
                 if (RunOutcome.NeedsExplaining(o.Status)) Console.WriteLine(ExplainCommand.Hint(runId, Required(opts, "repo")));
             }
-            return await RunOutcomeFile.RecordAsync(settings.RunDir(runId), runId, async () =>
+            try { return await RunOutcomeFile.RecordAsync(settings.RunDir(runId), runId, async () =>
             {
             using var cts = new CancellationTokenSource();
-            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+            using var control = RunControlHost.Start(settings.RunDir(runId), runId, cts, holdsRun: alive != null); // Ctrl+C, SIGTERM, SIGHUP and `factory-s2 stop`
 
             // A change handover builds from the registry commit a person approved on the PR host, read from a worktree at that commit.
             var handoverArg = Required(opts, "handover");
@@ -299,7 +300,8 @@ try
             return result is null
                 ? new RunOutcome("no_result", "run ended without a result", 1)
                 : new RunOutcome(result.Status, result.Detail, RunOutcome.ExitCodeOf(result.Status));
-            }, Ended, resets => UsageLimitStop.LogAsync(ServiceWiring.ProgressLedger(settings), runId, resets, CancellationToken.None));
+            }, Ended, resets => UsageLimitStop.LogAsync(ServiceWiring.ProgressLedger(settings), runId, resets, CancellationToken.None)); }
+            catch (OperationCanceledException) { Console.WriteLine($"run {runId} cancelled"); return 1; } // already recorded as `cancelled` by RecordAsync
         }
 
         case "digest":
@@ -468,6 +470,9 @@ try
             Console.Write(Factory.Harness.Registry.WorkDigestReport.RenderMetrics(m));
             return 0;
         }
+
+        case "stop":
+            return await StopCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
 
         case "explain":
             return await ExplainCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);

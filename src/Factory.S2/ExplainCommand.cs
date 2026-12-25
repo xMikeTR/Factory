@@ -93,6 +93,7 @@ public static class ExplainCommand
         "checkpoint" => "parked at a checkpoint: the run stopped for a person to look at it",
         "checkpoint_drift" => "parked at a checkpoint: registry main has moved since the design was approved",
         "parked" when e.Cause == "usage_limit" => "stopped on the model usage limit (parked: nothing failed, and nothing is lost)",
+        "parked" when e.Cause == "paused" => "paused by you (parked: nothing failed, and nothing is lost)",
         "parked" => "parked: it waits for a person",
         "cancelled" => "cancelled",
         _ => "failed (" + e.Status + ")",
