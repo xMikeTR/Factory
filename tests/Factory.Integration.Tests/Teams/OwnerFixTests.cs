@@ -3,6 +3,7 @@ using Factory.Core;
 using Factory.Harness;
 using Factory.Integration.Tests.Support;
 using Factory.S2;
+using Factory.S2.Git;
 using Factory.S2.Teams;
 using Microsoft.Extensions.AI;
 using Xunit;
@@ -210,5 +211,64 @@ public sealed class OwnerFixTests
         Assert.Empty(h.Rows(LedgerKinds.TaskReopened));
         Assert.Contains(h.Rows(LedgerKinds.TaskEvent), e => e.TaskId == "T-004" && e.Payload!.Contains(PopupFile) && e.Payload.Contains("T-002, which writes"));
         Assert.NotEqual(TeamStatus.Passed, result.Status);
+    }
+
+    /// The page team's own branch also changed the popup file (a write outside its scope), so the owner's fix cannot merge into it.
+    private static async Task<string> ClashInPageTeamAsync(TeamHarness h, Team pageTeam)
+    {
+        var wt = await h.Services.Git.EnsureTeamAsync(TeamHarness.RunId, pageTeam.Id.Value, default);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(wt, PopupFile))!);
+        await File.WriteAllTextAsync(Path.Combine(wt, PopupFile), Backdrop.Replace("fixed", "absolute"));
+        await h.GitIn(wt, "add", PopupFile);
+        await h.GitIn(wt, "commit", "-q", "-m", "local change to the popup file");
+        return wt;
+    }
+
+    [Fact]
+    public async Task An_owner_fix_that_conflicts_with_the_page_teams_branch_parks_the_team_keeps_the_page_work_and_the_person_resolves_it_by_the_message()
+    {
+        var model = new ScriptedChatClient(PopupTurns(Backdrop).Concat(PageTurns()).Concat(FixTurn(Fixed)).ToArray());
+        using var h = await HarnessAsync(model);
+        var (popupTeam, pageTeam) = StoreRun(h);
+        var runner = new TeamRunner(h.Services, h.Handover, TeamHarness.RunId);
+        await runner.RunAsync(popupTeam, NoAnswers, default);
+        var pageWt = await ClashInPageTeamAsync(h, pageTeam);
+
+        // the team runner throws it (the wave turns it into the park, see MergeConflictWaveTests)
+        var clash = (await Assert.ThrowsAsync<MergeConflictException>(() => runner.RunAsync(pageTeam, NoAnswers, default))).Conflict;
+
+        Assert.Contains(PopupFile, clash.Files);
+        Assert.Equal(pageWt, clash.Worktree);
+        Assert.Equal(GitWorkspace.TeamBranch(TeamHarness.RunId, popupTeam.Id.Value), clash.Branch);
+        // no merge state left, and the page task's own uncommitted work is back
+        var gitDir = (await h.GitIn(pageWt, "rev-parse", "--absolute-git-dir")).Output.Trim();
+        Assert.False(File.Exists(Path.Combine(gitDir, "MERGE_HEAD")));
+        Assert.Equal("", (await h.GitIn(pageWt, "diff", "--name-only", "--diff-filter=U")).Output.Trim());
+        Assert.Equal(Page, await File.ReadAllTextAsync(Path.Combine(pageWt, PageFile)));
+        var calls = model.Remaining;
+
+        // not resolved: the same park again, nothing is asked of the model
+        var again = (await Assert.ThrowsAsync<MergeConflictException>(() => runner.RunAsync(pageTeam, NoAnswers, default))).Conflict;
+        Assert.Equal((clash.Branch, clash.Into, clash.Worktree), (again.Branch, again.Into, again.Worktree));
+        Assert.Equal(clash.Files, again.Files);
+        Assert.Equal(calls, model.Remaining);
+        Assert.Equal(Page, await File.ReadAllTextAsync(Path.Combine(pageWt, PageFile)));
+
+        // the person does what the message says: merge the branch in that folder, keep the owner's fix, add only the file, commit
+        var message = MergeConflictStop.Message([clash], "factory-s2 run --run-id x");
+        Assert.Contains($"git merge --no-edit {clash.Branch}", message);
+        var merge = await ProcessRunner.RunAsync("git", ["merge", "--no-edit", clash.Branch], pageWt, TimeSpan.FromSeconds(30));
+        Assert.NotEqual(0, merge.ExitCode);
+        await File.WriteAllTextAsync(Path.Combine(pageWt, PopupFile), Fixed);
+        await h.GitIn(pageWt, "add", PopupFile);
+        await h.GitIn(pageWt, "commit", "-q", "--no-edit");
+
+        var done = await runner.RunAsync(pageTeam, NoAnswers, default);
+
+        Assert.True(done.Status == TeamStatus.Passed, done.Status + ": " + done.Failure + done.Blocked?.Question);
+        Assert.Equal(0, model.Remaining);                                            // the owner was not asked a second time
+        Assert.Single(h.Rows(LedgerKinds.TaskReopened));
+        Assert.Equal(Page, await File.ReadAllTextAsync(Path.Combine(h.Services.Git.IntegrationPath(TeamHarness.RunId), PageFile)));
+        Assert.Equal(Fixed, await File.ReadAllTextAsync(Path.Combine(h.Services.Git.IntegrationPath(TeamHarness.RunId), PopupFile)));
     }
 }

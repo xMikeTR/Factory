@@ -53,11 +53,16 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         {
             // What else happened in the wave is not lost: a failed team is said now (the resume replays it as failed), and a blocked task gets
             // its needs-decision raised now (the id is reused on resume), so designc can answer while the limit resets.
-            var open = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
-            var ids = await NeedsDecisionIdsAsync(runId, open, ct);
-            var also = string.Join("; ", results.Where(r => r.Status == TeamStatus.Failed).Select(f => $"{f.TeamId} failed ({f.Failure})")
-                .Concat(open.Select(b => $"{b.TaskId} needs a decision ({ids[b.TaskId]})")));
+            var also = await AlsoInWaveAsync(runId, results, ct);
             var stop = await UsageLimitStop.LogAsync(svc.Ledger, runId, string.IsNullOrEmpty(limited.Failure) ? null : limited.Failure, ct, also);
+            await context.SendMessageAsync(new RunFinished(runId, "parked", stop), cancellationToken: ct);
+            return;
+        }
+
+        // Two branches changed the same lines: nobody's task failed, and only a person can merge them. Same run id goes on after that.
+        if (results.Where(r => r.Conflict is not null).Select(r => r.Conflict!).ToList() is { Count: > 0 } clashes)
+        {
+            var stop = await MergeConflictStop.LogAsync(svc.Ledger, runId, clashes, ct, await AlsoInWaveAsync(runId, results, ct));
             await context.SendMessageAsync(new RunFinished(runId, "parked", stop), cancellationToken: ct);
             return;
         }
@@ -94,6 +99,16 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         {
             await context.SendMessageAsync(new WaveCompleted(runId, index), cancellationToken: ct);
         }
+    }
+
+    /// What else happened in a wave that is cut short: a failed team is said now (the resume replays it as failed), and a blocked task gets its
+    /// needs-decision raised now (the id is reused on resume), so designc can answer while the run is parked.
+    private async Task<string> AlsoInWaveAsync(string runId, TeamResult[] results, CancellationToken ct)
+    {
+        var open = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
+        var ids = await NeedsDecisionIdsAsync(runId, open, ct);
+        return string.Join("; ", results.Where(r => r.Status == TeamStatus.Failed).Select(f => $"{f.TeamId} failed ({f.Failure})")
+            .Concat(open.Select(b => $"{b.TaskId} needs a decision ({ids[b.TaskId]})")));
     }
 
     /// A change handover's gate per unit, at the end of the unit's tasks: a unit whose last task ran in this wave is `passed` when every
@@ -200,6 +215,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         try { return await runner.RunAsync(team, answers, ct); }
         catch (Exception e) when (e is not OperationCanceledException)
         {
+            if (MergeConflictException.In(e) is { } clash) return new TeamResult(team.Id.Value, TeamStatus.MergeConflict, Failure: e.Message, Conflict: clash);
             if (ModelUsageLimitException.In(e) is { } limit) return new TeamResult(team.Id.Value, TeamStatus.UsageLimit, Failure: limit.Resets ?? "");
             return new TeamResult(team.Id.Value, TeamStatus.Failed, Failure: e.Message);
         }

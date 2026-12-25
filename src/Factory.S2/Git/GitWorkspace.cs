@@ -573,10 +573,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
             if (already.ExitCode == 0) return;
             var merge = await GitAsync(integration, ct, check: false, "merge", "--no-ff", "-m", $"factory: merge {teamId}", branch);
             if (merge.ExitCode != 0)
-            {
-                await GitAsync(integration, ct, check: false, "merge", "--abort");
-                throw new InvalidOperationException($"merge of {branch} into integration conflicted:\n{merge.Tail()}");
-            }
+                await FailMergeAsync(integration, branch, "integration", "--no-ff", $"merge of {branch} into integration conflicted:\n{merge.Tail()}", ct);
         }
         finally { _mergeLock.Release(); }
     }
@@ -587,14 +584,23 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
 
     /// Merge another team's finished branch into this team's worktree (a task of an earlier team was fixed after this team was cut). Idempotent.
     /// The caller sets uncommitted work aside first: nothing here touches it.
-    public async Task MergeTeamIntoAsync(string runId, string teamId, string worktree, CancellationToken ct)
+    public async Task MergeTeamIntoAsync(string runId, string teamId, string worktree, string ownTeam, CancellationToken ct)
     {
         if (await HasTeamAsync(runId, teamId, worktree, ct)) return;
         using var noStopMidMerge = RunGuard.Critical(runId);
         var merge = await GitAsync(worktree, ct, check: false, "merge", "--no-edit", "-m", $"factory: take the fix of {teamId}", TeamBranch(runId, teamId));
         if (merge.ExitCode == 0) return;
-        await GitAsync(worktree, ct, check: false, "merge", "--abort");
-        throw new InvalidOperationException($"merge of {TeamBranch(runId, teamId)} into {worktree} conflicted:\n{merge.Tail()}");
+        await FailMergeAsync(worktree, TeamBranch(runId, teamId), TeamBranch(runId, ownTeam), "--no-edit", $"merge of {TeamBranch(runId, teamId)} into {worktree} conflicted:\n{merge.Tail()}", ct);
+    }
+
+    /// A merge that exited non-zero. Unmerged paths are read before the abort: only they make it a content conflict (a person can resolve it), not
+    /// git's wording. The abort leaves no merge state behind; any other failure (a missing branch, a lock, a broken repository) is thrown as itself.
+    private async Task FailMergeAsync(string dir, string branch, string into, string flag, string failure, CancellationToken ct)
+    {
+        var unmerged = await GitAsync(dir, ct, check: false, "diff", "--name-only", "-z", "--diff-filter=U");
+        var files = unmerged.ExitCode == 0 ? unmerged.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : [];
+        await GitAsync(dir, ct, check: false, "merge", "--abort");
+        throw files.Length > 0 ? new MergeConflictException(new MergeConflict(branch, into, dir, flag, files), failure) : new InvalidOperationException(failure);
     }
 
     /// Lines changed and files changed between the base branch and integration.
