@@ -61,7 +61,7 @@ internal static class OwnerFix
         if (sameTeam) return null;
         await svc.Git.MergeTeamAsync(runId, ownerTeam.Id.Value, ct);
         await using (await AsideAsync(svc, runId, team.Id.Value, page, worktree, ct))
-            await svc.Git.MergeTeamIntoAsync(runId, ownerTeam.Id.Value, worktree, ct);
+            await svc.Git.MergeTeamIntoAsync(runId, ownerTeam.Id.Value, worktree, team.Id.Value, ct);
         return null;
     }
 

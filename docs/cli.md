@@ -325,7 +325,7 @@ factory-s2 explain first --repo .
 
 Exit codes: 0 explained, 1 no runs or no ledger rows.
 
-Reads the ledger and the run folder; no model, no network, no container. The cause is one of: `in_progress`, `none`, `drift`, `setup`, `plan_preflight`, `checks_unrunnable`, `codegen_failed`, `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress`, `turn_budget`, `verify_budget`, `usage_limit`, `worktree_race`, `tests_failed`, `needs_decision`, `review_open`, `cancelled`, `paused`, `unknown`, and it says where to fix it (design, setup, code, factory). If the run has no `run_ended` row (a crash or a kill), it says the run "has not ended" and has little else to report. Some causes say to start again with a new run id, because the same id does not retry an abandoned task; others say to re-run with `--run-id <id>` to resume.
+Reads the ledger and the run folder; no model, no network, no container. The cause is one of: `in_progress`, `none`, `drift`, `setup`, `plan_preflight`, `checks_unrunnable`, `codegen_failed`, `scope_reverted`, `tool_format`, `reply_cut_off`, `no_progress`, `turn_budget`, `verify_budget`, `usage_limit`, `merge_conflict`, `worktree_race`, `tests_failed`, `needs_decision`, `review_open`, `cancelled`, `paused`, `unknown`, and it says where to fix it (design, setup, code, factory). If the run has no `run_ended` row (a crash or a kill), it says the run "has not ended" and has little else to report. Some causes say to start again with a new run id, because the same id does not retry an abandoned task; others say to re-run with `--run-id <id>` to resume.
 
 ### `stop`
 

@@ -91,6 +91,14 @@ public static class RunExplainer
                 [$"after the limit resets, resume the same run: {ResumeCommand.Line(rows, runId)}"]);
         }
 
+        // Two branches of the run changed the same lines: nobody's task failed and nothing is lost; a person merges them, then the same run id goes on. Only the last attempt's row counts.
+        if (status == "parked" && LastMergeConflict(rows) is { } clash)
+        {
+            ev.AddRange(clash.Clashes);
+            ev.Add("no task failed because of it; both branches are unchanged and no merge is left half done");
+            return ("merge_conflict", "code", $"The run stopped because two branches changed the same file and git could not merge them: {string.Join(", ", clash.Files)}. Nothing is lost.", ev, [clash.Next]);
+        }
+
         // The person asked for a pause (`factory-s2 stop --pause`): nobody's failure, and the same run id goes on. Only the last attempt's row counts.
         if (status == "parked" && LastPause(rows) is { } next)
         {
@@ -270,6 +278,23 @@ public static class RunExplainer
         var start = rows.ToList().FindLastIndex(r => r.Kind == LedgerKinds.RunStarted);
         var row = rows.Skip(start + 1).LastOrDefault(r => r.Kind == LedgerKinds.UsageLimit);
         return row is null ? null : (Text(Doc(row.Payload), "resets"), Text(Doc(row.Payload), "next") ?? "");
+    }
+
+    /// The merge conflict the last attempt parked on: each clash as a sentence, the files, and the `next` text the park carried.
+    private static (List<string> Clashes, List<string> Files, string Next)? LastMergeConflict(IReadOnlyList<LedgerEvent> rows)
+    {
+        var start = rows.ToList().FindLastIndex(r => r.Kind == LedgerKinds.RunStarted);
+        var row = rows.Skip(start + 1).LastOrDefault(r => r.Kind == LedgerKinds.Dispatch && r.Outcome == "merge_conflict");
+        if (row is null || Doc(row.Payload) is not { } doc || Prop(doc, "conflicts") is not { ValueKind: JsonValueKind.Array } list) return null;
+        var clashes = new List<string>();
+        var files = new List<string>();
+        foreach (var c in list.EnumerateArray())
+        {
+            var fs = Prop(c, "Files") is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().Select(f => f.GetString() ?? "").ToList() : [];
+            files.AddRange(fs);
+            clashes.Add($"{Text(c, "Branch")} and {Text(c, "Into")} both changed {string.Join(", ", fs)}");
+        }
+        return (clashes, files.Distinct().ToList(), Text(doc, "next") ?? "merge the branches by hand, then resume the same run");
     }
 
     /// The command that resumes a run the person paused, from the last attempt's `run_paused` row.

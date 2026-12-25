@@ -14,9 +14,9 @@ namespace Factory.S2.Teams;
 
 using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.Core from inside Factory.*
 
-public enum TeamStatus { Passed, Blocked, Failed, Paused /* `factory-s2 stop --pause`: no further task was started; the run parks */, UsageLimit /* model usage ran out: neither passed nor failed; the run stops to be resumed */, NeedsOwnerFix /* a page rule is broken in a file an earlier task owns: handled inside TeamRunner (OwnerFix), never seen by a wave */ }
+public enum TeamStatus { Passed, Blocked, Failed, Paused /* `factory-s2 stop --pause`: no further task was started; the run parks */, UsageLimit /* model usage ran out: neither passed nor failed; the run stops to be resumed */, MergeConflict /* a merge of two branches stopped on a content conflict: the run parks for a person to merge by hand */, NeedsOwnerFix /* a page rule is broken in a file an earlier task owns: handled inside TeamRunner (OwnerFix), never seen by a wave */ }
 
-public sealed record TeamResult(string TeamId, TeamStatus Status, BlockedTask? Blocked = null, string? Failure = null, OwnerFixRequest? OwnerFix = null);
+public sealed record TeamResult(string TeamId, TeamStatus Status, BlockedTask? Blocked = null, string? Failure = null, OwnerFixRequest? OwnerFix = null, MergeConflict? Conflict = null);
 
 /// Runs one team's tasks, in order, in the team's worktree.
 ///
