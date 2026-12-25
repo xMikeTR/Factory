@@ -156,3 +156,26 @@ and the message names the missing relationship `From → To`.
   runs or attempts.
 - **The only change to the task-state DU is `Ready of Progress`.** The Queued state
   becomes `Ready {0;0}`, so that turn and verify budgets survive escalation and resume.
+
+## Stopping a run
+
+`factory-s2 stop <run-id> [--pause]` is the one way to stop a run from outside. It never signals or kills a process.
+
+| File in `.factory/runs/<id>/` | Written by | Content |
+|---|---|---|
+| `stop-request.json` | `stop` | `{"action": "cancel" or "pause", "at": "<UTC>", "by": "factory-s2 stop"}`. The running run polls for it every second (fixed, not a setting). A pause never replaces a cancel. The run removes it when it ends, and a new attempt ignores one left by an earlier attempt. |
+| `process.json` | the run, at start | `{"pid": n, "started": "<UTC start time of that process>", "host": "<machine name>"}` |
+
+Cancel: the existing cancellation path (Ctrl+C is the same). The model call and every child process (test commands, containers) are killed, the end is recorded as `cancelled` under the same run id, and the run resumes as before. A terminal that closes (SIGHUP) and SIGTERM do the same where the OS gives the process time. A cancel that arrives during a merge (a team into integration, or the pull request) is held until the merge is whole, then happens; Ctrl+C a second time in the run's own terminal forces it.
+
+Pause: the run starts no new task (checked before each task, each wave and the integration verify), tasks already running finish, then it ends. Ledger, for the project that reads it:
+- run ledger row `run_paused` (stage `run_control`, outcome `paused`, payload `{"resume": "<resume command>", "next": "<text>"}`), once per attempt, not mirrored into the registry;
+- the attempt's end is the usual `run` row with status `parked`, detail "paused by you, resume with ...", so the registry shows `parked`;
+- `explain` reports cause `paused`: "The run was paused by you, resume with <command>."; its timeline shows "paused by you (factory-s2 stop --pause)".
+Resume is the normal one (`--run-id <id>`): the stored plan and the ledger replay skip finished work.
+
+A cancelled run's end is the usual `run_aborted` row, status `cancelled`, `result.json` status `cancelled`.
+
+Dead run: when the request would go nowhere, `stop` checks the run's `run.lock` (the OS frees it when the process dies, however it dies) and `process.json` (the same pid with a different start time is another process). Process gone: it records the end as `cancelled` and says "Run X is not running any more. Recorded it as cancelled." Process alive: it writes the request. Another machine, or no evidence either way: it says it cannot tell and changes nothing.
+
+Stopping during planning (before a plan is stored) is a plain cancel.

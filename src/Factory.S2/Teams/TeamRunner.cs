@@ -14,7 +14,7 @@ namespace Factory.S2.Teams;
 
 using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.Core from inside Factory.*
 
-public enum TeamStatus { Passed, Blocked, Failed, UsageLimit /* model usage ran out: neither passed nor failed; the run stops to be resumed */, NeedsOwnerFix /* a page rule is broken in a file an earlier task owns: handled inside TeamRunner (OwnerFix), never seen by a wave */ }
+public enum TeamStatus { Passed, Blocked, Failed, Paused /* `factory-s2 stop --pause`: no further task was started; the run parks */, UsageLimit /* model usage ran out: neither passed nor failed; the run stops to be resumed */, NeedsOwnerFix /* a page rule is broken in a file an earlier task owns: handled inside TeamRunner (OwnerFix), never seen by a wave */ }
 
 public sealed record TeamResult(string TeamId, TeamStatus Status, BlockedTask? Blocked = null, string? Failure = null, OwnerFixRequest? OwnerFix = null);
 
@@ -45,8 +45,8 @@ public sealed class TeamRunner(FactoryServices svc, Handover handover, string ru
 
         foreach (var task in team.Tasks.Except(carried))
         {
-            var stop = await OwnerFix.RunTaskAsync(svc, handover, runId, team, task, worktree, baseline, answers, ct);
-            if (stop is not null) return stop;
+            if (RunPause.Requested(svc, runId)) return new TeamResult(teamId, TeamStatus.Paused);
+            if (await OwnerFix.RunTaskAsync(svc, handover, runId, team, task, worktree, baseline, answers, ct) is { } stop) return stop;
         }
 
         await svc.Git.MergeTeamAsync(runId, teamId, ct);

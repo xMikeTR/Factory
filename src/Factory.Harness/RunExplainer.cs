@@ -91,6 +91,13 @@ public static class RunExplainer
                 [$"after the limit resets, resume the same run: {ResumeCommand.Line(rows, runId)}"]);
         }
 
+        // The person asked for a pause (`factory-s2 stop --pause`): nobody's failure, and the same run id goes on. Only the last attempt's row counts.
+        if (status == "parked" && LastPause(rows) is { } next)
+        {
+            ev.Add("no new task was started after the request; tasks already running finished");
+            return ("paused", "none", $"The run was paused by you, resume with {next}.", ev, [$"paused by you, resume with {next}"]);
+        }
+
         // Parked only because a person has to act: not a failure. Decided by the end row's own text, so a run that waited and then went on is explained by how it ended.
         if (status == "parked" && Waiting(rows, runId, detail) is { } wait) return wait;
 
@@ -263,6 +270,14 @@ public static class RunExplainer
         var start = rows.ToList().FindLastIndex(r => r.Kind == LedgerKinds.RunStarted);
         var row = rows.Skip(start + 1).LastOrDefault(r => r.Kind == LedgerKinds.UsageLimit);
         return row is null ? null : (Text(Doc(row.Payload), "resets"), Text(Doc(row.Payload), "next") ?? "");
+    }
+
+    /// The command that resumes a run the person paused, from the last attempt's `run_paused` row.
+    private static string? LastPause(IReadOnlyList<LedgerEvent> rows)
+    {
+        var start = rows.ToList().FindLastIndex(r => r.Kind == LedgerKinds.RunStarted);
+        var row = rows.Skip(start + 1).LastOrDefault(r => r.Kind == LedgerKinds.RunPaused);
+        return row is null ? null : Text(Doc(row.Payload), "resume") ?? "the same --run-id";
     }
 
     private static List<string> Quote(List<string> ev, string? text) { if (!string.IsNullOrWhiteSpace(text)) ev.Add(Clean(text, 300)); return ev; }
@@ -484,6 +499,7 @@ public static class RunExplainer
             case LedgerKinds.UnitGate: return $"unit {Text(p, "unit")} {r.Outcome}";
             case LedgerKinds.TaskReopened: return $"task {r.TaskId} had passed but was sent back: {Text(p, "file")} broke the page rule {Text(p, "rule")} found while checking {Text(p, "page")}";
             case LedgerKinds.Checkpoint: return $"checkpoint {r.Outcome}";
+            case LedgerKinds.RunPaused: return "paused by you (factory-s2 stop --pause)";
             case LedgerKinds.UsageLimit: return "model usage limit reached" + (Text(p, "resets") is { } at ? $" ({at})" : "");
             case LedgerKinds.Run when r.TaskId is null: return $"run ended: {r.Outcome}";
             case LedgerKinds.RunAborted: return $"run aborted: {r.Outcome}";

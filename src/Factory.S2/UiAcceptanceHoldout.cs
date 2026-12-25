@@ -38,7 +38,8 @@ public sealed class UiAcceptanceHoldout(FactoryServices svc, string? designcDir)
             cts.CancelAfter(TimeSpan.FromMinutes(1));
             var stdout = p.StandardOutput.ReadToEndAsync(cts.Token);
             var stderr = p.StandardError.ReadToEndAsync(cts.Token);
-            await p.WaitForExitAsync(cts.Token);
+            try { await p.WaitForExitAsync(cts.Token); }
+            catch (OperationCanceledException) { try { p.Kill(true); } catch (InvalidOperationException) { /* already gone */ } throw; } // a stopped run leaves no node behind
             var text = await stdout;
             await stderr;
             if (p.ExitCode != 0) return (null, $"designc holdout-spec exited {p.ExitCode}");

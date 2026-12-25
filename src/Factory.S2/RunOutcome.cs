@@ -52,7 +52,7 @@ public static class RunOutcomeFile
                 FactoryRejectedException => "rejected",
                 _ => "failed",
             };
-            var reason = e is FactoryRejectedException or OperationCanceledException ? e.Message : $"{e.GetType().Name}: {e.Message}";
+            var reason = e is OperationCanceledException ? RunGuard.ReasonOf(runId) ?? e.Message : e is FactoryRejectedException ? e.Message : $"{e.GetType().Name}: {e.Message}";
             Write(runDir, runId, status, reason, null);
             await Report(ended, new RunOutcome(status, reason, 1));
             throw;
@@ -69,7 +69,7 @@ public static class RunOutcomeFile
         catch (Exception e) { Console.Error.WriteLine($"run end not reported ({e.GetType().Name}: {e.Message})"); }
     }
 
-    private static void Write(string runDir, string runId, string status, string reason, int? exitCode)
+    public static void Write(string runDir, string runId, string status, string reason, int? exitCode)
     {
         Directory.CreateDirectory(runDir);
         var json = JsonSerializer.Serialize(new { run = runId, status, reason, exitCode, at = DateTimeOffset.UtcNow },

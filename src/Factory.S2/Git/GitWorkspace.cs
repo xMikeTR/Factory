@@ -566,6 +566,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         await _mergeLock.WaitAsync(ct);
         try
         {
+            using var noStopMidMerge = RunGuard.Critical(runId); // a stop request waits until the merge is whole or aborted
             var integration = IntegrationPath(runId);
             var branch = TeamBranch(runId, teamId);
             var already = await GitAsync(integration, ct, check: false, "merge-base", "--is-ancestor", branch, "HEAD");
@@ -589,6 +590,7 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     public async Task MergeTeamIntoAsync(string runId, string teamId, string worktree, CancellationToken ct)
     {
         if (await HasTeamAsync(runId, teamId, worktree, ct)) return;
+        using var noStopMidMerge = RunGuard.Critical(runId);
         var merge = await GitAsync(worktree, ct, check: false, "merge", "--no-edit", "-m", $"factory: take the fix of {teamId}", TeamBranch(runId, teamId));
         if (merge.ExitCode == 0) return;
         await GitAsync(worktree, ct, check: false, "merge", "--abort");

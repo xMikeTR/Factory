@@ -34,6 +34,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
 
     private async Task RunWaveAsync(string runId, int index, DecisionAnswer[] answers, IWorkflowContext context, CancellationToken ct)
     {
+        if (RunPause.Requested(svc, runId)) { await context.SendMessageAsync(await RunPause.ParkAsync(svc, runId, ct), cancellationToken: ct); return; } // `stop --pause`: start nothing more
         await svc.EnsureRoutedAsync(runId, ct); // a resumed run is a new process: route again (same seed, same ladders)
         var handover = svc.LoadHandover(runId);
         var wave = svc.LoadDispatch(runId).Waves[index];
@@ -60,6 +61,9 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
             await context.SendMessageAsync(new RunFinished(runId, "parked", stop), cancellationToken: ct);
             return;
         }
+
+        // `stop --pause` was honoured by a team: the tasks that were running finished, none was started after. Park to be resumed as it is.
+        if (results.Any(r => r.Status == TeamStatus.Paused)) { await context.SendMessageAsync(await RunPause.ParkAsync(svc, runId, ct), cancellationToken: ct); return; }
 
         var failed = results.Where(r => r.Status == TeamStatus.Failed).ToList();
         var blocked = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
@@ -215,6 +219,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
     private async ValueTask HandleAsync(IntegrationReady msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
         var s = svc.Settings;
+        if (RunPause.Requested(svc, msg.RunId)) { await context.SendMessageAsync(await RunPause.ParkAsync(svc, msg.RunId, cancellationToken), cancellationToken: cancellationToken); return; } // `stop --pause`
         // Parked only for the merge question, same commit: nothing is verified again, the question is asked straight away.
         if (await MergeWait.StillWaitingAsync(svc, msg.RunId, cancellationToken))
         {
@@ -605,7 +610,14 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         .SendsMessage<MergeApprovalRequest>()
         .SendsMessage<RunFinished>();
 
+    /// Opening the PR and merging is not cut by a stop request: it is held until this handler is done (RunGuard), so nothing is left half-merged.
     private async ValueTask HandleVerifiedAsync(IntegrationVerified msg, IWorkflowContext context, CancellationToken cancellationToken = default)
+    {
+        using var noStopMidMerge = RunGuard.Critical(msg.RunId);
+        await MergeVerifiedAsync(msg, context, cancellationToken);
+    }
+
+    private async ValueTask MergeVerifiedAsync(IntegrationVerified msg, IWorkflowContext context, CancellationToken cancellationToken)
     {
         var s = svc.Settings;
         await svc.StageAsync(msg.RunId, "merge", "opening the pull request and applying the merge policy", ct: cancellationToken);
@@ -831,6 +843,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             await context.SendMessageAsync(await MergeWait.ParkAsync(svc, msg.RunId, cancellationToken), cancellationToken: cancellationToken);
             return;
         }
+        using var noStopMidMerge = RunGuard.Critical(msg.RunId);
         await svc.LogAsync(msg.RunId, "merge", LedgerKinds.Merge, outcome: msg.Merged ? "merged" : "not_merged",
             payload: JsonSerializer.Serialize(new { msg.ApprovedBy }), ct: cancellationToken);
         await context.SendMessageAsync(new RunFinished(msg.RunId, msg.Merged ? "merged" : "not_merged", msg.ApprovedBy ?? ""),

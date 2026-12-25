@@ -53,6 +53,7 @@ public sealed class TaskAwareModel : IChatClient
         if (task == "planner") { lock (_planner) step = _planner.Count > 0 ? _planner.Dequeue() : throw new InvalidOperationException("scripted model: planner ran out of steps"); }
         else lock (_tasks) step = _tasks.TryGetValue(task, out var q) && q.Count > 0 ? q.Dequeue() : throw new InvalidOperationException($"scripted model: {task} ran out of steps");
         if (ReferenceEquals(step, Limit)) throw new ModelUsageLimitException("claude reported an error: You've hit your 5-hour limit · " + ResetsText, ResetsText);
+        if (step.AdditionalProperties?.TryGetValue("effect", out var effect) == true && effect is Action act) act(); // ScriptedChatClient.After: something happens on the disk as this step is taken
         return Task.FromResult(step);
     }
 
