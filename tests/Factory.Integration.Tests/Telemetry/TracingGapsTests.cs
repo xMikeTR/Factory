@@ -21,6 +21,8 @@ public sealed class FakeLangfuse : IDisposable
     public ConcurrentQueue<Call> Calls { get; } = new();
     public int Status { get; set; } = 200;
     public TimeSpan Delay { get; set; }
+    /// When set, a request is answered only after this is signalled (no clock involved).
+    public ManualResetEventSlim? Hold { get; set; }
     public string Url { get; }
 
     public FakeLangfuse()
@@ -55,6 +57,7 @@ public sealed class FakeLangfuse : IDisposable
             var body = await new StreamReader(c.Request.InputStream).ReadToEndAsync();
             Calls.Enqueue(new Call(c.Request.HttpMethod, c.Request.Url!.AbsolutePath, c.Request.Headers["Authorization"], body));
             if (Delay > TimeSpan.Zero) await Task.Delay(Delay);
+            if (Hold is { } hold) await Task.Run(() => hold.Wait(TimeSpan.FromSeconds(30)));
             try { c.Response.StatusCode = Status; c.Response.Close(); } catch { }
         }
     }
@@ -176,6 +179,7 @@ public class CheckSpanTests
     }
 }
 
+[Collection(Support.ProcessEnvCollection.Name)] // swaps the static FactoryTelemetry.Scores, which a task running in another class would also post to
 public class TaskScoreTests
 {
     private static LangfuseTarget Target(FakeLangfuse f) => new(f.Url, "pk-lf-public", "sk-lf-secret");
@@ -262,15 +266,26 @@ public class TaskScoreTests
     [Fact]
     public void A_slow_server_neither_blocks_the_caller_nor_runs_past_the_short_timeout()
     {
-        using var lf = new FakeLangfuse { Delay = TimeSpan.FromSeconds(3) };
-        var warnings = new List<string>();
-        var scores = new LangfuseScores(Target(lf), warnings.Add, TimeSpan.FromMilliseconds(300));
-        var sw = Stopwatch.StartNew();
-        scores.SubmitBoolean(new string('a', 32), new string('b', 16), "task_passed", true);
-        Assert.True(sw.ElapsedMilliseconds < 200, "Submit must return at once");
-        scores.Drain(TimeSpan.FromSeconds(5));
-        Assert.True(sw.ElapsedMilliseconds < 2000);
-        Assert.Contains("no answer in time", Assert.Single(warnings));
+        // The server holds its answer until released, so both claims are ordering facts, not elapsed times.
+        using var held = new ManualResetEventSlim();
+        using var lf = new FakeLangfuse { Hold = held };
+        try
+        {
+            // 1. Submit does not wait for the server: with a long timeout, a Submit that waited would still be stuck here.
+            var patient = new List<string>();
+            var slow = new LangfuseScores(Target(lf), patient.Add, TimeSpan.FromSeconds(60));
+            Assert.True(Task.Run(() => slow.SubmitBoolean(new string('a', 32), new string('b', 16), "task_passed", true)).Wait(TimeSpan.FromSeconds(20)), "Submit waited for the server");
+            Assert.Empty(patient);
+
+            // 2. A send does not run past its own short timeout: it ends with the warning while the server is still holding.
+            var warnings = new List<string>();
+            var scores = new LangfuseScores(Target(lf), warnings.Add, TimeSpan.FromMilliseconds(300));
+            scores.SubmitBoolean(new string('a', 32), new string('b', 16), "task_passed", true);
+            scores.Drain(TimeSpan.FromSeconds(10));       // a cap 30 times the 300 ms timeout: a send that ignored its timeout is still pending here
+            Assert.False(held.IsSet);
+            Assert.Contains("no answer in time", Assert.Single(warnings));
+        }
+        finally { held.Set(); }
     }
 }
 
