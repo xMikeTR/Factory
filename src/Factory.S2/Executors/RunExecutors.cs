@@ -685,7 +685,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         // A split run ends at its PRs whatever the tier: a person merges them, Api first. Blocks and manual waits still end as they would.
         if (svc.IsSplit && !action.IsBlocked)
         {
-            await context.SendMessageAsync(SplitMerge.Finished(msg.RunId, prs), cancellationToken: cancellationToken);
+            await Final(context, SplitMerge.Finished(msg.RunId, prs), cancellationToken);
             return;
         }
         await ApplyMergeActionAsync(msg.RunId, action, verdict, github, comments, url, branch, teams, context, cancellationToken);
@@ -792,7 +792,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                     // A change run: the code is merged, now the registry PR at the approved commit. One `merged` row carries both.
                     var code = new CodeMerge(url, head, by, singleOperator, registry.Commit);
                     await PairedMerge.RecordCodeMergedAsync(svc, runId, code, cancellationToken);
-                    await context.SendMessageAsync(await PairedMerge.FinishAsync(svc, runId, registry, code, cancellationToken), cancellationToken: cancellationToken);
+                    await Final(context, await PairedMerge.FinishAsync(svc, runId, registry, code, cancellationToken), cancellationToken);
                     break;
                 }
                 await svc.LogAsync(runId, "merge", LedgerKinds.Merge, outcome: "merged",

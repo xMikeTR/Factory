@@ -38,10 +38,10 @@ public class RunControlTests
 
         private Fixture(TeamHarness h, TaskAwareModel model, string handover) { (H, Model, _handover) = (h, model, handover); }
 
-        public static async Task<Fixture> CreateAsync(string? oneScript = null, IPullRequests? pullRequests = null, MergePolicy? mergePolicy = null)
+        public static async Task<Fixture> CreateAsync(string? oneScript = null, IPullRequests? pullRequests = null, MergePolicy? mergePolicy = null, Func<FactorySettings, FactorySettings>? shape = null)
         {
             var model = new TaskAwareModel();
-            var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), pullRequests: pullRequests, mergePolicy: mergePolicy, seedRepo: repo =>
+            var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), pullRequests: pullRequests, mergePolicy: mergePolicy, shapeSettings: shape, seedRepo: repo =>
             {
                 File.WriteAllText(Path.Combine(repo, "tests", "Fares.Data.Tests", "one.sh"), oneScript ?? $"test -f {One}\n");
                 File.WriteAllText(Path.Combine(repo, "tests", "Fares.Data.Tests", "two.sh"), $"test -f {Two}\n");
@@ -307,6 +307,46 @@ public class RunControlTests
         Assert.NotEmpty(ends);
         Assert.DoesNotContain(ends, e => e.Outcome == "cancelled");
         Assert.DoesNotContain(f2.H.Ledger.Events, e => e.RunId == Run && e.Kind == LedgerKinds.RunAborted && e.Outcome == "cancelled");
+    }
+
+    private static string SecondRepo()
+    {
+        var dir = Directory.CreateTempSubdirectory("rc-ui-").FullName;
+        File.WriteAllText(Path.Combine(dir, "README.md"), "ui\n");
+        foreach (var args in new[] { new[] { "init", "-q", "-b", "main" }, ["config", "user.name", "factory-test"], ["config", "user.email", "factory-test@localhost"], ["add", "-A"], ["commit", "-q", "-m", "base"] })
+        {
+            var psi = new ProcessStartInfo("git") { WorkingDirectory = dir, UseShellExecute = false };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!;
+            p.WaitForExit();
+            Assert.Equal(0, p.ExitCode);
+        }
+        return dir;
+    }
+
+    [Fact]
+    public async Task A_stop_that_arrives_while_a_split_run_opens_its_pull_requests_does_not_turn_the_finished_run_into_cancelled()
+    {
+        var pr = new StopsDuringPr(Run);
+        // two named repos make the run a split run (one PR per repo); Api is the fixture repo, Ui a second small repo
+        using var f2 = await Fixture.CreateAsync(pullRequests: pr, shape: st => st with { Repos = new Dictionary<string, string> { ["Api"] = st.RepoPath, ["Ui"] = SecondRepo() } });
+        Assert.True(f2.H.Services.IsSplit);
+        pr.RunDir = f2.RunDir;
+        f2.Model.ForTask("T-001", Works(One)).ForTask("T-002", Works(Two));
+        using var cts = new CancellationTokenSource();
+        using var host = RunControlHost.Start(f2.RunDir, Run, cts, poll: TimeSpan.FromMilliseconds(30), signals: false, say: _ => { });
+
+        var code = await RunOutcomeFile.RecordAsync(f2.RunDir, Run, async () =>
+        {
+            var r = await f2.RunAsync(cts.Token);
+            return new RunOutcome(r!.Status, r.Detail, 0);
+        });
+
+        Assert.Equal(0, code);
+        Assert.False(cts.IsCancellationRequested);
+        var json = JsonDocument.Parse(File.ReadAllText(RunOutcomeFile.PathIn(f2.RunDir))).RootElement;
+        Assert.True("ready_for_review" == json.GetProperty("status").GetString(), json.ToString());
+        Assert.DoesNotContain(f2.H.Ledger.Events, e => e.RunId == Run && RunExplainer.IsEnd(e) && e.Outcome == "cancelled");
     }
 
     [Fact]

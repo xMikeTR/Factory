@@ -46,7 +46,7 @@ public class PairedMergeTests
     private static MergePolicy Policy(MergeEnforcement e) => new(e, Core.DefaultMergePolicy.AutoMergeMaxRisk, Core.DefaultMergePolicy.AutoMergeMaxChangedLines);
 
     private static async Task<(TeamHarness H, FakeAzdo Code, FakeAzdo Reg, List<string> Log, ScriptedChatClient Model)> StartAsync(
-        MergeEnforcement? enforcement = null, Func<FactorySettings, FactorySettings>? shape = null, string suite = "true")
+        MergeEnforcement? enforcement = null, Func<FactorySettings, FactorySettings>? shape = null, string suite = "true", string runId = TeamHarness.RunId)
     {
         var log = new List<string>();
         var code = new FakeAzdo("code", CodePr, log);
@@ -54,17 +54,17 @@ public class PairedMergeTests
         var model = new ScriptedChatClient();
         var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), suite, pullRequests: code, shapeSettings: shape,
             mergePolicy: Policy(enforcement ?? MergeEnforcement.NewTiered(Microsoft.FSharp.Collections.ListModule.Empty<string>())));
-        code.Head = () => h.Services.Git.HeadAsync(h.Services.Git.IntegrationPath(TeamHarness.RunId), default);
+        code.Head = () => h.Services.Git.HeadAsync(h.Services.Git.IntegrationPath(runId), default);
         reg.PolicyOk = true;
         h.Services.RegistryHost = reg;
         // What the start-of-run check records for a change run.
-        Directory.CreateDirectory(h.Services.Settings.RunDir(TeamHarness.RunId));
-        File.WriteAllText(RegistryApproval.RecordPath(h.Services.Settings.RunDir(TeamHarness.RunId)),
+        Directory.CreateDirectory(h.Services.Settings.RunDir(runId));
+        File.WriteAllText(RegistryApproval.RecordPath(h.Services.Settings.RunDir(runId)),
             JsonSerializer.Serialize(new ApprovedRegistry("c1", RegPr, S, "")));
         return (h, code, reg, log, model);
     }
 
-    private static Task<RunFinished?> RunAsync(TeamHarness h, ScriptedChatClient model, bool first)
+    private static Task<RunFinished?> RunAsync(TeamHarness h, ScriptedChatClient model, bool first, string runId = TeamHarness.RunId, CancellationToken ct = default)
     {
         if (first)
             model.Enqueue(
@@ -75,7 +75,7 @@ public class PairedMergeTests
                 Call("declare_done", new { summary = "added BookingStatus" }),
                 Say("done"));
         else model.Enqueue();
-        return WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), new NoHuman(), default);
+        return WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(runId, h.WriteHandoverJson()), new NoHuman(), ct);
     }
 
     private sealed class NoHuman : IHumanChannel
@@ -101,6 +101,30 @@ public class PairedMergeTests
         Assert.Equal(RegPr, p.RootElement.GetProperty("registry").GetProperty("pr").GetString());
         Assert.Equal(S, p.RootElement.GetProperty("registry").GetProperty("commit").GetString());
         Assert.Equal(head, p.RootElement.GetProperty("head").GetString()); // the existing row shape is kept
+    }
+
+    [Fact]
+    public async Task A_stop_that_arrives_while_the_two_PRs_are_merged_does_not_turn_the_merged_run_into_cancelled()
+    {
+        const string run = "paired-stop-1";   // RunGuard is static and keyed by run id: this test has an id of its own
+        var (h, code, reg, log, model) = await StartAsync(runId: run);
+        using var _h = h;
+        using var cts = new CancellationTokenSource();
+        RunGuard.Attach(run, cts);
+        try
+        {
+            code.OnMerge = () => RunGuard.Cancel(run, "cancelled by you (factory-s2 stop)", _ => { });   // the stop lands while the code PR completes
+
+            var result = await RunAsync(h, model, first: true, run, cts.Token);
+
+            Assert.Equal("merged", result?.Status);
+            Assert.False(cts.IsCancellationRequested);
+            Assert.Equal(2, log.Count);                                   // the code PR and the registry PR were both completed
+            Assert.True(code.Completed && reg.Completed);
+            Assert.DoesNotContain(h.Ledger.Events, e => e.RunId == run && RunExplainer.IsEnd(e) && e.Outcome == "cancelled");
+            Assert.DoesNotContain(h.Ledger.Events, e => e.RunId == run && e.Kind == LedgerKinds.RunAborted);
+        }
+        finally { RunGuard.Detach(run); }
     }
 
     [Fact]
