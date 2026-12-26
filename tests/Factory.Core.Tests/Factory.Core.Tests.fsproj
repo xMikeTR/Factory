@@ -55,6 +55,7 @@
     <Compile Include="GeneratedBoundaryTests.fs" />
     <Compile Include="FrozenReviewTests.fs" />
     <Compile Include="FileSizeTests.fs" />
+    <Compile Include="PopupTasksTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 

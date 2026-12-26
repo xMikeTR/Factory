@@ -165,6 +165,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             brief += "\n\n" + uiTests.TrimEnd();
         if (UiGeneratedTestsBrief.MachineFileSection(handover) is { } machineFiles)
             brief += "\n\n" + machineFiles.TrimEnd();
+        if (UiGeneratedTestsBrief.PopupFilesSection(await svc.PopupFilesToBuildAsync(handover, runId, ct)) is { } popupFiles)
+            brief += "\n\n" + popupFiles.TrimEnd();
         if (BaselineProbe.Brief(svc.Settings, runId) is { } probe)
             brief += "\n\n" + probe.TrimEnd();
         var mapSource = new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList());
@@ -185,11 +187,12 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
                 """);
 
         var pagesMissing = await svc.PagesMissingPlacementsAsync(handover, runId, ct);
+        var popupFilesToBuild = await svc.PopupFilesToBuildAsync(handover, runId, ct);
         var nearLimit = await svc.NearLimitFilesAsync(runId, ct);
         var signals = new TurnSignals();
         var ws = new ScopedWorkspace(svc.Settings.RepoPath, [], [], [], signals, referenceMaps: mapSource);
         var agent = svc.Agents.Create(new AgentScope(runId, Roles.Planner), ModelTier.Frontier, Briefs.Prompt("planner"),
-            ws.PlannerTools(schema.RootElement, plan => Core.ValidatePlan(handover, plan, svc.Settings.RepoNames, pagesMissing, nearLimit, svc.Settings.FileSizeRule.MaxLines).Errors), TurnBudget.ForPlanning("submit_plan"));
+            ws.PlannerTools(schema.RootElement, plan => Core.ValidatePlan(handover, plan, svc.Settings.RepoNames, pagesMissing, nearLimit, svc.Settings.FileSizeRule.MaxLines, popupFilesToBuild).Errors), TurnBudget.ForPlanning("submit_plan"));
         var response = await agent.RunAsync(brief, cancellationToken: ct);
 
         if (signals.SubmittedPlan is { } plan) await File.WriteAllTextAsync(svc.Settings.PlanPath(runId), plan, ct);
@@ -217,7 +220,7 @@ internal sealed class PlanValidatorExecutor(FactoryServices svc) : Executor("Pla
         var path = svc.Settings.PlanPath(msg.RunId);
         var handover = svc.LoadHandover(msg.RunId);
         var validation = File.Exists(path)
-            ? Core.ValidatePlan(handover, await File.ReadAllTextAsync(path, cancellationToken), svc.Settings.RepoNames, await svc.PagesMissingPlacementsAsync(handover, msg.RunId, cancellationToken), await svc.NearLimitFilesAsync(msg.RunId, cancellationToken), svc.Settings.FileSizeRule.MaxLines)
+            ? Core.ValidatePlan(handover, await File.ReadAllTextAsync(path, cancellationToken), svc.Settings.RepoNames, await svc.PagesMissingPlacementsAsync(handover, msg.RunId, cancellationToken), await svc.NearLimitFilesAsync(msg.RunId, cancellationToken), svc.Settings.FileSizeRule.MaxLines, await svc.PopupFilesToBuildAsync(handover, msg.RunId, cancellationToken))
             : new PlanValidation(null!, ["No plan was submitted: call submit_plan with the whole plan."]);
         // The probe's rule joins the validator's: a task only on satisfied elements needs a stated reason.
         if (validation.IsValid && BaselineProbe.PlanErrors(svc.Settings, msg.RunId, await File.ReadAllTextAsync(path, cancellationToken)) is { Length: > 0 } probeErrors)
