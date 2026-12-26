@@ -67,6 +67,13 @@ public static class CliOptions
         warn.WriteLine($"warning: {issue.Message}");
     }
 
+    /// A screen whose arrow to the API names no operation gets no generated client: said on stderr, never stopping the run. Silent when FACTORY_CODEGEN=off.
+    public static void WarnUiClient(Handover handover, string? codegen, TextWriter warn)
+    {
+        if (string.Equals(codegen, "off", StringComparison.OrdinalIgnoreCase)) return;
+        foreach (var issue in UiClientCheck.Advisories(handover)) warn.WriteLine($"warning: {issue.Message}. {issue.Fix}");
+    }
+
     /// A state that needs a write with no data to send, and no route in the design that has any: refused before any model call (`check` says the same).
     public static void RequireUiRoutes(Handover handover)
     {

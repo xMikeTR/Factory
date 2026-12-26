@@ -237,7 +237,10 @@ public static class HandoverCheck
             }
 
             if (!string.Equals(env.GetValueOrDefault("FACTORY_CODEGEN"), "off", StringComparison.OrdinalIgnoreCase))
+            {
                 errors.AddRange(HandoverChecks.Codegen(handover, input.Repo is { } repo && Directory.Exists(repo) ? CodegenPolicyFile.Load(Path.GetFullPath(repo)).Csharp : null));
+                warnings.AddRange(UiClientCheck.Advisories(handover));
+            }
 
             return new CheckReport(errors, warnings);
         }
