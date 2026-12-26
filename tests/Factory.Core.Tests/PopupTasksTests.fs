@@ -76,4 +76,20 @@ let tests : (string * (unit -> unit)) list =
           let h = { handover with Elements = [ el "ui" (Some "Ui") [ "src/loans/**" ]; el "api" (Some "Api") [ "src/loans/**" ] ] }
           let ui = tk "T-1" "ui" [ renew ] []
           equal [ PopupTasks.Finding.Writers(renew, [ "RenewDialog" ], []) ] (PopupTasks.check h inApi (plan [ ui ])) "wrong repo"
-          equal [] (PopupTasks.check h inApi (plan [ tk "T-1" "api" [ renew ] [] ])) "right repo" ]
+          equal [] (PopupTasks.check h inApi (plan [ tk "T-1" "api" [ renew ] [] ])) "right repo"
+      "popup tasks: a moved popup's task must also write the old file", fun () ->
+          let old = "src/loans/LoanDialogs.tsx"
+          let moved = [ { popup renew [ "RenewDialog" ] with MovedFrom = Some old } ]
+          let withOld = [ tk "T-1" "ui" [ renew; old ] []; tk "T-3" "ui" [ page ] [ "T-1" ] ]
+          equal [] (findings moved withOld) "correct plan: no finding at all"
+          let without = [ tk "T-1" "ui" [ renew ] []; tk "T-3" "ui" [ page ] [ "T-1" ] ]
+          let fs = findings moved without
+          equal [ PopupTasks.Finding.OldFileNotWritten(renew, old, [ TaskId "T-1" ]) ] fs "refused"
+          check ((PopupTasks.describe fs.Head).Contains old) "message names the old path"
+          // the host page as the old file: the page task removes it, no demand on the popup task
+          equal [] (findings [ { popup renew [ "RenewDialog" ] with MovedFrom = Some page } ] without) "old file is the page"
+          // an old file no task may write: no demand
+          let h = { handover with ProtectedPaths = [ p old ] }
+          equal [] (PopupTasks.check h moved (plan without)) "not writable"
+          // writing the old file when it is the page: no SharedTask either
+          equal [] (findings [ { popup renew [ "RenewDialog" ] with MovedFrom = Some page } ] [ tk "T-1" "ui" [ renew; page ] [] ]) "page write is not shared" ]

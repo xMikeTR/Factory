@@ -73,7 +73,7 @@ public static partial class UiGeneratedTestsBrief
             + "Each file below holds popups of a page and has to be built. Give each file exactly one task whose `writes` names that exact path (no glob that covers another of these files, and not the page task). "
             + "Small helpers beside it (for example `Stem*.tsx`) may be in the same task. The task of the page that hosts the popups must `dependsOn` it (directly or through other tasks) and must not write the file. The plan is rejected otherwise.\n"
             + string.Join("\n", list.Select(f => $"- `{f.File}`: popups {string.Join(", ", f.Popups.Select(p => $"`{p}`"))}; hosted by {string.Join(", ", f.Hosts.Select(h => $"`{h}`"))}"
-                + (f.MovedFrom is { } old ? $"; the popup moves out of `{old.Value}`: this task moves it, so it may write both `{f.File}` and `{old.Value}`" : "")))
+                + (f.MovedFrom is { } old ? $"; the popup moves out of `{old.Value}`: this task moves it, so it may write both `{f.File}` and `{old.Value}`; delete the old file, or if a file the task may not write still imports it, leave it as a one-line re-export of the new file" : "")))
             + "\n";
     }
 }

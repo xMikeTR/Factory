@@ -14,6 +14,8 @@ module PopupTasks =
         /// One task writes two files that each need their own task (two popup files, or a popup file and the page that hosts it).
         | SharedTask of TaskId * files: string list
         /// The task that writes the hosting page does not depend on the task that writes the popup file.
+        /// The popup moves out of a file a task may write, and its own task does not write that old file (so it could not remove it).
+        | OldFileNotWritten of file: string * old: string * tasks: TaskId list
         | PageBeforePopup of page: string * pageTask: TaskId * popupTasks: TaskId list * file: string * popups: string list
 
     let private ancestors (byId: Map<TaskId, PlannedTask>) (task: PlannedTask) : Set<TaskId> =
@@ -51,9 +53,18 @@ module PopupTasks =
                   if ws.Length <> 1 then Finding.Writers(p.File, p.Popups, ws |> List.map (fun t -> t.Id))
               for t in plan.Tasks do
                   let mine = todo |> List.filter (fun p -> writers p |> List.exists (fun w -> w.Id = t.Id))
-                  let hosts = mine |> List.collect (fun p -> p.Hosts) |> List.distinct |> List.filter (fun h -> writes h t)
+                  let olds = mine |> List.choose (fun p -> p.MovedFrom)
+                  // A host the popup's task writes only to remove the moved popup from it is not a second job.
+                  let hosts = mine |> List.collect (fun p -> p.Hosts) |> List.distinct |> List.filter (fun h -> writes h t && not (List.contains h olds))
                   if mine.Length > 1 || not hosts.IsEmpty then
                       Finding.SharedTask(t.Id, (mine |> List.map (fun p -> p.File)) @ hosts)
+              for p in todo do
+                  match p.MovedFrom with
+                  | Some old when not (List.contains old p.Hosts) && writable handover old ->
+                      let ws = writers p
+                      if not ws.IsEmpty && not (ws |> List.exists (writes old)) then
+                          Finding.OldFileNotWritten(p.File, old, ws |> List.map (fun t -> t.Id))
+                  | _ -> ()
               for p in todo do
                   let popupTasks = writers p
                   if not popupTasks.IsEmpty then
@@ -74,5 +85,7 @@ module PopupTasks =
             $"The popup file '{f}' (popups {names ps}) is written by more than one task ({ids ts}). Keep one task per popup file: name the path exactly in that task only, and narrow any glob in the others so it does not cover '{f}'."
         | Finding.SharedTask(t, fs) ->
             $"Task {t.Value} writes more than one file that needs its own task ({names fs}). A popup file is built by its own task, apart from other popup files and from the page that hosts it: split it, and make the page task depend on the popup tasks. Name each popup file exactly so a glob does not cover the others."
+        | Finding.OldFileNotWritten(f, old, ts) ->
+            $"The popup file '{f}' takes a popup out of '{old}', and task {ids ts} does not write '{old}', so it cannot remove the popup there. Add the exact path '{old}' to that task's writes."
         | Finding.PageBeforePopup(page, pt, ts, f, ps) ->
             $"Task {pt.Value} writes the page '{page}', which hosts the popups {names ps} built in '{f}' by task {ids ts}, but does not depend on it. Add the dependency (directly or through other tasks) so the page runs after the popup."
