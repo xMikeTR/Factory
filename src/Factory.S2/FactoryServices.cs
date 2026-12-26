@@ -244,6 +244,7 @@ public sealed class FactoryServices(
         foreach (var group in placed)
         {
             var file = group.Key;
+            if (!PopupTasks.writable(handover, file)) continue; // no task could build it, so the planner is not told to
             var git = PageGit(handover, file);
             var ids = await PlacementIdsAsync(git, runId, there, ct);
             bool exists;

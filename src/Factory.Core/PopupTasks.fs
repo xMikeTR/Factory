@@ -28,11 +28,11 @@ module PopupTasks =
 
     /// A file no task may write (outside every code area, or protected) cannot get a task: a popup kept where it was built.
     /// Such a file is left out here, or every plan would be refused.
-    let private writable (handover: Handover) (file: string) =
+    let writable (handover: Handover) (file: string) =
         match PathPattern.create file with
         | Error _ -> false
         | Ok p ->
-            handover.Elements |> List.exists (fun e -> e.CodeAreas |> List.exists (fun ca -> PathPattern.isWithin p ca))
+            handover.Elements |> List.exists (fun e -> e.InScope && e.CodeAreas |> List.exists (fun ca -> PathPattern.isWithin p ca))
             && not (handover.ProtectedPaths |> List.exists (fun pp -> pp.Value <> PathPattern.machineGlob && PathPattern.mayOverlap pp p))
             && not (PathPattern.isMachineFile file)
 

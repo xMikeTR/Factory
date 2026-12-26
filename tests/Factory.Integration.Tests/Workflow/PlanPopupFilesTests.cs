@@ -27,7 +27,10 @@ public sealed class PlanPopupFilesTests
             FSharpOption<UiMachineInfo>.None, layoutPlan);
         var host = new UiScreen(page.Screen, page.Component, page.File, page.Spec, page.Template, page.Components, page.Previews, page.Holdout, page.HoldoutCases,
             page.Planned, page.Machine, page.Paths, FCore.ToList(["renew-dialog"]), page.ModalComponents, page.MachineFile, page.MachineInfo, FSharpOption<UiLayoutPlan>.None);
-        return h.WithUi(FCore.ToList([host, popup]));
+        // The fixture's elements do not cover the page's folder: the web app does, so a task may write there.
+        var web = new ElementSpec(ElementId.NewElementId("web"), "web", FCore.ToList([PathPatternModule.createOrFail("src/**")]), RiskLevel.Low, true,
+            FSharpOption<string>.None, FSharpOption<string>.None, FCore.ToList<ElementGap>([]), FSharpOption<string>.None);
+        return h.WithElements([.. h.Elements, web]).WithUi(FCore.ToList([host, popup]));
     }
 
     /// A copy of the page's code as the popup file: it holds every placement of the spec.
@@ -59,6 +62,14 @@ public sealed class PlanPopupFilesTests
         var moving = await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, Place, "src/old/RenewDialog.tsx"), TeamHarness.RunId, default);
         Assert.Equal("src/old/RenewDialog.tsx", Assert.Single(moving).MovedFrom!.Value);
         Assert.Contains("src/old/RenewDialog.tsx", Factory.S2.UiGeneratedTestsBrief.PopupFilesSection(moving)!);
+    }
+
+    [Fact]
+    public async Task A_popup_file_no_task_may_write_is_not_asked_for()
+    {
+        var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), UiHandoverDir.Create());
+        using var _ = s.Harness;
+        Assert.Empty(await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, "outside-every-area/RenewDialog.tsx", null), TeamHarness.RunId, default));
     }
 
     [Fact]
