@@ -192,6 +192,25 @@ public class BriefsTests
             FactoryCore.ToList<TaskId>([]), FactoryCore.ToList<DecisionId>([]), FactoryCore.ToList<VerifyEntry>([]), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     [Fact]
+    public async Task A_placed_popup_is_named_in_the_page_task_and_the_popup_task()
+    {
+        var h = await UiHandoverAsync();
+        var s = h.Ui.Single();
+        var place = "src/popups/ConfirmDialog.tsx";
+        var page = new UiScreen(s.Screen, s.Component, s.File, s.Spec, s.Template, s.Components, s.Previews, s.Holdout, s.HoldoutCases, s.Planned, s.Machine, s.Paths,
+            FactoryCore.ToList(["confirm"]), s.ModalComponents, s.MachineFile, s.MachineInfo, s.Layout);
+        var layout = Microsoft.FSharp.Core.FSharpOption<UiLayoutPlan>.Some(new UiLayoutPlan(place, false, Microsoft.FSharp.Core.FSharpOption<string>.Some(place), Microsoft.FSharp.Core.FSharpOption<string>.None));
+        var popup = new UiScreen("confirm", "ConfirmDialog", "", s.Spec, s.Template, s.Components, s.Previews, s.Holdout, s.HoldoutCases, s.Planned, s.Machine, s.Paths,
+            FactoryCore.ToList<string>([]), s.ModalComponents, s.MachineFile, s.MachineInfo, layout);
+        var handover = h.WithUi(FactoryCore.ToList([page, popup]));
+
+        var pageBrief = Briefs.Task(handover, Writer(s.File), [], null, null, null).Text;
+        Assert.Contains($"Import `ConfirmDialog` from `{place}`", pageBrief);
+        var popupBrief = Briefs.Task(handover, Writer("src/popups/*.tsx"), [], null, null, null).Text;
+        Assert.Contains($"Component `ConfirmDialog` of popup `confirm` belongs in `{place}`", popupBrief);
+    }
+
+    [Fact]
     public async Task A_task_that_owns_a_screen_is_told_the_files_and_the_layout_rule_and_any_other_task_is_not()
     {
         var handover = await UiHandoverAsync();

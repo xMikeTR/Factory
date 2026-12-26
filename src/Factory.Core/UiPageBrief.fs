@@ -29,13 +29,17 @@ module UiPageBrief =
         let name = pattern.Replace('\\', '/').Split('/') |> Array.last
         Path.GetFileNameWithoutExtension name
 
-    /// The popups (overlay screens) this task builds: one of its elements is named like the popup's component, or one of its write
+    /// The popups (overlay screens) this task builds: a popup with a decided file (`Layout.Place`) when one of its write patterns matches
+    /// that file; otherwise one of its elements is named like the popup's component, or one of its write
     /// paths is a file named like it. Popups have no file of their own in the handover, so this is how the task is recognised.
     let popupsBuiltBy (all: UiScreen list) (elementNames: string list) (writes: string list) : UiScreen list =
         let overlays = UiOverlay.names all
         all |> List.filter (fun s ->
             overlays.Contains s.Screen
-            && (List.contains s.Component elementNames || writes |> List.exists (fun w -> stem w = s.Component)))
+            && (match s.Layout |> Option.bind (fun l -> l.Place) with
+                | Some place ->
+                    writes |> List.exists (fun w -> match PathPattern.create w with Ok g -> PathPattern.matches g place | Error _ -> false)
+                | None -> List.contains s.Component elementNames || writes |> List.exists (fun w -> stem w = s.Component)))
 
     let private fileName (p: string) = p.Replace('\\', '/').Split('/') |> Array.last
     let private manifestPath (c: UiText) = "ui-contract/manifests/" + fileName c.Path
@@ -84,6 +88,20 @@ module UiPageBrief =
             if not modal.IsEmpty then
                 sb.AppendLine().AppendLine("Modal popups:") |> ignore
                 for p in modal do sb.AppendLine(modalLine p : string) |> ignore
+            let place (s: UiScreen) = s.Layout |> Option.bind (fun l -> l.Place)
+            let built = popups |> List.choose (fun p -> place p |> Option.map (fun f -> p, f))
+            let imported =
+                hosted |> List.filter (fun h -> (place h).IsSome && not (popups |> List.exists (fun p -> p.Screen = h.Screen)))
+                |> List.distinctBy (fun h -> h.Screen)
+            if not built.IsEmpty || not imported.IsEmpty then
+                sb.AppendLine().AppendLine("Popup files:") |> ignore
+                for p, f in built do
+                    sb.AppendLine($"- Component `{p.Component}` of popup `{p.Screen}` belongs in `{f}`, exported by that name; small helpers go beside it; it must not import the page or another popup.") |> ignore
+                    match p.Layout |> Option.bind (fun l -> l.MovedFrom) with
+                    | Some old -> sb.AppendLine($"  It moves out of `{old}`: remove it there and update the imports, within the paths this task may write.") |> ignore
+                    | None -> ()
+                for h in imported do
+                    sb.AppendLine($"- Import `{h.Component}` from `{(place h).Value}`; other tasks built it, so do not rebuild or copy it. Keep the page's file to layout and wiring. Put API calls in `src/data/` unless the repo already has its own place for them.") |> ignore
             let roles = popups |> List.choose roleLine
             if not roles.IsEmpty then
                 sb.AppendLine().AppendLine("Popup roles (the page's tests find a popup by its role):") |> ignore

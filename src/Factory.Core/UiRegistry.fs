@@ -248,7 +248,17 @@ module UiBrief =
 
     /// What the implementer must do for a page that hosts new-style overlays (designc docs/ui-state-graph.md "Overlays"). The Factory's generated
     /// path tests check each of these (`UiOverlayPathTest`): the rules here and the checks there are the same list.
-    let overlayRulesIn (source: MachineSource) (overlays: string list) : string =
+    let overlayRulesPlaced (source: MachineSource) (placed: (string * string * string) list) (overlays: string list) : string =
+        let where =
+            let old = "They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either."
+            let placedNames = placed |> List.map (fun (o, _, _) -> o)
+            let rest = overlays |> List.filter (fun o -> not (List.contains o placedNames))
+            if placed.IsEmpty then old
+            else
+                let each = String.Join("; ", placed |> List.map (fun (o, c, f) -> $"`{c}` of overlay `{o}` is in `{f}`"))
+                let head = $"{each}. Import it from there, do not build it in the page's file."
+                if rest.IsEmpty then head
+                else head + " " + String.Join(", ", rest |> List.map (fun o -> $"`{o}`")) + " " + (old.Replace("They may", "may"))
         let names = String.Join(", ", overlays |> List.map (fun o -> $"`{o}`"))
         let hosts, fromRule, dismiss =
             match source with
@@ -276,15 +286,23 @@ module UiBrief =
              | _ -> "- A page state with `meta.unsaved: true` registers a `beforeunload` handler while the page is in it (call `event.preventDefault()` and set `event.returnValue`), and removes it when the page leaves that state. A page state that is not unsaved must not warn.")
             "- An overlay transition with `sends` makes the page handle that event (the page's transitions on it are already in the machine); `closes: true` closes the overlay after it. Only a transition that commits (the page state's pending request, e.g. Save) sends a write request: staging, Apply, Cancel and Revert change the machine's state and what is shown, and never call the API."
             (match source with
-             | NoLibrary -> "- The overlay screens' own specs (below) are components the page renders. They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either. They are not pages: do not give them a route or a state owner of their own, and the page still owns the one state."
-             | _ -> "- The overlay screens' own specs (below) are components the page renders. They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either. They are not pages: do not give them a route or a machine of their own, and the page still owns the one machine and `useMachine`.")
+             | NoLibrary -> $"- The overlay screens' own specs (below) are components the page renders. {where} They are not pages: do not give them a route or a state owner of their own, and the page still owns the one state."
+             | _ -> $"- The overlay screens' own specs (below) are components the page renders. {where} They are not pages: do not give them a route or a machine of their own, and the page still owns the one machine and `useMachine`.")
         ])
+
+    let overlayRulesIn (source: MachineSource) (overlays: string list) : string = overlayRulesPlaced source [] overlays
 
     /// `generated`: the path of the machine file the Factory wrote (`UiMachineFile`); the same rules, told about that file instead of the machine text.
     let overlayRulesFor (generated: string option) (overlays: string list) : string =
         overlayRulesIn (match generated with Some f -> GeneratedFile f | None -> Library) overlays
 
     let overlayRules (overlays: string list) : string = overlayRulesFor None overlays
+
+    /// The hosted overlays that have a decided file (`Layout.Place`), as (screen, component, file).
+    let placedOverlays (all: UiScreen list) (overlays: string list) : (string * string * string) list =
+        overlays |> List.choose (fun o ->
+            all |> List.tryFind (fun x -> x.Screen = o)
+            |> Option.bind (fun x -> x.Layout |> Option.bind (fun l -> l.Place) |> Option.map (fun f -> o, x.Component, f)))
 
     /// Escape and a click outside an overlay change nothing, so the spec has no transition for them and designc's machine has no event. The
     /// brief adds one, `DISMISS`, to every overlay state that lacks it (`overlay.<state>.on.DISMISS = "closed"`), so the page still has one
@@ -364,7 +382,7 @@ module UiBrief =
                                   + " (a `click`, `fill` or `select` locator is a role and an accessible name; an `event` trigger is a request outcome, not a control). "
                                   + "Show the state the machine is in through what the page renders. The Factory's path tests (`ui-contract/tests/*.paths.page.test.tsx`) walk it" + (if combined then " in pairs `page|overlay`, also acting on the overlay's controls." else ".")) |> ignore
                     sb.AppendLine("The file also exports `unsavedStates` (the page states that hold unsaved changes), `errorText` (the text each page state shows as its error, by page state) and `openFrom` (the page states each overlay-opening event may open from).") |> ignore
-                    if combined then sb.AppendLine(overlayRulesFor s.MachineFile s.Overlays) |> ignore
+                    if combined then sb.AppendLine(overlayRulesPlaced (match s.MachineFile with Some f -> GeneratedFile f | None -> Library) (placedOverlays all s.Overlays) s.Overlays) |> ignore
                 | Some m when (match s.MachineInfo with Some i -> i.NoLibrary | None -> false) ->
                     // The repo has no XState: the machine is the description of the behaviour, built with what the repo already uses.
                     let combined = not s.Overlays.IsEmpty
@@ -373,14 +391,14 @@ module UiBrief =
                                   + (if combined then "Wire each event to the control named in `meta.events[EVENT].on` of its state" else "Wire each event to the control named in `machine.states[state].meta.events[EVENT].on`")
                                   + " (a `click`, `fill` or `select` locator is a role and an accessible name; an `event` trigger is a request outcome, not a control). "
                                   + "Show the state you are in through what the page renders. The Factory's path tests (`ui-contract/tests/*.paths.page.test.tsx`) walk it" + (if combined then " in pairs `page|overlay`, also acting on the overlay's controls." else ".")) |> ignore
-                    if combined then sb.AppendLine(overlayRulesIn NoLibrary s.Overlays) |> ignore
+                    if combined then sb.AppendLine(overlayRulesPlaced NoLibrary (placedOverlays all s.Overlays) s.Overlays) |> ignore
                     sb.AppendLine("```json").AppendLine(if combined then withDismiss m else m).AppendLine("```") |> ignore
                 | Some m when not s.Overlays.IsEmpty ->
                     sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}` (page and overlays)") |> ignore
                     sb.AppendLine("Implement this screen with `useMachine(createMachine(machine))` from `@xstate/react`, using the machine below as written (XState v5), so the page's states and events are the spec's. "
                                   + "Wire each event to the control named in `meta.events[EVENT].on` of its state (a `click`, `fill` or `select` locator is a role and an accessible name; an `event` trigger is a request outcome, not a control). "
                                   + "Show the state the machine is in through what the page renders. The Factory's path tests (`ui-contract/tests/*.paths.page.test.tsx`) walk it in pairs `page|overlay`, also acting on the overlay's controls.") |> ignore
-                    sb.AppendLine(overlayRules s.Overlays) |> ignore
+                    sb.AppendLine(overlayRulesPlaced Library (placedOverlays all s.Overlays) s.Overlays) |> ignore
                     sb.AppendLine("```json").AppendLine(withDismiss m).AppendLine("```") |> ignore
                 | Some m ->
                     sb.AppendLine().AppendLine($"### State machine of screen `{s.Screen}`") |> ignore
