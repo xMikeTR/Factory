@@ -66,6 +66,7 @@
     <Compile Include="UiSpec.fs" />
     <Compile Include="UiScenarioReport.fs" />
     <Compile Include="UiMachineFile.fs" />
+    <Compile Include="UiLayout.fs" />
     <Compile Include="UiPageBrief.fs" />
     <Compile Include="UiFeedback.fs" />
     <Compile Include="UiMutants.fs" />

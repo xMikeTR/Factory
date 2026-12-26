@@ -282,6 +282,36 @@
           "sha256": "fcc4bc78fb0e15c70e312cd677704488f12ccdd9d684fce6da359871a8f44ae6"
         }
       ]
+    },
+    {
+      "screen": "renew-dialog",
+      "spec": {
+        "path": "ui/specs/renew-dialog.json",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "template": {
+        "path": "ui/pack/templates/list-detail.json",
+        "sha256": "44021f9d918be83a2c31ce1e1dda1376efa87abb91ef27116a2f8372c69f3969"
+      },
+      "components": [
+        {
+          "name": "Button",
+          "path": "ui/pack/components/Button.json",
+          "sha256": "22a8c48ee75c792bc59362711eae7142f97e370fd650bb5423112fba9db81d24"
+        }
+      ],
+      "layout": {
+        "file": "src/loans/RenewDialog.tsx",
+        "shared": false
+      },
+      "previews": {
+        "approved_ts": 1700,
+        "files": {
+          "ready-chromium-linux.png": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      },
+      "holdout": null,
+      "holdout_cases": []
     }
   ]
 }

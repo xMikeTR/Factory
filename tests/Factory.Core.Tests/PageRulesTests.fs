@@ -15,7 +15,7 @@ let private text (t: string) : UiText = { Path = $"ui/pack/{t}.json"; Sha256 = "
 let private popup (screen: string) (comp: string) (spec: string) (template: string) (modal: UiText list) : UiScreen =
     { Screen = screen; Component = comp; File = ""; Spec = { Path = "ui/specs/p.json"; Sha256 = ""; Text = spec }
       Template = { Path = "ui/pack/templates/dialog.json"; Sha256 = ""; Text = template }
-      Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = []; ModalComponents = modal; MachineFile = None; MachineInfo = None }
+      Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = None; Paths = []; Overlays = []; ModalComponents = modal; MachineFile = None; MachineInfo = None; Layout = None }
 
 let private page (overlays: string list) : UiScreen =
     { popup "orders" "OrdersPage" "{}" "{}" [] with File = "src/OrdersPage.tsx"; Overlays = overlays }

@@ -140,11 +140,13 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         var handoverJson = await File.ReadAllTextAsync(svc.Settings.HandoverCopyPath(runId), ct);
         using var schema = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "prompts", "plan.schema.json"), ct));
         // Whether each page gets a generated machine file is decided here, from the base branch, so the plan is drafted knowing it; the seed keeps it.
-        if (UiOverlay.pages(svc.LoadHandover(runId).Ui).Any(p => p.Machine is not null))
+        if (UiOverlay.pages(svc.LoadHandover(runId).Ui).Any(p => p.Machine is not null) || svc.LoadHandover(runId).Ui.Any(s => s.Layout is not null))
         {
             var uiGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
             await using var baseline = await uiGit.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
             UiContractSeed.DecideMachines(svc.LoadHandover(runId), svc.Settings.RunDir(runId), baseline.Path);
+            // Where each popup with a planned layout goes is decided in the same checkout and kept the same way.
+            UiContractSeed.DecideLayouts(svc.LoadHandover(runId), svc.Settings.RunDir(runId), baseline.Path);
         }
         var handover = svc.LoadHandover(runId);
 

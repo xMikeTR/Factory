@@ -116,6 +116,10 @@ type UiPath = { Steps: UiPathStep list; Target: string }
 /// `BaseOwn`: the repo files that already built their own machine on the base branch; a page may import those (they are not its doing).
 type UiMachineInfo = { NoLibrary: bool; BaseOwn: string list }
 
+/// A popup's layout from `ui.json` (`layout`): `File` is the planned file, `Shared` whether designc planned it as a file other popups may share.
+/// `Place` and `MovedFrom` are the run's decision (`ui-layout.json`, `UiLayout.decide`), set when the handover is loaded: None for a run without that file.
+type UiLayoutPlan = { File: string; Shared: bool; Place: string option; MovedFrom: string option }
+
 /// One bound UI screen of a handover (`ui.json`). `Component` and `File` are read from the spec. `Previews` is (path under
 /// `ui/previews/<screen>/`, sha256); `Holdout` is the holdout sample's sha256, never its content.
 type UiScreen =
@@ -144,7 +148,9 @@ type UiScreen =
       /// frozen handover: read from the run's own decision (`ui-machine.json`) when the handover is loaded, so None for any handover read without it.
       MachineFile: string option
       /// What the run's decision (`ui-machine.json`) recorded about this page's machine: None for a run without that file (an older run).
-      MachineInfo: UiMachineInfo option }
+      MachineInfo: UiMachineInfo option
+      /// The popup's planned layout (`ui.json` `layout`); None for a page, or a handover frozen before designc wrote it. `File` above is unchanged by it.
+      Layout: UiLayoutPlan option }
 
 /// Screens that are new-style overlays are rendered by their host page (as components, in its file or in files beside it), never as pages of their own.
 [<RequireQualifiedAccess>]

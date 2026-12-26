@@ -24,7 +24,7 @@ public sealed class UiPopupRoleCheckTests : IDisposable
     private static UiScreen Screen(string name, string component, string file, string spec, string[] overlays, params string[] manifests) =>
         new(name, component, file, Text(spec), Text(""), Core.ToList(manifests.Select(Text)), Core.ToList<Tuple<string, string>>([]), Microsoft.FSharp.Core.FSharpOption<string>.None,
             Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Core.ToList<UiPath>([]), Core.ToList(overlays),
-            Core.ToList<UiText>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Core.FSharpOption<Factory.Core.UiMachineInfo>.None);
+            Core.ToList<UiText>([]), Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Core.FSharpOption<Factory.Core.UiMachineInfo>.None, Microsoft.FSharp.Core.FSharpOption<Factory.Core.UiLayoutPlan>.None);
 
     private static UiScreen Modal(params string[] manifests) => Screen("invoice-delete", "DeleteInvoiceConfirm", "", ModalSpec, [], manifests);
     private static UiScreen Menu() => Screen("status-menu", "StatusMenu", "", MenuSpec, []);

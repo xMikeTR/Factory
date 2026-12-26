@@ -22,7 +22,7 @@ let private screen name file (machine: string option) overlays : UiScreen =
       Spec = { Path = $"ui/specs/{name}.json"; Sha256 = ""; Text = "{}" }
       Template = { Path = "ui/pack/templates/list-detail.json"; Sha256 = ""; Text = "{}" }
       Components = []; Previews = []; Holdout = None; HoldoutCases = []; Planned = []; Machine = machine; Paths = []
-      Overlays = overlays; ModalComponents = []; MachineFile = None; MachineInfo = None }
+      Overlays = overlays; ModalComponents = []; MachineFile = None; MachineInfo = None; Layout = None }
 
 // decide and check with nothing known about the base's other files
 let private decideF read screens = UiMachineFile.decide read [] screens
@@ -198,7 +198,7 @@ let tests : (string * (unit -> unit)) list =
           check (not (after.Contains "CLICK_REVERT")) "the machine is not pasted"
           check (before.Contains "CLICK_REVERT") "today it is"
           has "role=\"dialog\"" after "overlay rules stay"
-          let skipped = (UiBrief.sectionWith [ { withFile with MachineFile = None; MachineInfo = None }; overlay ] [ { withFile with MachineFile = None; MachineInfo = None } ]).Value
+          let skipped = (UiBrief.sectionWith [ { withFile with MachineFile = None; MachineInfo = None; Layout = None }; overlay ] [ { withFile with MachineFile = None; MachineInfo = None; Layout = None } ]).Value
           equal before skipped "skipped screen: byte for byte"
           let p = (UiBrief.section [ { screen "plain" "src/P.tsx" (Some plain) [] with MachineFile = Some "src/plain.machine.g.ts" } ]).Value
           has "src/plain.machine.g.ts" p "plain machine names the file"

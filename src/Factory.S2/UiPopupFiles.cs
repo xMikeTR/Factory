@@ -77,8 +77,22 @@ public static class UiPopupFiles
         return null;
     }
 
-    private static bool IsPopupFile(UiScreen popup, string path, string code) =>
+    public static bool IsPopupFile(UiScreen popup, string path, string code) =>
         Path.GetFileNameWithoutExtension(path) == popup.Component || Ids(popup).Any(id => Regex.IsMatch(code, @"data-ui-id\s*=\s*[""']" + Regex.Escape(id) + @"[""']"));
+
+    /// The files on `checkout` (the base branch) that already hold this popup, found with the same recogniser the page check uses. The
+    /// pages' own files are never counted: a popup built inside its page is not in a file of its own.
+    public static List<string> Holders(UiScreen popup, IEnumerable<string> pageFiles, string checkout)
+    {
+        var own = pageFiles.ToHashSet();
+        var result = new List<string>();
+        foreach (var f in Directory.EnumerateFiles(checkout, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(checkout, f).Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal))
+        {
+            if (own.Contains(f) || f.StartsWith(".git/", StringComparison.Ordinal) || NotJudged.IsMatch(f) || !CodeExtensions.Contains(Path.GetExtension(f))) continue;
+            if (IsPopupFile(popup, f, File.ReadAllText(Path.Combine(checkout, f)))) result.Add(f);
+        }
+        return result;
+    }
 
     private static IEnumerable<string> Ids(UiScreen popup)
     {
