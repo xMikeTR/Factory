@@ -27,22 +27,22 @@ public sealed class UiLayoutCheckTests : IDisposable
 
     private static UiText Text(string text) => new("x.json", "00", text);
 
-    private static UiScreen Screen(string name, string component, string file, string spec, string[] overlays, string? place, bool layout = true) =>
+    private static UiScreen Screen(string name, string component, string file, string spec, string[] overlays, string? place, bool layout = true, string? moved = null) =>
         new(name, component, file, Text(spec), Text(""),
             Core.ToList(new[] { """{"name":"Button","import":"@acme/ui"}""", """{"name":"PageHeader","import":"@acme/ui"}""" }.Select(Text)),
             Core.ToList<Tuple<string, string>>([]), FSharpOption<string>.None, Core.ToList<UiHoldoutCase>([]), Core.ToList<string>([]), FSharpOption<string>.None,
             Core.ToList<UiPath>([]), Core.ToList(overlays), Core.ToList<UiText>([]), FSharpOption<string>.None, FSharpOption<UiMachineInfo>.None,
-            layout ? FSharpOption<UiLayoutPlan>.Some(new UiLayoutPlan(place ?? "x", false, place is null ? FSharpOption<string>.None : FSharpOption<string>.Some(place), FSharpOption<string>.None))
+            layout ? FSharpOption<UiLayoutPlan>.Some(new UiLayoutPlan(place ?? "x", false, place is null ? FSharpOption<string>.None : FSharpOption<string>.Some(place), moved is null ? FSharpOption<string>.None : FSharpOption<string>.Some(moved)))
                    : FSharpOption<UiLayoutPlan>.None);
 
-    private async Task<Handover> HandoverAsync(string? renewPlace = Renew, bool twoPopups = false, bool layout = true)
+    private async Task<Handover> HandoverAsync(string? renewPlace = Renew, bool twoPopups = false, bool layout = true, string? moved = null)
     {
         var json = await HandoverInput.ResolveAsync(UiHandoverDir.Create(null).Dir, _state, default);
         var handover = Core.ParseHandover(await File.ReadAllTextAsync(json));
         var screens = new List<UiScreen>
         {
             Screen("loans", "LoanList", Page, PageSpec, twoPopups ? ["renew", "fine"] : ["renew"], null, layout: false),
-            Screen("renew", "RenewDialog", "", RenewSpec, [], renewPlace, layout),
+            Screen("renew", "RenewDialog", "", RenewSpec, [], renewPlace, layout, moved),
         };
         if (twoPopups) screens.Add(Screen("fine", "FineDialog", "", FineSpec, [], Fine, layout));
         return handover.WithCodeAreas("src/**").WithUi(Core.ToList(screens));
@@ -281,4 +281,44 @@ public sealed class UiLayoutCheckTests : IDisposable
     }
 
     public void Dispose() { Directory.Delete(_state, true); Directory.Delete(_tree, true); }
+
+    private const string OldRenew = "src/loans/old/RenewDialog.tsx";
+
+    [Fact]
+    public async Task A_moved_popup_still_declared_in_its_old_file_is_misplaced_there_even_when_the_new_file_is_good()
+    {
+        var h = await HandoverAsync(moved: OldRenew);
+        Write(Page, PageGood); Write(Renew, RenewGood); Write(OldRenew, RenewGood);
+        foreach (var found in new[] { PopupTask(h), PageTask(h), Integration(h) })
+        {
+            var f = Assert.Single(found);
+            Assert.Equal(("popup-misplaced", OldRenew), (f.Rule, f.File));
+        }
+    }
+
+    [Fact]
+    public async Task A_moved_popups_old_file_that_is_gone_or_only_re_exports_the_new_one_is_fine()
+    {
+        var h = await HandoverAsync(moved: OldRenew);
+        Write(Page, PageGood); Write(Renew, RenewGood);
+        Assert.Empty(PopupTask(h)); Assert.Empty(PageTask(h)); Assert.Empty(Integration(h));
+        Write(OldRenew, "export { RenewDialog } from \"../popups/RenewDialog\";\n");
+        Assert.Empty(PopupTask(h)); Assert.Empty(PageTask(h)); Assert.Empty(Integration(h));
+    }
+
+    [Fact]
+    public async Task A_moved_popups_old_file_stays_silent_when_it_is_a_test_or_not_writable_and_is_not_reported_twice()
+    {
+        var test = "src/loans/old/RenewDialog.test.tsx";
+        Write(Page, PageGood); Write(Renew, RenewGood); Write(test, RenewGood);
+        Assert.Empty(PopupTask(await HandoverAsync(moved: test)));
+        Write("legacy/RenewDialog.tsx", RenewGood);
+        Assert.Empty(PopupTask(await HandoverAsync(moved: "legacy/RenewDialog.tsx")));
+        Write(OldRenew, RenewGood);
+        // new file missing and the old one holds the popup: the existing rule reports it once, with that file
+        File.Delete(Path.Combine(_tree, Renew));
+        Write(Page, PageGood.Replace("./popups/RenewDialog", "./old/RenewDialog"));
+        var f = Assert.Single(PageTask(await HandoverAsync(moved: OldRenew)));
+        Assert.Equal(("popup-misplaced", OldRenew), (f.Rule, f.File));
+    }
 }
