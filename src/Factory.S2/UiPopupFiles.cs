@@ -10,8 +10,8 @@ namespace Factory.S2;
 /// task may not write. A file a page of this task already judged is left to that check, so one file never gets two verdicts.
 public static class UiPopupFiles
 {
-    private static readonly string[] CodeExtensions = [".tsx", ".ts", ".jsx", ".js"];
-    private static readonly Regex NotJudged = new(
+    internal static readonly string[] CodeExtensions = [".tsx", ".ts", ".jsx", ".js"];
+    internal static readonly Regex NotJudged = new(
         @"(^|/)(__tests__|__mocks__|tests?|mocks?|fixtures|kits?|stories|ui-contract|node_modules)/|\.(test|spec|stories)\.[a-z]+$", RegexOptions.IgnoreCase);
 
     public static List<(UiScreen? Screen, PageFinding Finding)> Findings(Handover handover, PlannedTask task, IEnumerable<string> written, string root, ISet<string> judged)

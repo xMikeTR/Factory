@@ -84,7 +84,8 @@ module UiPageBrief =
         if pages.IsEmpty && popups.IsEmpty then None
         else
             let sb = StringBuilder()
-            sb.AppendLine("## Page rules (fixed; checked after your tests pass)").AppendLine().AppendLine(PageRule.section () : string) |> ignore
+            let withLayout = all |> List.exists (fun s -> s.Layout |> Option.bind (fun l -> l.Place) |> Option.isSome)
+            sb.AppendLine("## Page rules (fixed; checked after your tests pass)").AppendLine().AppendLine(PageRule.section withLayout : string) |> ignore
             if not modal.IsEmpty then
                 sb.AppendLine().AppendLine("Modal popups:") |> ignore
                 for p in modal do sb.AppendLine(modalLine p : string) |> ignore
@@ -101,7 +102,9 @@ module UiPageBrief =
                     | Some old -> sb.AppendLine($"  It moves out of `{old}`: remove it there and update the imports, within the paths this task may write.") |> ignore
                     | None -> ()
                 for h in imported do
-                    sb.AppendLine($"- Import `{h.Component}` from `{(place h).Value}`; other tasks built it, so do not rebuild or copy it. Keep the page's file to layout and wiring. Put API calls in `src/data/` unless the repo already has its own place for them.") |> ignore
+                    sb.AppendLine($"- Import `{h.Component}` from `{(place h).Value}`; other tasks built it, so do not rebuild or copy it.") |> ignore
+                if not imported.IsEmpty then
+                    sb.AppendLine("- Keep the page's file to layout and wiring. Put API calls in `src/data/` unless the repo already has its own place for them.") |> ignore
             let roles = popups |> List.choose roleLine
             if not roles.IsEmpty then
                 sb.AppendLine().AppendLine("Popup roles (the page's tests find a popup by its role):") |> ignore

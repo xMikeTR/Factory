@@ -34,7 +34,7 @@ let tests : (string * (unit -> unit)) list =
           for r in PageRule.all do check (not (System.String.IsNullOrWhiteSpace(PageRule.line r))) $"no line for {PageRule.name r}"
           equal PageRule.all.Length (PageRule.all |> List.map PageRule.name |> List.distinct |> List.length) "distinct names"
       "page rules: the brief section carries the line of every rule", fun () ->
-          let s = PageRule.section ()
+          let s = PageRule.section true
           for r in PageRule.all do check (s.Contains(PageRule.line r)) $"the section has no line for {PageRule.name r}"
       "page rules: the check names its findings by the rule names the brief is built from", fun () ->
           let manifests = [ """{"name":"Button","import":"@acme/ui"}""" ]
@@ -146,6 +146,66 @@ let tests : (string * (unit -> unit)) list =
           let m = popup "invoice-delete" "DeleteInvoiceConfirm" """{"host":{"mode":"modal"}}""" "{}" []
           let host = page [ "invoice-delete" ]
           check (not ((sectionOf [ host ] [] [ host; m ]).Value.Contains "Popup roles")) "page writer"
+      "layout rules: the four popup rules have names and lines, and the section states them only when popups have a place", fun () ->
+          let four = [ PopupMissing; PopupMisplaced; PopupImportsPage; PopupImportsPopup ]
+          equal [ "popup-missing"; "popup-misplaced"; "popup-imports-page"; "popup-imports-popup" ] (four |> List.map PageRule.name) "names"
+          let withLayout, without = PageRule.section true, PageRule.section false
+          for r in four do
+              check (withLayout.Contains(PageRule.line r)) $"{PageRule.name r} in the layout section"
+              check (not (without.Contains(PageRule.line r))) $"{PageRule.name r} not in the plain section"
+          for r in PageRule.all |> List.filter (fun r -> not (List.contains r four)) do check (without.Contains(PageRule.line r)) "old rules stay"
+          check (PageRule.isLayout "popup-missing" && not (PageRule.isLayout "import")) "isLayout"
+      "layout rules: a brief without a placed popup is the old text, with one it adds the four lines", fun () ->
+          let renew = popup "renew" "RenewDialog" modalSpec "{}" []
+          let host = page [ "renew" ]
+          let plain = (sectionOf [ host ] [] [ host; renew ]).Value
+          check (not (plain.Contains "popup-file")) "no layout lines"
+          for r in [ PopupMissing; PopupMisplaced; PopupImportsPage; PopupImportsPopup ] do check (not (plain.Contains(PageRule.line r))) "plain"
+          let placedRenew = placed renew "src/loans/popups/RenewDialog.tsx" None
+          let s = (sectionOf [ host ] [] [ host; placedRenew ]).Value
+          for r in [ PopupMissing; PopupMisplaced; PopupImportsPage; PopupImportsPopup ] do check (s.Contains(PageRule.line r)) "layout"
+      "popup brief: the file-size and API sentence is said once however many popups the page imports", fun () ->
+          let a = placed (popup "renew" "RenewDialog" modalSpec "{}" []) "src/loans/popups/RenewDialog.tsx" None
+          let b = placed (popup "fine" "FineDialog" modalSpec "{}" []) "src/loans/popups/FineDialog.tsx" None
+          let host = page [ "renew"; "fine" ]
+          let s = (sectionOf [ host ] [] [ host; a; b ]).Value
+          equal 1 (System.Text.RegularExpressions.Regex.Matches(s, "Keep the page's file to layout and wiring").Count) "once"
+          check (s.Contains "Import `RenewDialog`" && s.Contains "Import `FineDialog`") s
+      "export state: default, named, listed and aliased exports all count", fun () ->
+          for code in [ "export default function RenewDialog() {}"; "export default RenewDialog;"; "export const RenewDialog = () => null;"
+                        "export function RenewDialog() {}"; "export class RenewDialog {}"; "const R = 1;\nexport { R as RenewDialog };"
+                        "function RenewDialog() {}\nexport { RenewDialog };"; "export { RenewDialog } from './x';"; "export type { RenewDialog } from './x';"
+                        "export async function RenewDialog() {}" ] do
+              equal Exports (UiPopupLayout.exportState "RenewDialog" code) code
+      "export state: wildcard, re-export and commonjs forms are unknown, not a missing export", fun () ->
+          for code in [ "export * from './x';"; "export { Other } from './y';"; "module.exports = { RenewDialog };"; "exports.RenewDialog = 1;" ] do
+              equal Unknown (UiPopupLayout.exportState "RenewDialog" code) code
+      "export state: a file that clearly exports something else, or nothing, has no export", fun () ->
+          equal NoExport (UiPopupLayout.exportState "RenewDialog" "export const Other = 1;") "other"
+          equal NoExport (UiPopupLayout.exportState "RenewDialog" "const RenewDialog = () => null;") "not exported"
+          equal NoExport (UiPopupLayout.exportState "RenewDialog" "export const RenewDialogs = 1;") "prefix only"
+      "layout text: declares and carries ids read the code", fun () ->
+          check (UiPopupLayout.declares "RenewDialog" "const RenewDialog = () => <div/>;") "const"
+          check (UiPopupLayout.declares "RenewDialog" "export function RenewDialog() {}") "function"
+          check (not (UiPopupLayout.declares "RenewDialog" "import { RenewDialog } from './x';")) "import is not a declaration"
+          check (UiPopupLayout.carriesIds [ "ok"; "no" ] "<B data-ui-id=\"ok\"/><B data-ui-id='no'/>") "all"
+          check (not (UiPopupLayout.carriesIds [ "ok"; "no" ] "<B data-ui-id=\"ok\"/>")) "one missing"
+          check (not (UiPopupLayout.carriesIds [] "<B data-ui-id=\"ok\"/>")) "none asked"
+      "import walk: reports every reached local file with its chain, stops at a boundary, and reachedFiles is unchanged", fun () ->
+          let files =
+              Map.ofList [ "src/A.tsx", "import { H } from './h';\nimport type { T } from './page';"
+                           "src/h.ts", "import { P } from './deep/p';\nimport '@/alias';"
+                           "src/deep/p.ts", "export const P = 1;"
+                           "src/page.tsx", "import { Z } from './z'; export const X = <i data-ui-id=\"x\"/>;"
+                           "src/z.ts", "export const Z = 1;" ]
+          let read p = Map.tryFind p files
+          let reached, unresolved = UiPageIds.walkLocal read (fun p -> p = "src/page.tsx") "src/A.tsx" files["src/A.tsx"]
+          check unresolved "alias unresolved"
+          equal [ "src/h.ts"; "src/deep/p.ts"; "src/page.tsx" ] (reached |> List.map (fun (p, _, _) -> p)) "order"
+          equal [ "src/A.tsx"; "src/h.ts"; "src/deep/p.ts" ] (reached |> List.pick (fun (p, _, c) -> if p = "src/deep/p.ts" then Some c else None)) "chain"
+          check (not (reached |> List.exists (fun (p, _, _) -> p = "src/z.ts"))) "not read past the boundary"
+          let old, _ = UiPageIds.reachedFiles read "src/A.tsx" files["src/A.tsx"]
+          equal [ "src/A.tsx"; "src/page.tsx" ] (old |> List.map fst) "only files with ids join, page first"
       "task state: a passed task sent back becomes ready for the implementer with fresh progress", fun () ->
           match TaskState.replay limits (passedEvents @ [ Reopened "the page found inline-style in your file" ]) with
           | Ok(Ready(p, Implementer r)) ->
