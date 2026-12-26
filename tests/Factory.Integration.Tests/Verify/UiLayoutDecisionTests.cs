@@ -75,6 +75,19 @@ public sealed class UiLayoutDecisionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_built_popup_with_a_helper_file_that_carries_its_ids_stays_where_it_is()
+    {
+        var h = await HandoverAsync("src/loans/RenewDialog.tsx", false);
+        var popup = h.Ui.Single(s => s.Screen == "renew-dialog");
+        using var spec = System.Text.Json.JsonDocument.Parse(popup.Spec.Text);
+        var id = UiPageIds.placements(spec.RootElement).First().Item1;
+        var helper = $"export const RenewDialogRow = () => <div data-ui-id=\"{id}\" />";
+        Assert.True(UiPopupFiles.IsPopupFile(popup, "src/old/RenewDialogRow.tsx", helper));
+        UiContractSeed.DecideLayouts(h, Path.Combine(_root, "helper"), Repo(("src/old/RenewDialog.tsx", Dialog), ("src/old/RenewDialogRow.tsx", helper)));
+        Assert.Equal("src/old/RenewDialog.tsx", Placed(UiContractSeed.WithLayoutPlaces(h, Path.Combine(_root, "helper"))));
+    }
+
+    [Fact]
     public async Task A_popup_built_inside_its_page_file_is_not_found()
     {
         var h = await HandoverAsync("src/loans/RenewDialog.tsx", false);
