@@ -20,6 +20,9 @@ let private popup (screen: string) (comp: string) (spec: string) (template: stri
 let private page (overlays: string list) : UiScreen =
     { popup "orders" "OrdersPage" "{}" "{}" [] with File = "src/OrdersPage.tsx"; Overlays = overlays }
 
+let private placed (p: UiScreen) (file: string) (movedFrom: string option) : UiScreen =
+    { p with Layout = Some { File = file; Shared = false; Place = Some file; MovedFrom = movedFrom } }
+
 let private modalSpec = """{"screen":"confirm","component":"ConfirmDialog","host":{"mode":"modal"},"slots":{}}"""
 let private anchoredSpec = """{"screen":"menu","component":"MenuPopup","host":{"mode":"anchored"},"slots":{}}"""
 let private sectionOf pages popups all = UiPageBrief.section all pages popups
@@ -80,6 +83,43 @@ let tests : (string * (unit -> unit)) list =
           equal [ "confirm" ] (UiPageBrief.popupsBuiltBy [ host; p ] [ "ConfirmDialog" ] [] |> List.map (fun s -> s.Screen)) "by element"
           equal [ "confirm" ] (UiPageBrief.popupsBuiltBy [ host; p ] [] [ "src/dialogs/ConfirmDialog.tsx" ] |> List.map (fun s -> s.Screen)) "by file"
           equal [] (UiPageBrief.popupsBuiltBy [ host; p ] [ "Other" ] [ "src/OrdersPage.tsx" ]) "not this task's"
+      "popup brief: a popup with a Place is built by the task whose write pattern matches it, an element name alone does not", fun () ->
+          let renew = placed (popup "renew" "RenewDialog" modalSpec "{}" []) "src/loans/popups/RenewDialog.tsx" None
+          let host = page [ "renew" ]
+          let built writes names = UiPageBrief.popupsBuiltBy [ host; renew ] names writes |> List.map (fun s -> s.Screen)
+          equal [ "renew" ] (built [ "src/loans/popups/RenewDialog.tsx" ] []) "exact"
+          equal [ "renew" ] (built [ "src/loans/popups/**" ] []) "glob"
+          equal [] (built [ "src/other/RenewDialog.tsx" ] [ "RenewDialog" ]) "same stem and element name elsewhere"
+          equal [] (built [ "src/loans/LoanList.tsx" ] [ "RenewDialog" ]) "element name alone"
+          equal [] (built [ "src/[bad" ] []) "unparsable"
+      "popup brief: a page's brief names the placed popup files and says to import them", fun () ->
+          let renew = placed (popup "renew" "RenewDialog" modalSpec "{}" []) "src/loans/popups/RenewDialog.tsx" None
+          let host = page [ "renew" ]
+          let s = (sectionOf [ host ] [] [ host; renew ]).Value
+          check (s.Contains "Popup files:") s
+          check (s.Contains "Import `RenewDialog` from `src/loans/popups/RenewDialog.tsx`; other tasks built it, so do not rebuild or copy it.") s
+          check (s.Contains "Put API calls in `src/data/`") s
+      "popup brief: a popup's own task is told its file, and where it moves from", fun () ->
+          let renew = placed (popup "renew" "RenewDialog" modalSpec "{}" []) "src/loans/popups/RenewDialog.tsx" (Some "src/loans/LoanList.tsx")
+          let s = (sectionOf [] [ renew ] [ renew ]).Value
+          check (s.Contains "Component `RenewDialog` of popup `renew` belongs in `src/loans/popups/RenewDialog.tsx`, exported by that name") s
+          check (s.Contains "must not import the page or another popup") s
+          check (s.Contains "It moves out of `src/loans/LoanList.tsx`: remove it there and update the imports, within the paths this task may write.") s
+          let plain = placed (popup "renew" "RenewDialog" modalSpec "{}" []) "src/loans/popups/RenewDialog.tsx" None
+          check (not ((sectionOf [] [ plain ] [ plain ]).Value.Contains "moves out of")) "no move"
+      "popup brief: no Place means no popup files block", fun () ->
+          let renew = popup "renew" "RenewDialog" modalSpec "{}" []
+          let host = page [ "renew" ]
+          check (not ((sectionOf [ host ] [] [ host; renew ]).Value.Contains "Popup files")) "page"
+          check (not ((sectionOf [] [ renew ] [ renew ]).Value.Contains "Popup files")) "popup"
+      "overlay rules: placed overlays are named with their file, unplaced ones keep the old sentence", fun () ->
+          let old = "They may be in the page's file or in a component file beside it that the page imports; the file-size limit applies to either."
+          check ((UiBrief.overlayRules [ "renew"; "loan-menu" ]).Contains old) "no places"
+          let r = UiBrief.overlayRulesPlaced UiBrief.Library [ "renew", "RenewDialog", "src/loans/popups/RenewDialog.tsx" ] [ "renew" ]
+          check (r.Contains "`RenewDialog` of overlay `renew` is in `src/loans/popups/RenewDialog.tsx`. Import it from there, do not build it in the page's file.") r
+          check (not (r.Contains "file-size limit")) "old sentence gone"
+          let mixed = UiBrief.overlayRulesPlaced UiBrief.Library [ "renew", "RenewDialog", "src/loans/popups/RenewDialog.tsx" ] [ "renew"; "loan-menu" ]
+          check (mixed.Contains "`loan-menu` may be in the page's file") mixed
       "popup brief: a modal popup built by its own task is told the dialog role, also without a backdrop, and that the outline is contents only", fun () ->
           let p = popup "invoice-delete" "DeleteInvoiceConfirm" """{"host":{"mode":"modal"}}""" "{}" []
           let s = (sectionOf [] [ p ] [ p ]).Value
