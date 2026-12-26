@@ -24,6 +24,7 @@ Rules the plan is checked against (a plan that breaks any of them is rejected):
 - A bound UI page (the brief's UI section names its file) is built by one task that writes that file and delivers every
   placement of its spec. When the page needs data or components built by other tasks, make the page task `dependsOn` them,
   so it runs last. Only that last page task is held to the placements; if no task writes the page, the plan is rejected.
+- A popup file the brief lists under "Popup files to build" gets exactly one task that writes that exact path (helpers beside it are fine) and nothing else of the list; the page task depends on it and does not write it.
 - Every bound decision in the package is listed in `covers` by at least one task, and that task
   touches at least one element the decision binds. That task's verify must prove the decision.
 - Every task has at least one automated verify entry: a shell command that exits 0 on pass.

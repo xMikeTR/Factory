@@ -18,6 +18,7 @@
     <Compile Include="ContextPack.fs" />
     <Compile Include="Review.fs" />
     <Compile Include="FileSize.fs" />
+    <Compile Include="PopupTasks.fs" />
     <Compile Include="PlanValidator.fs" />
     <Compile Include="PlanPreflight.fs" />
     <Compile Include="Dispatcher.fs" />

@@ -63,4 +63,17 @@ public static partial class UiGeneratedTestsBrief
             + string.Join("\n", files.Select(f => $"- Screen `{f.Screen}`: `{f.File}`"))
             + "\n";
     }
+
+    /// The popup files the plan must build, one task each (see PopupTasks). Null when there is none, so an older handover's brief is unchanged.
+    public static string? PopupFilesSection(IEnumerable<PopupFile> files)
+    {
+        var list = files.ToList();
+        if (list.Count == 0) return null;
+        return "## Popup files to build (one task per file)\n"
+            + "Each file below holds popups of a page and has to be built. Give each file exactly one task whose `writes` names that exact path (no glob that covers another of these files, and not the page task). "
+            + "Small helpers beside it (for example `Stem*.tsx`) may be in the same task. The task of the page that hosts the popups must `dependsOn` it (directly or through other tasks) and must not write the file. The plan is rejected otherwise.\n"
+            + string.Join("\n", list.Select(f => $"- `{f.File}`: popups {string.Join(", ", f.Popups.Select(p => $"`{p}`"))}; hosted by {string.Join(", ", f.Hosts.Select(h => $"`{h}`"))}"
+                + (f.MovedFrom is { } old ? $"; the popup moves out of `{old.Value}`: this task moves it, so it may write both `{f.File}` and `{old.Value}`" : "")))
+            + "\n";
+    }
 }

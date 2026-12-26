@@ -1,4 +1,6 @@
 using Factory.S2.Quality;
+using Microsoft.FSharp.Collections;
+using Microsoft.FSharp.Core;
 using System.Text.Json;
 using Factory.Core;
 using Factory.Harness;
@@ -221,23 +223,54 @@ public sealed class FactoryServices(
     public async Task<IReadOnlyDictionary<string, string[]>> PagesMissingPlacementsAsync(Handover handover, string runId, CancellationToken ct)
     {
         var missing = new Dictionary<string, string[]>();
-        var (globs, testGlobs) = Quality.UiGate.Globs(Settings.QualityPolicy?.Ui);
-        // One scan per repo of the base branch: every UI file, as the task gate reads its baseline, so placements in child components count.
         var there = new Dictionary<GitWorkspace, HashSet<string>>();
         foreach (var s in UiOverlay.pages(handover.Ui))
         {
-            var git = PageGit(handover, s.File);
-            if (!there.TryGetValue(git, out var ids))
-            {
-                await using var baseline = await git.BaselineCheckoutAsync(runId, ct, Settings.BaseBranch);
-                ids = Quality.UiInventory.Scan(baseline.Path, globs, testGlobs)
-                    .Where(i => i.Kind.Tag == UiItemKind.Tags.PlacementId).Select(i => i.Id).ToHashSet();
-                there[git] = ids;
-            }
+            var ids = await PlacementIdsAsync(PageGit(handover, s.File), runId, there, ct);
             var absent = UiCodeCheck.placementIds(s.Spec.Text).Where(id => !ids.Contains(id)).ToArray();
             if (absent.Length > 0) missing[s.File] = absent;
         }
         return missing;
+    }
+
+    /// The popup files of this run (their decided `Layout.Place`, one per file) that the plan has to build: the file is not on the base
+    /// branch, or the popups' approved placements are not all in the repo, or a popup moves out of another file. A built file is left to
+    /// the planner. Popups without a decided place (an older handover, layout "own") are not listed. Read here, at the edge.
+    public async Task<IReadOnlyList<PopupFile>> PopupFilesToBuildAsync(Handover handover, string runId, CancellationToken ct)
+    {
+        var result = new List<PopupFile>();
+        var there = new Dictionary<GitWorkspace, HashSet<string>>();
+        var placed = handover.Ui.Where(s => s.Layout is { Value.Place: { } }).GroupBy(s => s.Layout!.Value.Place!.Value);
+        foreach (var group in placed)
+        {
+            var file = group.Key;
+            if (!PopupTasks.writable(handover, file)) continue; // no task could build it, so the planner is not told to
+            var git = PageGit(handover, file);
+            var ids = await PlacementIdsAsync(git, runId, there, ct);
+            bool exists;
+            await using (var baseline = await git.BaselineCheckoutAsync(runId, ct, Settings.BaseBranch))
+                exists = File.Exists(Path.Combine(baseline.Path, file));
+            var moved = group.Select(s => s.Layout!.Value.MovedFrom).FirstOrDefault(m => m is not null);
+            var built = exists && group.All(s => UiCodeCheck.placementIds(s.Spec.Text).All(ids.Contains));
+            if (built && moved is null) continue;
+            var repo = RepoGits.FirstOrDefault(kv => kv.Value == git).Key;
+            result.Add(new PopupFile(file, ListModule.OfSeq(group.Select(s => s.Screen)),
+                ListModule.OfSeq(handover.Ui.Where(h => group.Any(s => h.Overlays.Contains(s.Screen))).Select(h => h.File).Distinct()),
+                repo is null ? FSharpOption<string>.None : FSharpOption<string>.Some(repo), moved));
+        }
+        return result;
+    }
+
+    /// Every placement id in the base branch of one repo, one scan per repo: every UI file, as the task gate reads its baseline, so placements in child components count.
+    private async Task<HashSet<string>> PlacementIdsAsync(GitWorkspace git, string runId, Dictionary<GitWorkspace, HashSet<string>> there, CancellationToken ct)
+    {
+        if (there.TryGetValue(git, out var known)) return known;
+        var (globs, testGlobs) = Quality.UiGate.Globs(Settings.QualityPolicy?.Ui);
+        await using var baseline = await git.BaselineCheckoutAsync(runId, ct, Settings.BaseBranch);
+        var ids = Quality.UiInventory.Scan(baseline.Path, globs, testGlobs)
+            .Where(i => i.Kind.Tag == UiItemKind.Tags.PlacementId).Select(i => i.Id).ToHashSet();
+        there[git] = ids;
+        return ids;
     }
 
     /// Existing files at or near the file-size limit, for the plan check (null when the rule does not block).

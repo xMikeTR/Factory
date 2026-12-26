@@ -53,12 +53,17 @@ type Core =
     /// Also with the existing files at or near the file-size limit (path -> lines) and the limit: a task that writes one of them as an
     /// exact path with no write path for a sibling beside it is refused, as a split would be. Null or limit 0 leaves the rule off.
     static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[], pagesMissing: System.Collections.Generic.IReadOnlyDictionary<string, string[]>, nearLimit: System.Collections.Generic.IReadOnlyDictionary<string, int>, fileLimit: int) : PlanValidation =
+        Core.ValidatePlan(handover, planJson, knownRepos, pagesMissing, nearLimit, fileLimit, null)
+
+    /// Also with the popup files that have to be built: each needs exactly one task of its own, and the task of the page that hosts it must depend on that task. Null or empty leaves the rule off.
+    static member ValidatePlan(handover: Handover, planJson: string, knownRepos: string[], pagesMissing: System.Collections.Generic.IReadOnlyDictionary<string, string[]>, nearLimit: System.Collections.Generic.IReadOnlyDictionary<string, int>, fileLimit: int, popupFiles: System.Collections.Generic.IReadOnlyList<PopupFile>) : PlanValidation =
+        let popups = if isNull popupFiles then [] else List.ofSeq popupFiles
         let sizes = if isNull nearLimit then [] else nearLimit |> Seq.map (fun kv -> kv.Key, kv.Value) |> List.ofSeq
         let pages = if isNull pagesMissing then [] else pagesMissing |> Seq.map (fun kv -> kv.Key, List.ofArray kv.Value) |> List.ofSeq
         match Json.parsePlan planJson with
         | Error es -> PlanValidation(null, es |> List.map (fun e -> "Plan JSON: " + e) |> Array.ofList)
         | Ok plan ->
-            match PlanValidator.validateWithFiles (List.ofArray knownRepos) pages sizes fileLimit handover plan with
+            match PlanValidator.validateWithPopups (List.ofArray knownRepos) pages popups sizes fileLimit handover plan with
             | Ok vp ->
                 let warnings =
                     PlanValidator.splitWarnings sizes fileLimit handover vp.Plan
