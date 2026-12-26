@@ -21,7 +21,11 @@ public static class UiContractSeed
 
     /// The run's decision about popup files, made once from the base branch `checkout` and kept in the run folder like the machine decision:
     /// a resume reads it and never decides again. Empty when no popup has a layout.
-    public static IReadOnlyList<LayoutDecision> DecideLayouts(Handover handover, string runDir, string checkout)
+    public static IReadOnlyList<LayoutDecision> DecideLayouts(Handover handover, string runDir, string checkout) =>
+        DecideLayouts(handover, runDir, _ => checkout);
+
+    /// The same, for a split project: `checkoutFor` gives the base-branch checkout of the repo that owns a popup's planned file.
+    public static IReadOnlyList<LayoutDecision> DecideLayouts(Handover handover, string runDir, Func<string, string> checkoutFor)
     {
         var path = Path.Combine(runDir, LayoutDecisionFile);
         if (File.Exists(path)) return JsonSerializer.Deserialize<List<LayoutDecision>>(File.ReadAllText(path))!;
@@ -30,6 +34,7 @@ public static class UiContractSeed
         foreach (var popup in handover.Ui.Where(s => s.Layout is not null))
         {
             var plan = popup.Layout!.Value;
+            var checkout = checkoutFor(plan.File);
             var holders = Directory.Exists(checkout) ? UiPopupFiles.Holders(popup, pageFiles, checkout) : [];
             var exists = Directory.Exists(checkout) && File.Exists(Path.Combine(checkout, plan.File));
             var (file, moved) = UiLayout.decide(plan.File, plan.Shared, exists, ListModule.OfSeq(holders));

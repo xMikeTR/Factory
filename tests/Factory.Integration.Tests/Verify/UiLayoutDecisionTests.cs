@@ -98,6 +98,23 @@ public sealed class UiLayoutDecisionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_popup_is_decided_against_the_repo_that_owns_its_file_not_the_Ui_repo()
+    {
+        // The popup file is planned in a third repo ("shared") that holds the dialog in an old file; the Ui repo checkout has nothing.
+        var ui = Repo(("src/loans/LoanList.tsx", "export const LoanList = () => null"));
+        var third = Repo(("src/old/RenewDialog.tsx", Dialog));
+        var h = await HandoverAsync("lib/LoanDialogs.tsx", true);
+        var seen = new List<string>();
+        UiContractSeed.DecideLayouts(h, Path.Combine(_root, "third"), f => { seen.Add(f); return f.StartsWith("lib/") ? third : ui; });
+        Assert.Equal(["lib/LoanDialogs.tsx"], seen);
+        var layout = UiContractSeed.WithLayoutPlaces(h, Path.Combine(_root, "third")).Ui.Single(s => s.Screen == "renew-dialog").Layout!.Value;
+        Assert.Equal(("lib/LoanDialogs.tsx", "src/old/RenewDialog.tsx"), (layout.Place!.Value, layout.MovedFrom!.Value));
+        // read against the Ui repo alone (the old behaviour) the dialog is not found, so nothing would move
+        UiContractSeed.DecideLayouts(h, Path.Combine(_root, "ui-only"), ui);
+        Assert.Null(UiContractSeed.WithLayoutPlaces(h, Path.Combine(_root, "ui-only")).Ui.Single(s => s.Screen == "renew-dialog").Layout!.Value.MovedFrom);
+    }
+
+    [Fact]
     public async Task The_kept_decision_wins_on_resume_even_when_the_base_branch_changed()
     {
         var run = Path.Combine(_root, "resume");
