@@ -209,6 +209,7 @@ Plain output is one line per issue (`error CODE [element]: message`, then `fix: 
 | `NO_AGENT_CONTRACT` | warning, error under `FACTORY_CONTRACTS=require` | A design agent has no compiled contract |
 | `UI_PREVIEW_UNTRUSTED` | error | An approved preview is missing, extra or changed after the approval |
 | `CODEGEN_CONTRACT_CLASH` | error | Two OpenAPI contracts would generate the same file stem (skipped when `FACTORY_CODEGEN=off`) |
+| `API_CLIENT_NOT_GENERATED` | warning | A screen's arrow to the API names no operation (or a scenario uses an operation no arrow names), so no API client is generated and agents write it by hand (skipped when `FACTORY_CODEGEN=off`) |
 | `STALE_HANDOVER` | warning | The registry holds a newer frozen handover of the same item (`run` refuses it unless `--allow-stale-handover`) |
 
 ## Split repos

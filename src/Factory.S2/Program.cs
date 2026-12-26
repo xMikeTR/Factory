@@ -198,6 +198,7 @@ try
             RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
             RequireUiContract(parsed, Console.Error);
             RequireUiRoutes(parsed);
+            WarnUiClient(parsed, Environment.GetEnvironmentVariable("FACTORY_CODEGEN"), Console.Error);
             // A criterion with a case that has no check of its own proves nothing: refused before any model call, like the budget gate (exit 4).
             // A run that already has its plan has spent that call; it is not refused again on resume.
             if (!File.Exists(settings.PlanPath(runId)))
