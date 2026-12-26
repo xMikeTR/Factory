@@ -14,13 +14,18 @@ type PageRule =
     | UnspecifiedId
     | PlacementMissing
     | PlacementComponent
+    | PopupMissing
+    | PopupMisplaced
+    | PopupImportsPage
+    | PopupImportsPopup
 
 [<RequireQualifiedAccess>]
 module PageRule =
 
     /// Every rule, in the order the brief states them.
     let all =
-        [ InlineStyle; RawValue; RawElement; Import; Uncatalogued; DuplicateId; UnspecifiedId; PlacementMissing; PlacementComponent ]
+        [ InlineStyle; RawValue; RawElement; Import; Uncatalogued; DuplicateId; UnspecifiedId; PlacementMissing; PlacementComponent
+          PopupMissing; PopupMisplaced; PopupImportsPage; PopupImportsPopup ]
 
     /// The rule name a finding carries.
     let name rule =
@@ -34,6 +39,10 @@ module PageRule =
         | UnspecifiedId -> "unspecified-id"
         | PlacementMissing -> "placement-missing"
         | PlacementComponent -> "placement-component"
+        | PopupMissing -> "popup-missing"
+        | PopupMisplaced -> "popup-misplaced"
+        | PopupImportsPage -> "popup-imports-page"
+        | PopupImportsPopup -> "popup-imports-popup"
 
     /// The rule in a plain line for the agent that writes the code.
     let line rule =
@@ -47,13 +56,22 @@ module PageRule =
         | UnspecifiedId -> "No data-ui-id that the spec does not declare."
         | PlacementMissing -> "Every placement of the spec carries its data-ui-id."
         | PlacementComponent -> "Each data-ui-id sits on the component the spec places there."
+        | PopupMissing -> "A popup's component is built in the file named for it and exported by its name."
+        | PopupMisplaced -> "A popup is built only in the file named for it: not in the page's file, and not in another file."
+        | PopupImportsPage -> "A popup's file does not import the page's file, directly or through a helper (a type-only import counts)."
+        | PopupImportsPopup -> "A popup's file does not import another popup's file, directly or through a helper (a type-only import counts)."
 
     /// The rules whose findings belong to one file and need nothing but that file's text.
     let perFile = [ InlineStyle; RawValue; RawElement; Import; Uncatalogued ]
 
     let isPerFile (ruleName: string) = perFile |> List.exists (fun r -> name r = ruleName)
 
-    /// The brief block: what a page or popup file is checked by, before it is written.
-    let section () : string =
+    /// The rules about where a popup's file is and what it imports; they are only stated when the handover names a file for a popup.
+    let layout = [ PopupMissing; PopupMisplaced; PopupImportsPage; PopupImportsPopup ]
+
+    let isLayout (ruleName: string) = layout |> List.exists (fun r -> name r = ruleName)
+
+    /// The brief block: what a page or popup file is checked by, before it is written. `withLayout`: the handover has popups with a decided file.
+    let section (withLayout: bool) : string =
         "Page rules (checked statically after your tests pass, on every page and popup file you write):\n"
-        + String.Join("\n", all |> List.map (fun r -> "- " + line r))
+        + String.Join("\n", all |> List.filter (fun r -> withLayout || not (List.contains r layout)) |> List.map (fun r -> "- " + line r))

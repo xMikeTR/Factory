@@ -29,6 +29,7 @@ public static class UiPageStatic
         var list = UiCodeCheck.checkPage(screen.Spec.Text, ListModule.OfSeq(popups.Select(p => p.Spec.Text)), unresolved, ListModule.OfSeq(manifests), joined)
             .Where(p => !PageRuleModule.isPerFile(p.Rule)).Select(p => new PageFinding(p.Rule, p.Detail, null, null)).ToList();
         foreach (var (file, code) in files.Where(f => !UiMachineFile.isGenerated(f.Item1))) list.AddRange(UiPageFindings.OfFile(file, code, manifests));
+        list.AddRange(UiLayoutCheck.ForPage(handover, screen, root, files.Select(f => (f.Item1, f.Item2))));
         // A page the Factory gave a machine file must use it and build no other machine.
         if (screen.MachineFile is { } machineFile)
             list.AddRange(UiMachineFile.check(FuncConvert.FromFunc<string, FSharpOption<string>>(Read), screen.MachineInfo is { } mi ? mi.Value.BaseOwn : FSharpList<string>.Empty, screen.File, machineFile.Value, File.ReadAllText(full))
@@ -62,7 +63,11 @@ public static class UiPageStatic
             list.AddRange(found.Where(f => f.Rule != PageRuleModule.name(PageRule.PlacementMissing)).Select(f => ((UiScreen?)screen, f)));
         }
         if (written is not null) list.AddRange(UiPopupFiles.Findings(handover, task, written, worktree, judged));
-        return list;
+        // The popup files this task writes: missing and the import rules (the page's own findings above already carry all four for its popups).
+        foreach (var f in UiLayoutCheck.ForTask(handover, task, worktree))
+            if (!list.Any(x => x.Item2.Rule == f.Rule && x.Item2.File == f.File && x.Item2.Detail == f.Detail)) list.Add(((UiScreen?)null, f));
+        // A popup two pages host is found through both pages: say it once.
+        return list.GroupBy(x => PageRuleModule.isLayout(x.Item2.Rule) ? (x.Item2.Rule, x.Item2.File, x.Item2.Detail) : (Guid.NewGuid().ToString(), (string?)null, "")).Select(g => g.First()).ToList();
     }
 
     /// The findings as the retry feedback says them: per page screen or popup file, one line each, the file and line in the line.

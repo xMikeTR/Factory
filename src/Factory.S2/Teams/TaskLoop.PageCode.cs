@@ -57,7 +57,7 @@ internal sealed partial class TaskLoop
             return (null, $"{owner.Id.Value}, which writes {first.File}, has not passed ({state.GetType().Name}), so it cannot be sent back.");
 
         var feedback = $"A page that uses your file {first.File} fails the static page check, and the fault is in your file:\n"
-            + string.Join("\n", mine.Select(f => $"- {f.Rule}: {f.Where}{f.Detail}")) + $"\n\nFix {first.File} so it follows the page rules. Change nothing else.\n\n{PageRuleModule.section()}";
+            + string.Join("\n", mine.Select(f => $"- {f.Rule}: {f.Where}{f.Detail}")) + $"\n\nFix {first.File} so it follows the page rules. Change nothing else.\n\n{PageRuleModule.section(UiLayoutCheck.HasPlaces(handover))}";
         var request = new OwnerFixRequest(owner.Id.Value, team.Id.Value, first.File!, first.Rule, feedback, Reopen: state.IsPassed && reopened < OwnerFix.MaxReopenings);
         var delivered = team.Id.Value == _teamId || await svc.Git.HasTeamAsync(runId, team.Id.Value, worktree, ct);
         if (state.IsPassed && !request.Reopen && delivered)

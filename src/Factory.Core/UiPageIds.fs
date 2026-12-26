@@ -103,15 +103,15 @@ module UiPageIds =
         let stem = Regex.Replace(basePath, @"\.(jsx?|tsx?)$", "")
         [ basePath ] @ [ for e in codeExts -> stem + e ] @ [ for e in codeExts -> basePath + e ] @ [ for e in codeExts -> basePath + "/index" + e ]
 
-    /// The page's code with the text of the popup files it imports. A popup written in its own file is found through the page's local
-    /// imports (followed through other local files too): every reached file that carries a literal `data-ui-id="x"` joins the text the check reads.
-    /// A file with none (a mock or kit that only forwards the `data-ui-id` prop, a hook, a utility) is followed but never judged. Returns the text, and whether some local import
-    /// could not be read (an alias such as `@/x`, or a file that is not there).
-    let reachedFiles (read: string -> string option) (pageFile: string) (pageCode: string) : (string * string) list * bool =
-        let seen = HashSet<string>([ pageFile.Replace('\\', '/') ])
-        let texts = ResizeArray<string * string>()
+    /// Every local file reached from `startFile` through its imports (a type-only import, a re-export and a dynamic import included), each with
+    /// its text and the chain of files that reached it (start file first, the file itself last). A file for which `stop` is true is reported
+    /// but not read further. Returns whether some local import could not be read (an alias such as `@/x`, or a file that is not there).
+    let walkLocal (read: string -> string option) (stop: string -> bool) (startFile: string) (startCode: string) : (string * string * string list) list * bool =
+        let start = startFile.Replace('\\', '/')
+        let seen = HashSet<string>([ start ])
+        let found = ResizeArray<string * string * string list>()
         let mutable unresolved = false
-        let rec visit (file: string) (code: string) =
+        let rec visit (file: string) (code: string) (chain: string list) =
             for m in Regex.Matches(code, """(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']""") do
                 let spec = m.Groups[1].Value
                 if spec.StartsWith "." then
@@ -119,12 +119,22 @@ module UiPageIds =
                         match joinRel file spec |> Option.bind (fun b -> candidates b |> List.tryPick (fun c -> read c |> Option.map (fun t -> c, t))) with
                         | Some(path, text) ->
                             if seen.Add path && seen.Count <= 200 then
-                                if Regex.IsMatch(text, """data-ui-id=\{?["'][\w-]+["']""") then texts.Add(path, text)
-                                visit path text
+                                let here = chain @ [ path ]
+                                found.Add(path, text, here)
+                                if not (stop path) then visit path text here
                         | None -> unresolved <- true
                 elif spec.StartsWith "@/" || spec.StartsWith "~/" || spec.StartsWith "#" then unresolved <- true
-        visit (pageFile.Replace('\\', '/')) pageCode
-        (pageFile.Replace('\\', '/'), pageCode) :: List.ofSeq texts, unresolved
+        visit start startCode [ start ]
+        List.ofSeq found, unresolved
+
+    /// The page's code with the text of the popup files it imports. A popup written in its own file is found through the page's local
+    /// imports (followed through other local files too): every reached file that carries a literal `data-ui-id="x"` joins the text the check reads.
+    /// A file with none (a mock or kit that only forwards the `data-ui-id` prop, a hook, a utility) is followed but never judged. Returns the text, and whether some local import
+    /// could not be read (an alias such as `@/x`, or a file that is not there).
+    let reachedFiles (read: string -> string option) (pageFile: string) (pageCode: string) : (string * string) list * bool =
+        let files, unresolved = walkLocal read (fun _ -> false) pageFile pageCode
+        let withIds = files |> List.filter (fun (_, text, _) -> Regex.IsMatch(text, """data-ui-id=\{?["'][\w-]+["']""")) |> List.map (fun (p, t, _) -> p, t)
+        (pageFile.Replace('\\', '/'), pageCode) :: withIds, unresolved
 
     /// The text the page-wide rules read: the page and the popup files it reaches, joined.
     let withPopupFiles (read: string -> string option) (pageFile: string) (pageCode: string) : string * bool =

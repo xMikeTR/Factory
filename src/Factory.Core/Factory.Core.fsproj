@@ -64,6 +64,7 @@
     <Compile Include="UiDriveJs.fs" />
     <Compile Include="UiPageRules.fs" />
     <Compile Include="UiPageIds.fs" />
+    <Compile Include="UiPopupLayout.fs" />
     <Compile Include="UiSpec.fs" />
     <Compile Include="UiScenarioReport.fs" />
     <Compile Include="UiMachineFile.fs" />
