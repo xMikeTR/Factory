@@ -99,7 +99,7 @@ module UiPageBrief =
                 for p, f in built do
                     sb.AppendLine($"- Component `{p.Component}` of popup `{p.Screen}` belongs in `{f}`, exported by that name; small helpers go beside it; it must not import the page or another popup.") |> ignore
                     match p.Layout |> Option.bind (fun l -> l.MovedFrom) with
-                    | Some old -> sb.AppendLine($"  It moves out of `{old}`: remove it there and update the imports, within the paths this task may write.") |> ignore
+                    | Some old -> sb.AppendLine($"  It moves out of `{old}`: delete that file, or, if a file this task may not write still imports it, leave it as a one-line re-export of `{f}`; update the imports within the paths this task may write.") |> ignore
                     | None -> ()
                 for h in imported do
                     sb.AppendLine($"- Import `{h.Component}` from `{(place h).Value}`; other tasks built it, so do not rebuild or copy it.") |> ignore

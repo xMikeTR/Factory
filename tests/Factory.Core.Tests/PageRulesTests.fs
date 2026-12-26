@@ -104,7 +104,7 @@ let tests : (string * (unit -> unit)) list =
           let s = (sectionOf [] [ renew ] [ renew ]).Value
           check (s.Contains "Component `RenewDialog` of popup `renew` belongs in `src/loans/popups/RenewDialog.tsx`, exported by that name") s
           check (s.Contains "must not import the page or another popup") s
-          check (s.Contains "It moves out of `src/loans/LoanList.tsx`: remove it there and update the imports, within the paths this task may write.") s
+          check (s.Contains "It moves out of `src/loans/LoanList.tsx`: delete that file, or, if a file this task may not write still imports it, leave it as a one-line re-export of `src/loans/popups/RenewDialog.tsx`; update the imports within the paths this task may write.") s
           let plain = placed (popup "renew" "RenewDialog" modalSpec "{}" []) "src/loans/popups/RenewDialog.tsx" None
           check (not ((sectionOf [] [ plain ] [ plain ]).Value.Contains "moves out of")) "no move"
       "popup brief: no Place means no popup files block", fun () ->

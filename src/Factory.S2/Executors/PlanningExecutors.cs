@@ -145,9 +145,9 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             var uiGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
             await using var baseline = await uiGit.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
             UiContractSeed.DecideMachines(svc.LoadHandover(runId), svc.Settings.RunDir(runId), baseline.Path);
-            // Where each popup with a planned layout goes is decided in the same checkout and kept the same way.
-            UiContractSeed.DecideLayouts(svc.LoadHandover(runId), svc.Settings.RunDir(runId), baseline.Path);
         }
+        // Where each popup with a planned layout goes is decided against the repo that owns its file and kept the same way.
+        await svc.DecideLayoutsAsync(runId, ct);
         var handover = svc.LoadHandover(runId);
 
         var brief = $"""

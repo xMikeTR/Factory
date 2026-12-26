@@ -86,6 +86,16 @@ public static class UiLayoutCheck
                     found.Add(new PageFinding(PageRuleModule.name(PageRule.PopupMissing),
                         $"popup {names} ({comp}) must be built in {place}, but " + (text is null ? "that file does not exist" : $"that file does not export {comp}") + $": build it there and export it as {comp}", place, null));
             }
+            // A popup that moved: the file it left must no longer declare it (gone, or a re-export of the new file, is fine).
+            if (group.Select(g => g.Screen.Layout!.Value.MovedFrom).FirstOrDefault(m => m is not null) is { } movedFrom)
+            {
+                var old = movedFrom.Value.Replace('\\', '/');
+                if (old != place && Judgeable(old) && PopupTasks.writable(handover, old) && RepoOf(handover, old) == RepoOf(handover, place)
+                    && !found.Any(f => f.Rule == PageRuleModule.name(PageRule.PopupMisplaced) && f.File == old)
+                    && Read(old) is { } oldText && UiPopupLayout.declares(comp, oldText.Value))
+                    found.Add(new PageFinding(PageRuleModule.name(PageRule.PopupMisplaced),
+                        $"popup {names} ({comp}) moved to {place} but {old} still declares it: delete it there, or make {old} a one-line re-export of {place}", old, null));
+            }
             if (text is null) continue;
             var others = allPlaces.Where(p => p != place).ToHashSet();
             var (reached, _) = UiPageIds.walkLocal(readFn, FuncConvert.FromFunc<string, bool>(p => pageFiles.Contains(p) || others.Contains(p)), place, text);

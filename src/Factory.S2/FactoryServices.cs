@@ -261,6 +261,29 @@ public sealed class FactoryServices(
         return result;
     }
 
+    /// Decides where each popup with a planned layout goes (once; kept in the run folder), reading each popup against the base branch of the
+    /// repo that owns its planned file, by the rule the page check uses. Each repo is checked out once. A run that kept a decision reads it.
+    public async Task DecideLayoutsAsync(string runId, CancellationToken ct)
+    {
+        var handover = LoadHandover(runId);
+        var runDir = Settings.RunDir(runId);
+        if (!handover.Ui.Any(s => s.Layout is not null)) return;
+        if (File.Exists(Path.Combine(runDir, "ui-layout.json"))) { UiContractSeed.DecideLayouts(handover, runDir, ""); return; }
+        var open = new Dictionary<GitWorkspace, (IAsyncDisposable Hold, string Path)>();
+        try
+        {
+            foreach (var file in handover.Ui.Where(s => s.Layout is not null).Select(s => s.Layout!.Value.File).Distinct())
+            {
+                var git = PageGit(handover, file);
+                if (open.ContainsKey(git)) continue;
+                var baseline = await git.BaselineCheckoutAsync(runId, ct, Settings.BaseBranch);
+                open[git] = (baseline, baseline.Path);
+            }
+            UiContractSeed.DecideLayouts(handover, runDir, f => open[PageGit(handover, f)].Path);
+        }
+        finally { foreach (var (hold, _) in open.Values) await hold.DisposeAsync(); }
+    }
+
     /// Every placement id in the base branch of one repo, one scan per repo: every UI file, as the task gate reads its baseline, so placements in child components count.
     private async Task<HashSet<string>> PlacementIdsAsync(GitWorkspace git, string runId, Dictionary<GitWorkspace, HashSet<string>> there, CancellationToken ct)
     {
@@ -281,7 +304,7 @@ public sealed class FactoryServices(
 
     /// The workspace a page file lives in: the repo of the element whose code areas cover it, else the repo named Ui (where the
     /// integrated page check reads it), else the primary repo.
-    private GitWorkspace PageGit(Handover handover, string file) =>
+    internal GitWorkspace PageGit(Handover handover, string file) =>
         (AllowedEdges.owner(handover.Elements, Microsoft.FSharp.Core.FSharpOption<string>.None, file)?.Value.Repo?.Value is { } r && RepoGits.TryGetValue(r, out var owned) ? owned : null)
         ?? RepoGits.GetValueOrDefault("Ui") ?? Git;
 
