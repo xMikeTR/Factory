@@ -89,6 +89,22 @@ public sealed class UiLayoutCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task In_a_split_project_another_repos_task_with_the_same_paths_does_not_answer_for_the_popup()
+    {
+        static ElementSpec El(string id, string repo, string area) =>
+            new(ElementId.NewElementId(id), id, Core.ToList([Plans.Pattern(area)]), RiskLevel.Low, true, FSharpOption<string>.Some(repo),
+                FSharpOption<string>.None, Core.ToList<ElementGap>([]), FSharpOption<string>.None);
+        var h = (await HandoverAsync()).WithElements(El("E-WEB", "Web", "src/loans/**"), El("E-API", "Api", "src/**"));
+        PlannedTask In(string element, string write)
+        {
+            var t = Task("T-001", [write]);
+            return new(t.Id, t.Title, t.Instructions, Core.ToList([ElementId.NewElementId(element)]), t.Writes, t.TestWrites, t.DependsOn, t.Covers, t.Verify, t.Unit);
+        }
+        Assert.Empty(UiLayoutCheck.ForTask(h, In("E-API", "src/**"), _tree));
+        Assert.Equal("popup-missing", Assert.Single(UiLayoutCheck.ForTask(h, In("E-WEB", "src/loans/**"), _tree)).Rule);
+    }
+
+    [Fact]
     public async Task A_popup_file_that_is_not_there_is_missing_in_its_own_task_the_page_task_and_integration()
     {
         var h = await HandoverAsync();

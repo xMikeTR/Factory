@@ -38,14 +38,17 @@ public static class UiLayoutCheck
     {
         var hosted = page.Overlays.Distinct().Select(o => handover.Ui.FirstOrDefault(x => x.Screen == o)).Where(x => x is not null).Select(x => x!);
         var pageRepo = RepoOf(handover, page.File);
-        var popups = Placed(handover, hosted).Where(p => pageRepo is null || RepoOf(handover, p.Place) is not { } r || r == pageRepo).ToList();
+        var popups = Placed(handover, hosted).Where(p => RepoOf(handover, p.Place) == pageRepo).ToList();
         return Check(handover, popups, root, reached.Select(r => (r.Path.Replace('\\', '/'), r.Text)).ToList());
     }
 
     /// Missing and the import rules for the popups whose file this task writes; never asks about popups other tasks build.
     public static List<PageFinding> ForTask(Handover handover, PlannedTask task, string root)
     {
+        // Paths are repo-relative, so another repo's task may write a path of the same name: it does not answer for this popup.
+        var taskRepo = AllowedEdges.taskRepo(handover.Elements, task)?.Value;
         var mine = Placed(handover, handover.Ui)
+            .Where(p => (taskRepo is null || RepoOf(handover, p.Place) is not { } r || r == taskRepo))
             .Where(p => task.Writes.Any(w => Factory.Core.Core.Matches(w, p.Place)) && !task.TestWrites.Any(w => Factory.Core.Core.Matches(w, p.Place))).ToList();
         return Check(handover, mine, root, null);
     }
