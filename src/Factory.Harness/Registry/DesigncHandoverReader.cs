@@ -256,9 +256,18 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                     ? mc.EnumerateArray().ToList() : [];
                 var modal = modalItems.Select(c => Text(c, $"modal component {c.GetProperty("name").GetString()}")).ToList();
                 plannedNames.AddRange(modalItems.Where(c => c.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String && st.GetString() == "planned").Select(c => c.GetProperty("name").GetString()!));
+                // `layout` is optional (popups only): the planned file for the popup's component. A handover without it reads as it always did; an unsafe path is refused.
+                var layout = FSharpOption<UiLayoutPlan>.None;
+                if (sc.TryGetProperty("layout", out var lay) && lay.ValueKind == JsonValueKind.Object)
+                {
+                    var lf = lay.TryGetProperty("file", out var lfv) && lfv.ValueKind == JsonValueKind.String ? lfv.GetString()! : "";
+                    if (lf.Length == 0 || Path.IsPathRooted(lf) || lf.StartsWith('/') || lf.Contains('\\') || lf.Split('/').Contains("..") || lf.Split('/').Contains(""))
+                        errors.Add($"{path}: screen '{name}' layout file '{lf}' must be a relative path inside the repo (no '..', no absolute path, not empty)");
+                    else layout = FSharpOption<UiLayoutPlan>.Some(new UiLayoutPlan(lf, lay.TryGetProperty("shared", out var lsh) && lsh.ValueKind == JsonValueKind.True, FSharpOption<string>.None, FSharpOption<string>.None));
+                }
                 if (spec is null || template is null || components.Any(c => c is null) || modal.Any(c => c is null) || component is null || file is null) continue;
                 screens.Add(new UiScreen(name, component, file, spec, template, Core.ToList(components.Select(c => c!)), Core.ToList(previews.Select(p => Tuple.Create(p.Name, p.Item2))),
-                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames), machine, Core.ToList(paths), Core.ToList(overlays), Core.ToList(modal.Select(c => c!)), FSharpOption<string>.None, FSharpOption<UiMachineInfo>.None));
+                    holdout is null ? FSharpOption<string>.None : FSharpOption<string>.Some(holdout), Core.ToList(cases), Core.ToList(plannedNames), machine, Core.ToList(paths), Core.ToList(overlays), Core.ToList(modal.Select(c => c!)), FSharpOption<string>.None, FSharpOption<UiMachineInfo>.None, layout));
             }
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); }

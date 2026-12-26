@@ -135,6 +135,7 @@ module Json =
           ModalComponents = (match o.["modalComponents"] with null -> [] | _ -> collect (arr p o "modalComponents") decodeUiText)
           MachineFile = None
           MachineInfo = None
+          Layout = (match o.["layout"] with null -> None | l -> let lo = obj $"{p}.layout" l in Some { File = str $"{p}.layout" lo "file"; Shared = (match lo.["shared"] with null -> false | v -> v.GetValue<bool>()); Place = None; MovedFrom = None })
           Paths =
             (match o.["paths"] with
              | null -> []
@@ -469,6 +470,7 @@ module Json =
                                   match s.Machine with Some m -> "machine", JsonNode.Parse m | None -> ()
                                   if not s.Overlays.IsEmpty then "overlays", strArr s.Overlays
                                   if not s.ModalComponents.IsEmpty then "modalComponents", JsonArray(s.ModalComponents |> List.map text |> Array.ofList)
+                                  match s.Layout with Some l -> "layout", node [ "file", JsonValue.Create l.File; "shared", JsonValue.Create l.Shared ] | None -> ()
                                   if not s.Paths.IsEmpty then
                                       "paths",
                                       JsonArray(s.Paths |> List.map (fun p ->

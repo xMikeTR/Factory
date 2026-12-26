@@ -214,7 +214,7 @@ public sealed class FactoryServices(
     /// in messages: messages stay small and serialisable for checkpoints, and a resumed run
     /// re-checks its inputs instead of trusting them.
     public Handover LoadHandover(string runId) =>
-        UiContractSeed.WithMachineFiles(Core.ParseHandover(File.ReadAllText(Settings.HandoverCopyPath(runId))), Settings.RunDir(runId));
+        UiContractSeed.WithLayoutPlaces(UiContractSeed.WithMachineFiles(Core.ParseHandover(File.ReadAllText(Settings.HandoverCopyPath(runId))), Settings.RunDir(runId)), Settings.RunDir(runId));
 
     /// The bound pages whose approved placements are not in the repo today (page file -> missing ids). Read here, at the edge;
     /// the plan check in Factory.Core takes the result as input.

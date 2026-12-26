@@ -14,6 +14,42 @@ public static class UiContractSeed
 {
     private const string BaselineFile = "ui-baseline.json";
     private const string MachineDecisionFile = "ui-machine.json";
+    private const string LayoutDecisionFile = "ui-layout.json";
+
+    /// Where a popup with a planned layout goes (`UiLayout.decide`): `File` is the file to use, `MovedFrom` the file it is in today when a shared plan means moving it.
+    public sealed record LayoutDecision(string Screen, string File, string? MovedFrom);
+
+    /// The run's decision about popup files, made once from the base branch `checkout` and kept in the run folder like the machine decision:
+    /// a resume reads it and never decides again. Empty when no popup has a layout.
+    public static IReadOnlyList<LayoutDecision> DecideLayouts(Handover handover, string runDir, string checkout)
+    {
+        var path = Path.Combine(runDir, LayoutDecisionFile);
+        if (File.Exists(path)) return JsonSerializer.Deserialize<List<LayoutDecision>>(File.ReadAllText(path))!;
+        var made = new List<LayoutDecision>();
+        var pageFiles = UiOverlay.pages(handover.Ui).Select(p => p.File).Where(f => f.Length > 0).ToList();
+        foreach (var popup in handover.Ui.Where(s => s.Layout is not null))
+        {
+            var plan = popup.Layout!.Value;
+            var holders = Directory.Exists(checkout) ? UiPopupFiles.Holders(popup, pageFiles, checkout) : [];
+            var exists = Directory.Exists(checkout) && File.Exists(Path.Combine(checkout, plan.File));
+            var (file, moved) = UiLayout.decide(plan.File, plan.Shared, exists, ListModule.OfSeq(holders));
+            made.Add(new LayoutDecision(popup.Screen, file, moved is { } m ? m.Value : null));
+        }
+        if (made.Count == 0) return made;
+        Directory.CreateDirectory(runDir);
+        File.WriteAllText(path, JsonSerializer.Serialize(made));
+        return made;
+    }
+
+    /// The handover with each popup's place set from the run's kept layout decision; unchanged for a run that kept none (an older run).
+    public static Handover WithLayoutPlaces(Handover handover, string runDir)
+    {
+        var path = Path.Combine(runDir, LayoutDecisionFile);
+        if (!File.Exists(path)) return handover;
+        var decided = JsonSerializer.Deserialize<List<LayoutDecision>>(File.ReadAllText(path))!
+            .Select(d => Tuple.Create(d.Screen, d.File, d.MovedFrom is null ? FSharpOption<string>.None : FSharpOption<string>.Some(d.MovedFrom)));
+        return UiLayout.hydrate(ListModule.OfSeq(decided), handover);
+    }
 
     /// Which page screens got a generated machine file (`File`), or were skipped and why (`Reason`, for people only). `NoLibrary`: the repo has no
     /// XState. `BaseOwn`: repo files that already built their own machine on the base branch. A file written by an older run lacks the last two:
@@ -71,7 +107,8 @@ public static class UiContractSeed
     {
         if (handover.Ui.IsEmpty || File.Exists(Path.Combine(runDir, BaselineFile))) return [];
         var decisions = DecideMachines(handover, runDir, integration);
-        handover = WithMachineFiles(handover, runDir);
+        DecideLayouts(handover, runDir, integration);
+        handover = WithLayoutPlaces(WithMachineFiles(handover, runDir), runDir);
         var contract = Path.Combine(integration, "ui-contract");
         var written = new List<string>();
         async Task Put(string rel, string text)
