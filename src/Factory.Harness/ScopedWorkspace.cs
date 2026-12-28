@@ -514,7 +514,7 @@ public sealed class ScopedWorkspace(
     }
 
     /// Where `full` ends up after every link on its way is followed, component by component. Components that do not exist yet are kept as written.
-    internal static string RealPath(string full)
+    public static string RealPath(string full)
     {
         var path = Path.GetFullPath(full);
         var cur = Path.GetPathRoot(path)!;

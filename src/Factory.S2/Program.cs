@@ -542,6 +542,20 @@ try
                 Console.Out, Console.Error, CancellationToken.None);
         }
 
+        case "dev-session":
+        {
+            SafeConsole.Install();
+            return await DevSessionCommand.StartAsync(Required(opts, "repo"), Required(opts, "command"),
+                Required(opts, "port"), opts.GetValueOrDefault("ready-path") ?? "/",
+                opts.GetValueOrDefault("ready-timeout") ?? "60", opts.GetValueOrDefault("base") ?? "HEAD", Console.Out, Console.Error, opts.GetValueOrDefault("check-profile"));
+        }
+
+        case "dev-session-status":
+            return DevSessionCommand.Status(Required(opts, "repo"), Required(opts, "session"), Console.Out);
+
+        case "dev-session-stop":
+            return DevSessionCommand.Stop(Required(opts, "repo"), Required(opts, "session"), Console.Out);
+
         case "preview":
         {
             // Not an agent run: the preview test is generated from the spec. Only the runner image can render an approvable baseline.

@@ -25,7 +25,7 @@ public static class ProcessRunner
     public static async Task<ProcessResult> RunAsync(
         string file, IEnumerable<string> args, string workDir, TimeSpan timeout,
         IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true,
-        Action<string>? onLine = null)
+        Action<string>? onLine = null, bool captureOutput = true)
     {
         var (startFile, startArgs) = ExecutableLookup.ForProcess(file, args);
         var psi = new ProcessStartInfo(startFile)
@@ -42,9 +42,19 @@ public static class ProcessRunner
 
         var output = new StringBuilder();
         var sw = Stopwatch.StartNew();
-        using var proc = new Process { StartInfo = psi };
-        proc.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) output.AppendLine(e.Data); onLine?.Invoke(e.Data); } };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) output.AppendLine(e.Data); onLine?.Invoke(e.Data); } };
+        using var proc = new Process { StartInfo = psi, EnableRaisingEvents = !captureOutput };
+        // A foreground app can leave inherited pipes open after it exits. Follow the process lifetime even in that case.
+        var foregroundExit = captureOutput ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (foregroundExit is not null) proc.Exited += (_, _) => foregroundExit.TrySetResult();
+        void ReadLine(object? sender, DataReceivedEventArgs e)
+        {
+            if (e.Data is not { } line) return;
+            if (captureOutput) { lock (output) output.AppendLine(line); }
+            onLine?.Invoke(line);
+        }
+        proc.OutputDataReceived += ReadLine;
+        proc.ErrorDataReceived += ReadLine;
+        ct.ThrowIfCancellationRequested();
         proc.Start();
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
@@ -54,13 +64,15 @@ public static class ProcessRunner
         var timedOut = false;
         try
         {
-            await proc.WaitForExitAsync(timeoutCts.Token);
+            if (foregroundExit is null) await proc.WaitForExitAsync(timeoutCts.Token);
+            else await foregroundExit.Task.WaitAsync(timeoutCts.Token);
         }
         catch (OperationCanceledException)
         {
             timedOut = !ct.IsCancellationRequested;
             try { proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
-            await proc.WaitForExitAsync(CancellationToken.None);
+            if (foregroundExit is null) await proc.WaitForExitAsync(CancellationToken.None);
+            else await foregroundExit.Task;
             if (!timedOut) throw;
         }
 

@@ -51,6 +51,7 @@ export default defineConfig({
       { extends: true, test: { name: "ui-preview", include: ["ui-contract/tests/*.preview.test.tsx"], browser: browser() } },
       { extends: true, test: { name: "ui-page", include: ["ui-contract/tests/*.page.test.tsx"], browser: browser() } },
       { extends: true, test: { name: "ui-holdout", include: ["ui-contract/tests/*.holdout.test.tsx"], browser: browser() } },
+      { test: { name: "mockup-logic", include: ["ui-contract/preview/mockup-logic.test.ts"], environment: "node" } },
     ],
   },
 });

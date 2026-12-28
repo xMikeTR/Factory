@@ -31,7 +31,7 @@ public sealed record DockerSandboxOptions(
 /// and --network none for its whole life. The restore window is a separate short-lived container on the
 /// bridge, started only when RestoreGate passes the worktree's restore inputs.
 /// Nothing from the host environment crosses: docker exec gets the given env and a fixed few.
-public sealed class DockerSandbox : ICommandSandbox
+public sealed class DockerSandbox : IDevelopmentSandbox
 {
     private static readonly TimeSpan DockerTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan RestoreTimeout = TimeSpan.FromMinutes(10);
@@ -55,6 +55,7 @@ public sealed class DockerSandbox : ICommandSandbox
 
     public string Kind => "docker";
     public string Container => _container;
+    public bool RemovalFailed { get; private set; }
 
     /// The restore window's result; null when there was nothing to restore.
     public ProcessResult? Restore { get; private set; }
@@ -77,7 +78,8 @@ public sealed class DockerSandbox : ICommandSandbox
     /// The projects the window restored.
     public IReadOnlyList<string> Restored { get; private set; } = [];
 
-    public static async Task<DockerSandbox> StartAsync(string teamId, string worktree, DockerSandboxOptions o, CancellationToken ct)
+    public static async Task<DockerSandbox> StartAsync(string teamId, string worktree, DockerSandboxOptions o, CancellationToken ct,
+        bool requireCleanup = false)
     {
         using var _setup = SetupWatch.Current?.Enter(); // a fast check does not count getting ready against its budget
         worktree = Path.GetFullPath(worktree);
@@ -87,10 +89,10 @@ public sealed class DockerSandbox : ICommandSandbox
         var team = Sanitize(teamId);
         var name = $"s2-{team[..Math.Min(24, team.Length)]}-{Guid.NewGuid():N}";
         var user = await ContainerUsers.ResolveAsync(o.User, OperatingSystem.IsWindows(), flag => IdAsync(flag, ct));
-        await DockerAsync(ct, [.. TeamArgs(name, user, worktree, o)]);
         var sandbox = new DockerSandbox(name, worktree, "/nuget", o.PathMap);
         try
         {
+            await DockerAsync(ct, [.. TeamArgs(name, user, worktree, o)]);
             if (o.RestoreOnStart)
             {
                 // Two sandboxes on one worktree must not restore at once (node_modules is rewritten in place); the second waits, then finds it current.
@@ -119,11 +121,26 @@ public sealed class DockerSandbox : ICommandSandbox
             if (sandbox.Restore is { } restored) Factory.Harness.Telemetry.FactoryTelemetry.RecordFinishedCheck("restore", "restore", restored);
             return sandbox;
         }
-        catch
+        catch (Exception e)
         {
             await sandbox.DisposeAsync();
+            if (requireCleanup && sandbox.RemovalFailed)
+                throw new InvalidOperationException("Could not confirm cleanup of the development container after startup failed.", e);
             throw;
         }
+    }
+
+    public Task<ProcessResult> RunForegroundAsync(string command, IReadOnlyDictionary<string, string> env,
+        Action<string> onLine, CancellationToken ct)
+    {
+        if (env.Keys.Any(key => BaseEnv().Any(pair => pair.Key == key)))
+            throw new ArgumentException("Development environment cannot override the sandbox environment.", nameof(env));
+        var args = new List<string> { "exec", "-w", ToSandbox(_worktree) };
+        foreach (var (k, v) in BaseEnv().Concat(env)) args.AddRange(["-e", $"{k}={v}"]);
+        args.AddRange([_container, "bash", "-c", command]);
+        // The owner disposes this dedicated container after the CLI child exits. Killing the exec CLI alone cannot stop the remote process.
+        return ProcessRunner.RunAsync(ContainerEngine.Name, args, _worktree, Timeout.InfiniteTimeSpan,
+            env: DockerCliEnv(), ct: ct, inheritEnvironment: false, onLine: onLine, captureOutput: false);
     }
 
     public async Task<ProcessResult> RunAsync(string command, string workdir, TimeSpan timeout,
@@ -245,7 +262,11 @@ public sealed class DockerSandbox : ICommandSandbox
     public async ValueTask DisposeAsync()
     {
         try { await DockerAsync(CancellationToken.None, "rm", "-f", _container); }
-        catch (InvalidOperationException e) { Console.Error.WriteLine(RemovalWarning(_container, e.Message)); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            RemovalFailed = true;
+            Console.Error.WriteLine(RemovalWarning(_container, e.Message));
+        }
     }
 
     /// What a person sees when a container could not be removed: which one, the command that removes it, and docker's first line.
