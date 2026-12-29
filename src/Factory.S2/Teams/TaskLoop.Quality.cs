@@ -72,8 +72,8 @@ internal sealed partial class TaskLoop
             return null;
         }
         return new VerifyOutcome("allow_list", 1, (long)(DateTime.UtcNow - started).TotalMilliseconds,
-            "The change adds dependencies the design does not allow (translation_error: the code must follow the design). Remove each one, or depend only on elements the design allows:\n"
-            + string.Join("\n", found.New.Select(AllowedEdges.line)));
+            "The change adds dependencies the design does not allow (translation_error: the code must follow the design). Remove each one and follow its Fix line:\n"
+            + string.Join("\n\n", found.New.Select(v => AllowedEdges.explain(handover, v))));
     }
 
     private async Task<List<string>> QualityLinesAsync(QualityPolicy policy, EdgeReads reads, CancellationToken ct) =>

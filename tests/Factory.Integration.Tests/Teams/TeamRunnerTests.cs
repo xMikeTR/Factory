@@ -418,7 +418,7 @@ public class TeamRunnerTests
 
         Assert.Equal(TeamStatus.Passed, result.Status);
         Assert.Contains(h.Rows(LedgerKinds.Verify), e => e.Stage == "allow_list" && e.Outcome == "blocked");
-        Assert.Contains(model.Requests.SelectMany(r => r), m => m.Text.Contains("The design has no relationship Fares Platform/Bookings DB → Fares Platform/Surcharge Engine"));
+        Assert.Contains(model.Requests.SelectMany(r => r), m => m.Text.Contains("[EDGE Fares Platform/Bookings DB->Fares Platform/Surcharge Engine]") && m.Text.Contains("Why: The design has no relationship Fares Platform/Bookings DB → Fares Platform/Surcharge Engine") && m.Text.Contains("Fix: ") && m.Text.Contains("Model: "));
     }
 
     [Fact]
