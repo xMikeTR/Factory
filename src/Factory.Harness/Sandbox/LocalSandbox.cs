@@ -27,10 +27,10 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
             inheritEnvironment: false, captureOutput: false);
 
     public Task<ProcessResult> RunForegroundAsync(string command, IReadOnlyDictionary<string, string> env,
-        Action<string> onLine, CancellationToken ct) =>
+        Action<string> onLine, Action onExited, CancellationToken ct) =>
         ProcessRunner.RunAsync(ProcessRunner.Shell, ["-c", command],
             developmentWorktree ?? throw new InvalidOperationException("The local development sandbox requires its own worktree."),
-            Timeout.InfiniteTimeSpan, ScrubbedEnv(env), ct, inheritEnvironment: false, onLine: onLine, captureOutput: false);
+            Timeout.InfiniteTimeSpan, ScrubbedEnv(env), ct, inheritEnvironment: false, onLine: onLine, captureOutput: false, onExited: onExited);
 
     private static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env)
     {

@@ -131,7 +131,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
     }
 
     public Task<ProcessResult> RunForegroundAsync(string command, IReadOnlyDictionary<string, string> env,
-        Action<string> onLine, CancellationToken ct)
+        Action<string> onLine, Action onExited, CancellationToken ct)
     {
         if (env.Keys.Any(key => BaseEnv().Any(pair => pair.Key == key)))
             throw new ArgumentException("Development environment cannot override the sandbox environment.", nameof(env));
@@ -140,7 +140,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         args.AddRange([_container, "bash", "-c", command]);
         // The owner disposes this dedicated container after the CLI child exits. Killing the exec CLI alone cannot stop the remote process.
         return ProcessRunner.RunAsync(ContainerEngine.Name, args, _worktree, Timeout.InfiniteTimeSpan,
-            env: DockerCliEnv(), ct: ct, inheritEnvironment: false, onLine: onLine, captureOutput: false);
+            env: DockerCliEnv(), ct: ct, inheritEnvironment: false, onLine: onLine, captureOutput: false, onExited: onExited);
     }
 
     public async Task<ProcessResult> RunAsync(string command, string workdir, TimeSpan timeout,

@@ -25,7 +25,7 @@ public static class ProcessRunner
     public static async Task<ProcessResult> RunAsync(
         string file, IEnumerable<string> args, string workDir, TimeSpan timeout,
         IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true,
-        Action<string>? onLine = null, bool captureOutput = true)
+        Action<string>? onLine = null, bool captureOutput = true, Action? onExited = null)
     {
         var (startFile, startArgs) = ExecutableLookup.ForProcess(file, args);
         var psi = new ProcessStartInfo(startFile)
@@ -45,7 +45,8 @@ public static class ProcessRunner
         using var proc = new Process { StartInfo = psi, EnableRaisingEvents = !captureOutput };
         // A foreground app can leave inherited pipes open after it exits. Follow the process lifetime even in that case.
         var foregroundExit = captureOutput ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (foregroundExit is not null) proc.Exited += (_, _) => foregroundExit.TrySetResult();
+        // onExited fires at real process exit, before the bounded output drain: the returned task stays incomplete for up to DrainTimeout longer.
+        if (foregroundExit is not null) proc.Exited += (_, _) => { foregroundExit.TrySetResult(); onExited?.Invoke(); };
         void ReadLine(object? sender, DataReceivedEventArgs e)
         {
             if (e.Data is not { } line) return;

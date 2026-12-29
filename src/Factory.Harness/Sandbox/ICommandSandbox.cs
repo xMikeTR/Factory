@@ -30,6 +30,7 @@ public interface ISandboxFactory
 /// A dedicated sandbox can own one foreground process for its entire lifetime.
 public interface IDevelopmentSandbox : ICommandSandbox
 {
+    /// `onExited` fires when the process itself exits; the returned task completes a little later, once its output has drained.
     Task<ProcessResult> RunForegroundAsync(string command,
-        IReadOnlyDictionary<string, string> env, Action<string> onLine, CancellationToken ct);
+        IReadOnlyDictionary<string, string> env, Action<string> onLine, Action onExited, CancellationToken ct);
 }

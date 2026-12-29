@@ -141,12 +141,15 @@ public static class DevSessionCommand
         var readyAddress = new Uri(address, path);
         var environment = new Dictionary<string, string> { ["HOST"] = "127.0.0.1", ["PORT"] = port.ToString(CultureInfo.InvariantCulture) };
         using var application = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var process = sandbox.RunForegroundAsync(command, environment, error.WriteLine, application.Token);
+        // Liveness is the process itself, not the run task: that stays incomplete while output drains after exit.
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (sandbox.Kind == "local") EnsurePortFree(port);
+        var process = sandbox.RunForegroundAsync(command, environment, error.WriteLine, () => exited.TrySetResult(), application.Token);
         try
         {
-            if (!await WaitForReadyAsync(sandbox, worktree, readyAddress, process, readyTimeout, token) || process.IsCompleted)
+            if (!await WaitForReadyAsync(sandbox, worktree, readyAddress, exited.Task, readyTimeout, token) || exited.Task.IsCompleted)
             {
-                if (process.IsCompleted)
+                if (exited.Task.IsCompleted)
                     throw new InvalidOperationException($"The development command exited before readiness (exit {(await process).ExitCode}).");
                 throw new InvalidOperationException($"The loopback readiness check did not succeed within {readyTimeout.TotalSeconds} seconds.");
             }
@@ -229,6 +232,23 @@ public static class DevSessionCommand
         return Path.Combine(Path.GetFullPath(state), "development");
     }
 
+    /// Checked right before the app command launches, after checkout and install have run with the port released. A small window
+    /// remains between this check and the app's own bind; readiness also needs the launched process to be alive, but the listener's
+    /// owner is not verified.
+    public static void EnsurePortFree(int port)
+    {
+        try { BindProbe(port); }
+        catch (SocketException e) { throw new InvalidOperationException($"Local port {port} is in use by another process.", e); }
+    }
+
+    private static void BindProbe(int port)
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        if (OperatingSystem.IsWindows()) socket.ExclusiveAddressUse = true;
+        else socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, port));
+    }
+
     private static IDisposable HoldLocalPort(int port)
     {
         var lockPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "factory", "dev-ports",
@@ -270,7 +290,7 @@ public static class DevSessionCommand
     }
 
     private static async Task<bool> WaitForReadyAsync(IDevelopmentSandbox sandbox, string worktree, Uri address,
-        Task<ProcessResult> process, TimeSpan readyTimeout, CancellationToken token)
+        Task exited, TimeSpan readyTimeout, CancellationToken token)
     {
         using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
         { Timeout = TimeSpan.FromSeconds(1) };
@@ -278,10 +298,10 @@ public static class DevSessionCommand
         startup.CancelAfter(readyTimeout);
         try
         {
-            while (!process.IsCompleted)
+            while (!exited.IsCompleted)
             {
                 if (await ProbeAsync(sandbox, worktree, address, http, startup.Token)) return true;
-                await Task.WhenAny(process, Task.Delay(250, startup.Token));
+                await Task.WhenAny(exited, Task.Delay(250, startup.Token));
                 startup.Token.ThrowIfCancellationRequested();
             }
         }

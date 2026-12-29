@@ -271,6 +271,34 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_command_that_starts_a_background_server_and_exits_never_reaches_ready()
+    {
+        if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null) return;
+        // The background app answers /health (and, being a child, keeps the output pipes open) but the launched command is gone.
+        const string app = "node -e 'setTimeout(() => process.exit(0), 6000); require(\"./server.cjs\")' & exit 0";
+        var result = await FactoryAsync("local", "dev-session", "--command", app, "--port", $"{TestPorts.Next()}", "--ready-path", "/health");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("exited before readiness", result.Error);
+        Assert.DoesNotContain(result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(Parse),
+            state => state.GetProperty("status").GetString() == "ready");
+    }
+
+    [Fact]
+    public void A_port_taken_before_launch_fails_with_a_clear_message()
+    {
+        var port = TestPorts.Next();
+        var listener = new TcpListener(IPAddress.Loopback, port);
+        listener.Start();
+        try
+        {
+            var e = Assert.Throws<InvalidOperationException>(() => Factory.S2.DevSessionCommand.EnsurePortFree(port));
+            Assert.Contains($"port {port} is in use by another process", e.Message);
+        }
+        finally { listener.Stop(); }
+        Factory.S2.DevSessionCommand.EnsurePortFree(port);
+    }
+
+    [Fact]
     public async Task Redirects_do_not_make_a_local_app_ready()
     {
         if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null) return;
