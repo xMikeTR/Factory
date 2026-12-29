@@ -15,10 +15,11 @@ public static class CSharpDepth
     {
         var root = CSharpSyntaxTree.ParseText(source).GetRoot();
         var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m.Body is not null || m.ExpressionBody is not null).ToList();
+        var bodyLines = BodyLines(root);
         var passes = methods.OfType<MethodDeclarationSyntax>().Where(IsPassThrough)
             .Select(m => new PassThrough(m.Identifier.Text, m.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
         return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers) + root.DescendantNodes().OfType<TypeDeclarationSyntax>().Count(HasPublicPrimaryConstructor) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties),
-            root.DescendantNodes().Where(IsContractMember).Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties), BodyLines(root), methods.OfType<MethodDeclarationSyntax>().Count(), ListModule.OfSeq(passes));
+            root.DescendantNodes().Where(IsContractMember).Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties), bodyLines.All, bodyLines.Contract, methods.OfType<MethodDeclarationSyntax>().Count(), ListModule.OfSeq(passes));
     }
 
     /// Members declared directly in an interface or a record (including a record struct): contracts and data shapes.
@@ -52,15 +53,19 @@ public static class CSharpDepth
     }
 
     /// Lines holding at least one token that is not part of a using directive (comments are trivia, so they never count).
-    private static int BodyLines(SyntaxNode root)
+    /// `Contract` = the ones held only by interface and record declarations (a line shared with other code is not contract).
+    private static (int All, int Contract) BodyLines(SyntaxNode root)
     {
-        var lines = new HashSet<int>();
+        var code = new HashSet<int>();
+        var contract = new HashSet<int>();
         foreach (var t in root.DescendantTokens().Where(t => !t.IsKind(SyntaxKind.EndOfFileToken) && t.FullSpan.Length > 0 && t.Span.Length > 0 && t.Parent?.AncestorsAndSelf().OfType<UsingDirectiveSyntax>().Any() != true))
         {
             var span = t.GetLocation().GetLineSpan();
-            for (var l = span.StartLinePosition.Line; l <= span.EndLinePosition.Line; l++) lines.Add(l);
+            var into = t.Parent?.AncestorsAndSelf().Any(a => a is InterfaceDeclarationSyntax or RecordDeclarationSyntax) == true ? contract : code;
+            for (var l = span.StartLinePosition.Line; l <= span.EndLinePosition.Line; l++) into.Add(l);
         }
-        return lines.Count;
+        contract.ExceptWith(code);
+        return (code.Count + contract.Count, contract.Count);
     }
 
     private static bool IsPassThrough(MethodDeclarationSyntax m)
@@ -70,7 +75,8 @@ public static class CSharpDepth
         var expr = m.ExpressionBody?.Expression ?? SingleExpression(m.Body);
         expr = Unwrap(expr);
         while (expr is AwaitExpressionSyntax a) expr = Unwrap(a.Expression);
-        if (expr is not InvocationExpressionSyntax call || !SimpleTarget(call.Expression)) return false;
+        // `nameof(x)` parses as a call but is a compile-time constant, not a forward (typeof, sizeof and default are not calls at all)
+        if (expr is not InvocationExpressionSyntax call || call.Expression is IdentifierNameSyntax { Identifier.ValueText: "nameof" } || !SimpleTarget(call.Expression)) return false;
         var args = new List<string>();
         foreach (var arg in call.ArgumentList.Arguments)
         {

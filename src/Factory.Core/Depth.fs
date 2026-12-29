@@ -5,12 +5,14 @@ type PassThrough = { Name: string; Line: int }
 
 /// One file as an adapter measured it, in a neutral format (the same for every language).
 /// `Surface` = public/exported members (all of them), `ContractSurface` = those of them that sit in an interface or a record (a contract or
-/// a data shape: no hidden implementation, so never shallow on the ratio alone), `BodyLines` = non-blank, non-comment lines, `Functions` = functions with a body.
+/// a data shape: no hidden implementation, so never shallow on the ratio alone), `ContractBodyLines` = the body lines that only an interface or
+/// a record declaration holds (left out of the ratio's numerator, so both sides of it cover the same, non-contract code), `BodyLines` = non-blank, non-comment lines, `Functions` = functions with a body.
 type DepthMetrics =
     { File: string
       Surface: int
       ContractSurface: int
       BodyLines: int
+      ContractBodyLines: int
       Functions: int
       PassThroughs: PassThrough list }
 
@@ -45,7 +47,7 @@ module Depth =
     /// The members the ratio judges: interface and record members are contracts and data shapes, left out.
     let private judged (m: DepthMetrics) = m.Surface - m.ContractSurface
 
-    let private ratio (m: DepthMetrics) = float m.BodyLines / float (judged m)
+    let private ratio (m: DepthMetrics) = float (m.BodyLines - m.ContractBodyLines) / float (judged m)
 
     /// Why a file is flagged; empty when it is fine.
     let reasons (t: DepthThresholds) (m: DepthMetrics) : DepthReason list =

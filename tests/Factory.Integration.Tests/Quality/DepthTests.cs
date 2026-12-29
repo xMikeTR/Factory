@@ -37,6 +37,13 @@ public class DepthTests
     [InlineData("public int F(int a) => ResolveService().Execute(a);")]            // receiver is a call
     [InlineData("public int F(int a, int p, int n) => (a > 0 ? p : n).Execute(a);")] // receiver is an expression
     [InlineData("public int F(int a) => _items[0].Execute(a);")]                   // receiver is an indexer
+    [InlineData("public string F(int value) => nameof(value);")]                     // a compile-time constant
+    [InlineData("public Type F(int a) => typeof(int);")]                             // not a call, and forwards nothing
+    [InlineData("public int F(int a) => default(int);")]
+    [InlineData("public int F(int a) => sizeof(int);")]
+    [InlineData("public int F(int a) => checked(G(a));")]                            // an operator around the call
+    [InlineData("public object F(int a) => new Foo(a);")]                            // a constructor call, not a method forward
+    [InlineData("public int F(int a) => G(a!);")]                                    // a suppression is an expression
     [InlineData("public int F() => G();")]                                        // nothing forwarded
     [InlineData("public int F(int a) { if (a > 0) return G(a); return 0; }")]     // logic
     public void Anything_else_is_not_a_pass_through(string method) => Assert.Empty(Passes(method));
@@ -130,8 +137,8 @@ public class DepthTests
 
     private static readonly DepthThresholds T = new(8.0, 5);
 
-    private static DepthMetrics M(string file, int surface, int body, int functions = 0, int passes = 0, int contract = 0) =>
-        new(file, surface, contract, body, functions, ListModule.OfSeq(Enumerable.Range(1, passes).Select(i => new PassThrough("F" + i, i))));
+    private static DepthMetrics M(string file, int surface, int body, int functions = 0, int passes = 0, int contract = 0, int contractLines = 0) =>
+        new(file, surface, contract, body, contractLines, functions, ListModule.OfSeq(Enumerable.Range(1, passes).Select(i => new PassThrough("F" + i, i))));
 
     private static DepthReport Check(params (DepthMetrics Now, DepthMetrics? Before)[] files) =>
         Depth.check(T, ListModule.OfSeq(files.Select(f => Tuple.Create(f.Now, f.Before is null ? FSharpOption<DepthMetrics>.None : FSharpOption<DepthMetrics>.Some(f.Before)))));
@@ -162,6 +169,19 @@ public class DepthTests
         var mixed = CSharpDepth.Measure("M.cs", "public interface I { void A(); }\npublic class C { public int P1 {get;set;} public int P2 {get;set;} public int P3 {get;set;} public int P4 {get;set;} public int P5 {get;set;} }");
         Assert.Equal((6, 1), (mixed.Surface, mixed.ContractSurface));
         Assert.Contains(Depth.reasons(T, mixed), r => r.IsLowRatio);
+    }
+
+    [Fact]
+    public void A_long_interface_in_the_same_file_does_not_hide_a_shallow_class()
+    {
+        var iface = string.Join("\n", Enumerable.Range(1, 60).Select(i => $"    void M{i}();"));
+        var cls = "public class C { " + string.Join(" ", Enumerable.Range(1, 6).Select(i => $"public int P{i} {{ get; set; }}")) + " }";
+        var alone = CSharpDepth.Measure("C.cs", cls);
+        var shared = CSharpDepth.Measure("C.cs", "public interface I\n{\n" + iface + "\n}\n" + cls);
+
+        Assert.True(shared.ContractBodyLines >= 60);
+        Assert.Contains(Depth.reasons(T, alone), r => r.IsLowRatio);
+        Assert.Contains(Depth.reasons(T, shared), r => r.IsLowRatio); // before: 60 interface lines inflated the numerator past the limit
     }
 
     [Fact]
