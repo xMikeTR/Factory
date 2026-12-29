@@ -95,18 +95,33 @@ module AllowedEdges =
     ///   Model: the registry refs
     let explain (h: Handover) (v: AllowViolation) : string =
         let f, t = v.FromElement.Value, v.ToElement.Value
-        // dependencies.json is present and the model already relates the pair: the allow list, not the model, is what lacks it.
+        // dependencies.json is present and the model already relates the pair, so the allow list left it out. Designc leaves out
+        // structural relationships (an element and its own ancestor) and any involving a person; only another kind should have been listed.
         let modelHas = h.Relationships |> List.exists (fun r -> r.From = v.FromElement && r.To = v.ToElement)
-        let listMissing = h.Dependencies.IsSome && modelHas
+        let kindOf (id: ElementId) = h.Elements |> List.tryFind (fun e -> e.Id = id) |> Option.bind (fun e -> e.Kind) |> Option.map (fun k -> k.ToLowerInvariant())
+        let person id = kindOf id = Some "person"
+        let nested = f.StartsWith(t + "/", System.StringComparison.Ordinal) || t.StartsWith(f + "/", System.StringComparison.Ordinal)
+        let listedElsewhere = h.Dependencies.IsSome && modelHas
+        let grantsCode = listedElsewhere && not (person v.FromElement) && not (person v.ToElement) && not nested
+        let neutral = listedElsewhere && not grantsCode
+        let relWhy =
+            if grantsCode then $"The model has relationship {f} → {t} but the allow list lacks it."
+            elif neutral then $"The model has relationship {f} → {t}, but it is structural or involves a person, so dependencies.json does not treat it as a code dependency."
+            else $"The design has no relationship {f} → {t}."
         let why =
             // One line, and no doubled full stop: the rationale is free text from the model.
             let oneLine (w: string) = System.String.Join(" ", w.Split([| '\n'; '\r' |], System.StringSplitOptions.RemoveEmptyEntries ||| System.StringSplitOptions.TrimEntries)).TrimEnd('.', ' ')
             match h.Elements |> List.tryFind (fun e -> e.Id = v.FromElement) |> Option.bind (fun e -> e.Why) |> Option.map oneLine with
-            | Some w when w <> "" -> $"{f}: {w}. " + (if listMissing then $"The model has relationship {f} → {t} but dependencies.json does not allow it." else $"The design has no relationship {f} → {t}.")
-            | _ -> if listMissing then $"The model has relationship {f} → {t} but dependencies.json does not allow it." else $"The design has no relationship {f} → {t}."
+            | Some w when w <> "" -> $"{f}: {w}. {relWhy}"
+            | _ -> relWhy
         let fix =
             match routesIn h v.Repo v.FromElement v.ToElement with
-            | _ when listMissing -> $"the allow list is missing {f} → {t} (add {t} to the allows of {f} in dependencies.json); check why Designc did not emit it."
+            | vias when listedElsewhere ->
+                // dependencies.json is frozen and hashed with the handover: editing it breaks the next read, so the fix is upstream.
+                let names = vias |> List.map (fun e -> e.Value) |> String.concat ", "
+                let local = if vias.IsEmpty then "" else $" Local route: go through {names}."
+                let lead = if grantsCode then "check why Designc did not emit it, then" else "if the dependency is intended,"
+                $"{lead} resolve it in Designc and generate a fresh handover, or take an allowed local route if one exists (do not edit dependencies.json: it is checked against its frozen hash).{local}"
             | [] -> "add the relationship in designc if it is intended (a new handover), or move the code."
             | vias ->
                 let names = vias |> List.map (fun e -> e.Value) |> String.concat ", "
@@ -115,4 +130,6 @@ module AllowedEdges =
             [ $"[EDGE {f}->{t}] {v.Edge.Source} {verb v.Kind} {v.Edge.Target}"
               $"Why: {why}"
               $"Fix: {fix}"
-              (if listMissing then $"Model: element {f}, element {t}; relationship {f} → {t} present, allow-list entry absent" else $"Model: element {f}, element {t}; relationship {f} → {t} absent") ]
+              (if grantsCode then $"Model: element {f}, element {t}; relationship {f} → {t} present, allow-list entry absent"
+               elif neutral then $"Model: element {f}, element {t}; relationship {f} → {t} present, not a code dependency in dependencies.json"
+               else $"Model: element {f}, element {t}; relationship {f} → {t} absent") ]
