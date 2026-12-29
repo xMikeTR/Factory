@@ -395,14 +395,15 @@ Renders the scenario's screen in the runner image against `parity/har/<id>-legac
 Judge the working tree against the design's allowed edges (project references, TS imports) with the run's own rules. No run, no model, no container.
 
 ```
-factory-s2 arch check [--handover <dir | handover.json>] [--repo [<alias>=]<dir>] [--baseline <file>] [--base <branch>] [--json]
+factory-s2 arch check [--handover <dir | handover.json>] [--repo [<alias>=]<dir>] [--baseline <file>] [--base <branch>] [--since <ref>] [--json]
 ```
 
 - `--handover <path>`: the frozen handover (default: the newest in `<registry>/handovers`)
 - `--repo <dir>`: the code repo (default .); `--repo Ui=<dir>` judges only the elements of repo Ui; with several named repos each is judged with its own elements
 - `--baseline <file>`: element pairs to treat as debt (a saved `--json` output, or `[{"from","to"}]`) instead of the base branch
 - `--base <branch>`: the branch whose crossed pairs are debt (default main)
-- `--json`: print `{ok, new, debt, handover:{path, hash}, notes}`
+- `--since <ref>`: also fail on existing debt in any file changed in the working tree since `<ref>` (committed, staged, unstaged or untracked). Touched files leave clean; use it before committing
+- `--json`: print `{ok, new, touchedDebt, debt, handover:{path, hash}, notes}`
 
 Example:
 
@@ -410,11 +411,11 @@ Example:
 factory-s2 arch check --handover ../registry/handovers/fares-v3
 ```
 
-Exit codes: 0 clean or debt only, 1 a new violation, 2 usage error, no handover, an unreadable handover or baseline, or a failure to read the code (never 1, so a CI gate cannot mistake it for a violation).
+Exit codes: 0 clean or debt only, 1 a new violation (or, with `--since`, debt in a touched file), 2 usage error, no handover, an unreadable handover or baseline, or a failure to read the code (never 1, so a CI gate cannot mistake it for a violation).
 
 It is read-only: the handover directory is read in memory (not frozen into `.factory/handovers/` as `run` does), and the base-branch checkout is made in a scratch folder and removed afterwards.
 
-It is the same judge and ratchet a run uses (`AllowedEdges`): a pair of elements the base branch already crossed is debt (printed, never failing); a new pair is a violation, printed as `[EDGE from->to]` with Why, Fix and Model lines. TS imports are read with `depcruise` when it is on the PATH (otherwise a note says they were skipped). Type use across assemblies needs a build, so only a run judges it. In CI or a pre-commit hook, one line:
+It is the same judge and ratchet a run uses (`AllowedEdges`): a pair of elements the base branch already crossed is debt (printed, never failing); a new pair is a violation, printed as `[EDGE from->to]` with Why, Fix and Model lines. TS imports are read with `depcruise` when it is on the PATH (otherwise a note says they were skipped). Type use across assemblies needs a build, so only a run judges it. With `--since <ref>` the debt rule changes for files you changed: a pair the base already crossed is still excused in files you left alone, but not in a file changed since `<ref>` (the same rule a run applies to the files a task touches; hard rules only, and every allowed-edge violation is hard). A project reference counts as touched only when its own `.csproj` changed; type use across assemblies counts when any file in the project's folder changed. Those print as `Existing debt in a touched file` followed by the usual Why, Fix and Model lines, and exit 1. For a Claude Code or other builder: `factory-s2 arch check --handover <dir> --since main` before committing. In CI or a pre-commit hook, one line:
 
 ```bash
 factory-s2 arch check --handover ../registry/handovers/fares-v3 || exit 1

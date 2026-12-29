@@ -269,4 +269,18 @@ public class GitWorkspaceTests
         Assert.True(await h.Services.Git.CommitAllAsync(wt, "work", CancellationToken.None));
         Assert.False(File.Exists(marker));
     }
+
+    [Fact]
+    public async Task Paths_since_a_ref_keep_non_ascii_names_unquoted_and_untrimmed()
+    {
+        using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(3, 2));
+        var wt = await h.Services.Git.EnsureTeamAsync(TeamHarness.RunId, "team-since", CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(wt, "src/Fares.Data/Bokning \u00e5.cs"), "// new\n");
+        await File.WriteAllTextAsync(Path.Combine(wt, "src/Fares.Data/Booking.cs"), "// changed\n");
+
+        var paths = await new Factory.S2.Git.GitWorkspace(wt, Path.Combine(Path.GetTempPath(), "since-state-" + Guid.NewGuid().ToString("N"))).PathsSinceAsync("HEAD", CancellationToken.None);
+
+        Assert.Contains("src/Fares.Data/Bokning \u00e5.cs", paths);
+        Assert.Contains("src/Fares.Data/Booking.cs", paths);
+    }
 }

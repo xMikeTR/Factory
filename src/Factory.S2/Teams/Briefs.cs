@@ -24,7 +24,7 @@ public static class Briefs
         IReadOnlyList<PackFile>? context = null, ContextBundle? bundle = null,
         IReadOnlyList<(string Repo, string Path, string Source)>? generated = null,
         string? referenceMapsFolder = null, IReadOnlyList<PlannedTask>? planTasks = null,
-        int? fileLimit = null, IReadOnlyList<string>? nearLimit = null)
+        int? fileLimit = null, IReadOnlyList<string>? nearLimit = null, IReadOnlyList<string>? legacyDebt = null)
     {
         var elements = handover.Elements.Where(e => task.Elements.Contains(e.Id)).ToList();
         var decisions = handover.Decisions
@@ -109,6 +109,10 @@ public static class Briefs
 
         // Told before the agent writes, with the other limits: the file-size rule (the gate that enforces it is FileSizeGate).
         if (fileLimit is { } limit) sb.AppendLine().AppendLine("## File size").AppendLine(FileSizeModule.briefLine(limit));
+
+        // IC7 scope guard: told before the agent writes, so the debt cannot be skipped silently (the gate that enforces it is AllowedAsync).
+        if (legacyDebt is { Count: > 0 })
+            sb.AppendLine().AppendLine("## Existing debt in files you are planned to touch (touched files must leave clean; verify fails otherwise)").AppendLine(string.Join("\n", legacyDebt.Select(l => "- " + l)));
 
         sb.AppendLine().AppendLine("## How this task is verified (fixed; you cannot change these)");
         foreach (var v in task.Verify)

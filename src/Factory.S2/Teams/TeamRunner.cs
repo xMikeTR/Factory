@@ -124,6 +124,7 @@ internal sealed partial class TaskLoop(
             return new TeamResult(_teamId, TeamStatus.Failed, Failure: $"{_taskId}: no automated verify entry, so there is no red run and nothing can pass");
         }
 
+        if (await DebtTooBigAsync(payloads.Count == 0, ct) is { } tooBig) return tooBig; // IC7 scope guard: before any model turn
         if (await svc.Git.RestoreStashAsync(worktree, StashKey, ct)) // crashed during a red run or stash check
             await svc.LogAsync(runId, "resume", LedgerKinds.Verify, outcome: "stash_restored", teamId: _teamId, taskId: _taskId, ct: ct);
 
@@ -719,15 +720,6 @@ internal sealed partial class TaskLoop(
         return [.. GeneratedBoundary.findings(ListModule.OfSeq(ops), ListModule.OfSeq(dtos.Select(d => Tuple.Create(d.Source, d.Name))), ListModule.OfSeq(added))];
     }
 
-    /// New violations and debt over all three edge kinds, for this task's repo.
-    private async Task<AllowJudgement> AllowedAsync(EdgeReads reads, string? repo, CancellationToken ct)
-    {
-        var projects = (await QualityGate.AllowedAsync(svc.Git, worktree, runId, handover, repo, ct), await QualityGate.AllowedDebtAsync(svc.Git, worktree, runId, handover, repo, ct));
-        var assembly = await NamespaceGate.AllowedAsync(reads, svc.Git, worktree, runId, handover, repo, ct);
-        var imports = await TsGate.AllowedAsync(reads, svc.Git, worktree, runId, handover, repo, ct);
-        return new AllowJudgement([.. projects.Item1, .. assembly.New, .. imports.New], [.. projects.Item2, .. assembly.Debt, .. imports.Debt]);
-    }
-
     /// Tests that already pass on the existing code are still evidence if they kill a mutant of the code the task
     /// will change. Null when mutation is off or there is nothing to mutate; a tool that timed out kills nothing.
     private async Task<int?> KilledMutantsAsync(CancellationToken ct)
@@ -904,7 +896,7 @@ internal sealed partial class TaskLoop(
         if (_repair is not null) failures = $"{_repair}\n\n{failures}".TrimEnd();
         if (_handoff is not null) failures = $"{_handoff}\n\n{failures}".TrimEnd();
         return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId)),
-            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks(), FileLimit, _nearLimit) with { Images = _repairImages };
+            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks(), FileLimit, _nearLimit, _legacyDebt) with { Images = _repairImages };
     }
 
     private bool InScope(string path, IEnumerable<PathPattern> writable) =>

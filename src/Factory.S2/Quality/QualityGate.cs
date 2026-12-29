@@ -14,8 +14,30 @@ public sealed record AllowJudgement(IReadOnlyList<AllowViolation> New, IReadOnly
 {
     public static readonly AllowJudgement Empty = new([], []);
 
+    /// The debt edge by edge, with the file of each (`Debt` is by pair): what IC7 checks against the files a task touched.
+    public IReadOnlyList<AllowViolation> DebtEdges { get; init; } = [];
+
     public static AllowJudgement Of(FSharpList<AllowViolation> before, FSharpList<AllowViolation> current) =>
-        new(AllowedEdges.newSince(before, current).ToList(), AllowedEdges.debt(before, current).Select(p => (p.Item1, p.Item2)).ToList());
+        new(AllowedEdges.newSince(before, current).ToList(), AllowedEdges.debt(before, current).Select(p => (p.Item1, p.Item2)).ToList())
+        { DebtEdges = AllowedEdges.debtViolations(before, current).ToList() };
+
+    /// IC7: the debt edges in files the task touched. They block like new violations (see `Blocking`); set by the task loop.
+    public IReadOnlyList<AllowViolation> Legacy { get; init; } = [];
+
+    /// What fails the task: its new violations, and the existing hard debt in files it changed.
+    public IReadOnlyList<AllowViolation> Blocking => [.. New, .. Legacy];
+
+    /// The failure text per blocking finding: the IC1 template, with existing debt in a touched file said plainly.
+    public IReadOnlyList<string> Lines(Handover h) =>
+        [.. New.Select(v => AllowedEdges.explain(h, v)), .. Legacy.Select(v => TouchedClean.explain(v.Edge.Source, AllowedEdges.explain(h, v)))];
+
+    /// Adds another judgement's findings to this one.
+    public AllowJudgement Plus(AllowJudgement other) =>
+        new([.. New, .. other.New], [.. Debt, .. other.Debt]) { DebtEdges = [.. DebtEdges, .. other.DebtEdges] };
+
+    /// IC7: the hard debt in files the task touched, which is no longer excused. Empty when nothing was touched.
+    public IReadOnlyList<AllowViolation> InTouched(IEnumerable<string> touchedPaths) =>
+        TouchedClean.blockingEdges(SetModule.OfSeq(touchedPaths), Core.ToList(DebtEdges)).ToList();
 }
 
 /// The ratchet for one task: what the task's diff did to the functions it touched, against the
@@ -81,12 +103,20 @@ public static class QualityGate
         return AllowedEdges.debt(before, current).Select(p => (p.Item1, p.Item2)).ToList();
     }
 
+    /// The project-reference verdict as one judgement: new violations, debt by pair and debt edge by edge.
+    public static async Task<AllowJudgement> AllowedJudgementAsync(
+        GitWorkspace git, string worktree, string runId, Handover handover, string? repo, CancellationToken ct)
+    {
+        var (before, current) = await AllowedJudgedAsync(git, worktree, runId, handover, repo, ct);
+        return AllowJudgement.Of(before, current);
+    }
+
     /// The design's verdict on the task-touched projects' references, as on the baseline and as in the worktree.
     private static async Task<(FSharpList<AllowViolation> Before, FSharpList<AllowViolation> Current)> AllowedJudgedAsync(
         GitWorkspace git, string worktree, string runId, Handover handover, string? repo, CancellationToken ct)
     {
         var projects = (await git.TaskPathsAsync(worktree, runId, ct))
-            .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(worktree, p))).ToList();
+            .Where(p => IsProjectFile(p) && File.Exists(Path.Combine(worktree, p))).ToList();
         var current = new List<CodeEdge>();
         var before = new List<CodeEdge>();
         foreach (var p in projects)
@@ -96,6 +126,10 @@ public static class QualityGate
         }
         return Judge(handover, FsOption(repo), EdgeKind.ProjectReference, before, current);
     }
+
+    /// A C# or F# project file: both carry project references.
+    private static bool IsProjectFile(string path) =>
+        path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase);
 
     /// Judge baseline and current edges against the design's allow list (shared by the project, assembly and import checks).
     public static (FSharpList<AllowViolation> Before, FSharpList<AllowViolation> Current) Judge(
@@ -126,7 +160,7 @@ public static class QualityGate
         var current = new List<CodeEdge>();
         var before = new List<CodeEdge>();
         foreach (var p in (await git.TaskPathsAsync(worktree, runId, ct))
-            .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(worktree, p))))
+            .Where(p => IsProjectFile(p) && File.Exists(Path.Combine(worktree, p))))
         {
             current.AddRange(CsprojEdges.Read(p, await File.ReadAllTextAsync(Path.Combine(worktree, p), ct)));
             if (await git.BaseFileAsync(worktree, runId, p, ct) is { } old) before.AddRange(CsprojEdges.Read(p, old));
