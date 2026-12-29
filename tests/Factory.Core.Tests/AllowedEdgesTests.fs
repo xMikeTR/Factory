@@ -52,7 +52,7 @@ let tests: (string * (unit -> unit)) list =
           equal (Some "ApiSrc") (AllowedEdges.owner elements None "src/a.ts" |> Option.map (fun e -> e.Id.Value)) "no repo: first match"
           equal None (AllowedEdges.owner elements (Some "Other") "src/a.ts" |> Option.map (fun e -> e.Id.Value)) "unknown repo"
       "allowed edges: only element pairs the baseline did not already cross are new, and debt is by pair across kinds", fun () ->
-          let v kind a b src = { Kind = kind; Edge = edge src "y"; FromElement = ElementId a; ToElement = ElementId b }
+          let v kind a b src = { Kind = kind; Edge = edge src "y"; FromElement = ElementId a; ToElement = ElementId b; Repo = None }
           let isNew = AllowedEdges.newSince [ v ProjectReference "api" "db" "a" ] [ v Import "api" "db" "b"; v Import "surcharge" "db" "c" ] |> pairs
           equal [ "surcharge", "db" ] isNew "api->db is debt whatever the kind"
           let debt = AllowedEdges.debt [ v ProjectReference "api" "db" "a"; v ProjectReference "web" "db" "w" ] [ v AssemblyUse "api" "db" "a"; v Import "api" "db" "b"; v Import "surcharge" "db" "r" ]
@@ -80,6 +80,20 @@ let tests: (string * (unit -> unit)) list =
           equal "Why: S/Web: Thin UI. No data access. The design has no relationship S/Web → S/Db." lines[1] "why"
           let h2 = { example with Elements = example.Elements |> List.map (fun e -> if e.Id.Value = "S/Web" then { e with Why = Some "Thin UI." } else e) }
           check (not ((AllowedEdges.explain h2 v).Contains "..")) "no doubled full stop"
+      "allowed edges: when dependencies.json omits an edge the model has, the fix names the missing allow-list entry", fun () ->
+          let h = handover [ el "a" "a/**" None; el "b" "b/**" None ] [ rel "a" "b" ] (Some [ allow "a" []; allow "b" [ "a" ] ])
+          let v = AllowedEdges.violations h None Import [ edge "a/x.ts" "b/y.ts" ] |> List.head
+          let l = AllowedEdges.explain h v
+          check (l.Contains "the allow list is missing a → b") l
+          check (l.Contains "check why Designc did not emit it") l
+          check (not (l.Contains "The design has no relationship")) l
+      "allowed edges: a fix only routes through intermediaries local to the task's repo", fun () ->
+          let h = handover [ el "a" "a/**" (Some "Api"); el "m" "m/**" (Some "Ui"); el "b" "b/**" (Some "Api") ] []
+                      (Some [ allow "a" [ "m" ]; allow "m" [ "b" ]; allow "b" [] ])
+          let v = AllowedEdges.violations h (Some "Api") Import [ edge "a/x.ts" "b/y.ts" ] |> List.head
+          equal [] (AllowedEdges.routesIn h v.Repo v.FromElement v.ToElement) "m lives in Ui"
+          check ((AllowedEdges.explain h v).Contains "Fix: add the relationship in designc") "falls back to no-route guidance"
+          equal [ ElementId "m" ] (AllowedEdges.routesIn h None v.FromElement v.ToElement) "no repo context keeps it"
       "allowed edges: a route needs from->via and via->to, and never goes through either end", fun () ->
           let h = handover [ el "a" "a/**" None; el "b" "b/**" None; el "c" "c/**" None; el "d" "d/**" None ] []
                       (Some [ allow "a" [ "a"; "b"; "c" ]; allow "b" [ "c" ]; allow "c" [ "a" ]; allow "d" [ "c" ] ])
