@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Factory.Harness;
 using Factory.S2.Setup;
 using Xunit;
@@ -14,6 +15,7 @@ public class SandboxSetupTests : SetupTestBase
     private Func<string, IReadOnlyList<ProbeStep>> _npm = _ => [new("restore npm packages in the sandbox", true, TimeSpan.FromSeconds(1), "")];
     private readonly List<string> _npmUsers = [];
     private string? _repo = "/repo";
+    private bool _hasCerts;
     private readonly HashSet<string> _dirs = ["/dc/python"];
 
     private static ProcessResult Ok(string output) => new(0, output, TimeSpan.FromSeconds(1), false);
@@ -34,6 +36,7 @@ public class SandboxSetupTests : SetupTestBase
             RepoRoot = () => _repo,
             InputsHash = _ => "H1",
             DirExists = _dirs.Contains,
+            HasCerts = _ => _hasCerts,
             Probe = (_, _, user, _) => Task.FromResult(_probe(user ?? "default")),
             NpmProbe = (_, _, user, _) => { _npmUsers.Add(user ?? "default"); return Task.FromResult(_npm(user ?? "default")); },
         };
@@ -55,6 +58,22 @@ public class SandboxSetupTests : SetupTestBase
         var c when c.Contains("image inspect") && c.Contains("factory.inputs") => Ok("H1"),
         _ => Ok(""),
     };
+
+    [Fact]
+    public async Task An_unlabelled_image_is_rebuilt_when_a_proxy_CA_is_present_and_kept_otherwise()
+    {
+        _engine = c => c.Contains("factory.inputs") ? Ok("<no value>") : Healthy(c);
+        _hasCerts = true;
+        var (_, o) = await Section(Wired());
+        Assert.Contains("no inputs label", o);
+        Assert.Contains(_calls, c => c.StartsWith("podman build"));
+
+        _calls.Clear();
+        _hasCerts = false;
+        (_, o) = await Section(Wired());
+        Assert.Contains("built outside this setup", o);
+        Assert.DoesNotContain(_calls, c => c.StartsWith("podman build"));
+    }
 
     [Fact]
     public async Task A_healthy_machine_with_a_current_image_runs_the_probe_without_starting_or_building()
@@ -228,6 +247,29 @@ public class SandboxSetupTests : SetupTestBase
         Assert.Contains("disk is full", string.Join(' ', SandboxSetup.Diagnose("no space left on device")));
         Assert.Contains("not recognised", string.Join(' ', SandboxSetup.Diagnose("C:\\secret\\thing exploded")));
         Assert.DoesNotContain("secret", string.Join(' ', SandboxSetup.Diagnose("C:\\secret\\thing exploded")));
+    }
+
+    [Fact]
+    public void The_inputs_hash_follows_certs_crt_files_only_and_counts_utf8_bytes()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "hash-certs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "certs"));
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Dockerfile"), "FROM x\n");
+            var h0 = SandboxSetupEnv.HashInputs([dir]);
+            File.WriteAllText(Path.Combine(dir, "certs", "k.key"), "secret");
+            File.WriteAllText(Path.Combine(dir, "certs", ".gitkeep"), "");
+            Assert.Equal(h0, SandboxSetupEnv.HashInputs([dir]));
+            File.WriteAllText(Path.Combine(dir, "certs", "k.key"), "other");
+            Assert.Equal(h0, SandboxSetupEnv.HashInputs([dir]));
+            File.WriteAllText(Path.Combine(dir, "certs", "soci\u00e9t\u00e9.crt"), "A");
+            var h1 = SandboxSetupEnv.HashInputs([dir]);
+            Assert.NotEqual(h0, h1);
+            File.WriteAllText(Path.Combine(dir, "certs", "soci\u00e9t\u00e9.crt"), "B");
+            Assert.NotEqual(h1, SandboxSetupEnv.HashInputs([dir]));
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     [Fact]

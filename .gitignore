@@ -9,3 +9,6 @@ __pycache__/
 
 # Local note, not part of the repo
 docs/qa-gate-in-harness.md
+
+# Corporate proxy root CAs go in docker/runner/certs/ (see docs/sandbox.md); never commit them
+docker/runner/certs/*.crt
