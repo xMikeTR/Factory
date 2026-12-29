@@ -50,6 +50,28 @@ public class DepthTests
     }
 
     [Fact]
+    public void Positional_record_parameters_are_public_properties_without_double_counting_an_explicit_one()
+    {
+        Assert.Equal(3, CSharpDepth.Measure("R.cs", "public record Customer(int Id, string Name, int Age);").Surface);
+        Assert.Equal(3, CSharpDepth.Measure("R.cs", "public record Customer(int Id, string Name, int Age) { public string Name { get; init; } = Name; }").Surface);
+        Assert.Equal(0, CSharpDepth.Measure("R.cs", "public class C(int a, int b);").Surface);
+    }
+
+    [Fact]
+    public void The_wrapper_share_counts_only_methods_so_a_constructor_does_not_dilute_it()
+    {
+        var m = Measure("public A(int a) { _a = a; }\npublic int F(int a) => G(a);");
+        Assert.Equal(1, m.Functions);
+        Assert.Contains(Depth.reasons(new DepthThresholds(8.0, 5), m), r => r.IsWrapperFile);
+    }
+
+    [Theory]
+    [InlineData("public int F(int a) => (G(a));")]
+    [InlineData("public int F(int a) => G((a));")]
+    [InlineData("public int F(int a) { return ((G((a)))); }")]
+    public void Parentheses_do_not_hide_a_pass_through(string method) => Assert.Equal(["F"], Passes(method));
+
+    [Fact]
     public void Conversion_operators_are_public_surface()
     {
         Assert.Equal(2, Measure("public static implicit operator int(A a) => 1;\npublic static explicit operator long(A a) => 2;").Surface);

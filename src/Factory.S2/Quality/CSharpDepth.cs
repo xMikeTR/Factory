@@ -17,8 +17,12 @@ public static class CSharpDepth
         var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m.Body is not null || m.ExpressionBody is not null).ToList();
         var passes = methods.OfType<MethodDeclarationSyntax>().Where(IsPassThrough)
             .Select(m => new PassThrough(m.Identifier.Text, m.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
-        return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers), BodyLines(root), methods.Count, ListModule.OfSeq(passes));
+        return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties), BodyLines(root), methods.OfType<MethodDeclarationSyntax>().Count(), ListModule.OfSeq(passes));
     }
+
+    /// A positional record's parameters are public properties; one the record also declares explicitly is already counted as that property.
+    private static int RecordProperties(RecordDeclarationSyntax r) => r.ParameterList is null ? 0
+        : r.ParameterList.Parameters.Count(p => !r.Members.OfType<PropertyDeclarationSyntax>().Any(x => x.Identifier.Text == p.Identifier.Text));
 
     /// Public members a node declares: one per declarator for `public int A, B;` and event fields, one for any other member.
     /// A member of an interface is public when it carries no accessibility modifier at all.
@@ -56,15 +60,22 @@ public static class CSharpDepth
         var names = m.ParameterList.Parameters.Select(p => p.Identifier.Text).OrderBy(x => x, StringComparer.Ordinal).ToList();
         if (names.Count == 0) return false; // a call with no arguments forwards nothing
         var expr = m.ExpressionBody?.Expression ?? SingleExpression(m.Body);
-        while (expr is AwaitExpressionSyntax a) expr = a.Expression;
+        expr = Unwrap(expr);
+        while (expr is AwaitExpressionSyntax a) expr = Unwrap(a.Expression);
         if (expr is not InvocationExpressionSyntax call || !SimpleTarget(call.Expression)) return false;
         var args = new List<string>();
         foreach (var arg in call.ArgumentList.Arguments)
         {
-            if (arg.Expression is not IdentifierNameSyntax id) return false; // a literal, a member access or a computed value adds logic
+            if (Unwrap(arg.Expression) is not IdentifierNameSyntax id) return false; // a literal, a member access or a computed value adds logic
             args.Add(id.Identifier.Text);
         }
         return args.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(names);
+    }
+
+    private static ExpressionSyntax? Unwrap(ExpressionSyntax? e)
+    {
+        while (e is ParenthesizedExpressionSyntax p) e = p.Expression;
+        return e;
     }
 
     /// A bare name, or a chain of names and member accesses (`_field.M`, `Type.M`, `this.M`): no invocation, indexer, conditional or other expression.
