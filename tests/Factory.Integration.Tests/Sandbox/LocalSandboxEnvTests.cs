@@ -95,6 +95,7 @@ public class LocalSandboxEnvTests
         Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(5), "bash"));
         Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(267), "bash"));
         Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(2), "bash", "/no/such/workdir"));
+        Assert.True(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(2), "bash", ""));
     }
 
     [Fact]

@@ -20,7 +20,7 @@ public static class ProcessRunner
     /// Only "the shell is not there" earns the Git Bash hint; a bad working directory or access denied keeps its own error.
     /// On Unix a missing working directory is also ENOENT (2), so a directory that is not there rules the hint out.
     public static bool IsShellNotFound(System.ComponentModel.Win32Exception e, string shell, string? workDir = null) =>
-        e.NativeErrorCode is 2 or 3 && (workDir is null || Directory.Exists(workDir))
+        e.NativeErrorCode is 2 or 3 && (string.IsNullOrEmpty(workDir) || Directory.Exists(workDir))
         && (!shell.Contains('/') && !shell.Contains('\\') || !File.Exists(shell));
 
     /// What the person sees when the shell itself cannot be started (on Windows: Git Bash is not installed or not on the PATH).
