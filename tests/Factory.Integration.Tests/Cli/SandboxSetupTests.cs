@@ -323,6 +323,66 @@ public class SandboxSetupTests : SetupTestBase
     }
 
     [Fact]
+    public void Diagnose_names_a_git_certificate_failure_and_points_at_the_certs_folder()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("fatal: unable to access 'https://x/': server certificate verification failed. CAfile: none"));
+        Assert.Contains("git", d);
+        Assert.Contains("docker/runner/certs", d);
+        Assert.Contains("Behind a corporate proxy", d);
+        Assert.DoesNotContain("add your company's root certificate to the podman machine", d);
+        Assert.DoesNotContain("not recognised", d);
+    }
+
+    [Fact]
+    public void Diagnose_names_a_gradle_missing_dependency_as_a_possible_hidden_TLS_error()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("Could not resolve org.x:y:1.0.\n  Searched in the following locations\n  was not found in any of the following sources"));
+        Assert.Contains("hidden TLS error", d);
+        Assert.Contains("docker/runner/certs", d);
+    }
+
+    [Theory]
+    [InlineData("crun: the requested cgroup controller `cpu` is not available: OCI runtime error")]
+    [InlineData("Error: crun: controller pids is not available")]
+    [InlineData("crun: open /sys/fs/cgroup/user.slice/x/memory.max: No such file or directory: OCI runtime attempted to invoke")]
+    public void Diagnose_names_the_missing_cgroup_controllers_with_both_options_for_the_owner(string output)
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose(output));
+        Assert.Contains("no delegated controllers", d);
+        Assert.Contains("podman machine set --rootful", d);
+        Assert.Contains("SEPARATE storage", d);
+        Assert.Contains("rebuilt", d);
+        Assert.Contains("Delegate=cpu cpuset io memory pids", d);
+        Assert.DoesNotContain("not recognised", d);
+    }
+
+    [Fact]
+    public async Task A_probe_failure_prints_the_engines_message_for_that_user_and_explains_a_root_failure()
+    {
+        _probe = u => u == "0:0"
+            ? [new("write and chmod inside the sandbox", false, TimeSpan.FromSeconds(1), "chmod: changing permissions of 'w.txt': Operation not permitted")]
+            : [new("write", true, TimeSpan.FromSeconds(1), "")];
+        _engine = Healthy;
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(0, exit);
+        Assert.Contains("step failed as user 0:0: write and chmod inside the sandbox", o);
+        Assert.Contains("engine said: chmod: changing permissions of 'w.txt': Operation not permitted", o);
+        Assert.Contains("--cap-drop ALL", o);
+    }
+
+    [Fact]
+    public async Task Setup_reports_unavailable_cgroup_limits_before_the_sandbox_test()
+    {
+        _engine = c => c.Contains(" run ") && c.Contains("--memory") ? Bad("Error: crun: the requested cgroup controller `memory` is not available") : Healthy(c);
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(1, exit);
+        Assert.Contains("cannot apply the sandbox's resource limits", o);
+        Assert.Contains("podman machine set --rootful", o);
+        Assert.Contains("Delegate=cpu cpuset io memory pids", o);
+        Assert.DoesNotContain("testing the sandbox", o);
+    }
+
+    [Fact]
     public async Task A_failure_prints_each_label_once()
     {
         _engine = c => c.StartsWith("podman image inspect") ? Bad("none") : c.Contains("build") ? Bad("x509: certificate signed by unknown authority") : Healthy(c);
@@ -331,7 +391,8 @@ public class SandboxSetupTests : SetupTestBase
         Assert.DoesNotContain("fix: cause:", o);
         Assert.DoesNotContain("fix: fix:", o);
         Assert.Contains("  cause: a certificate error", o);
-        Assert.Contains("  fix: add your company's root certificate", o);
+        Assert.Contains("  fix: build the image with your company's root certificate", o);
+        Assert.DoesNotContain("podman machine ssh", o);
     }
 
     [Fact]

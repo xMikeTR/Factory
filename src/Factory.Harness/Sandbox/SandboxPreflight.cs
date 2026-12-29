@@ -25,6 +25,19 @@ public static class SandboxPreflight
     /// Runs the container engine with these arguments: exit code and its output. Injected, so tests answer for a machine that is not there.
     public delegate Task<(int Exit, string Output)> EngineRun(IReadOnlyList<string> args, CancellationToken ct);
 
+    /// What crun says when the cgroup controllers behind --memory, --cpus or --pids-limit are not delegated (rootless podman in WSL).
+    public const string CgroupLimitPattern = @"controller\W{0,3}(cpu|pids|memory)\W{0,3}\s*is not available|open [^\n]*memory\.max[^\n]*no such file";
+
+    public static bool IsCgroupLimitError(string output) => System.Text.RegularExpressions.Regex.IsMatch(output, CgroupLimitPattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    public const string CgroupCause = "the rootless podman cgroup subtree has no delegated controllers (cpu, pids, memory), so the sandbox's --memory, --cpus and --pids-limit cannot apply. The limits are part of the sandbox and are not dropped";
+    /// Two ways out, both the owner's choice: neither is done by this tool.
+    public static readonly IReadOnlyList<string> CgroupFixes =
+    [
+        "option (a), you choose: podman machine set --rootful (restarts the machine). Rootful has SEPARATE storage: images and containers made rootless (for example a Langfuse stack) are not visible until you switch back with podman machine set --rootful=false, and the runner image must be rebuilt (factory-s2 setup --section sandbox)",
+        "option (b), you choose: inside the machine (podman machine ssh) delegate the controllers: a drop-in for user@.service with Delegate=cpu cpuset io memory pids (systemctl edit user@.service), then restart the machine. See docs/sandbox.md, cgroup limits on rootless podman",
+    ];
+
     public const long SandboxMemoryBytes = 4L * 1024 * 1024 * 1024;
 
     /// The same checks as Problem, then on native Windows what only the engine can tell: the podman machine (a VM) is running, the runner image is in it,
@@ -53,6 +66,12 @@ public static class SandboxPreflight
                     ? ["a WSL machine (the usual one) takes its memory from WSL: in %UserProfile%\\.wslconfig under [wsl2] set memory=6GB, then run: wsl --shutdown (this stops every running WSL distro), then: podman machine start",
                         "a Hyper-V machine only: podman machine stop, then podman machine set --memory 6144, then podman machine start"]
                     : ["raise the memory limit in Docker Desktop (Settings, Resources) to at least 6 GB"]);
+
+        // The same limit flags a run uses, on a container that does nothing: the memory above says what the VM has, this says whether cgroups can apply it.
+        var limits = DockerSandbox.ResourceLimitArgs(new DockerSandboxOptions(Image: image));
+        var (limitExit, limitOut) = await run(["run", "--rm", .. limits, image, "true"], ct);
+        if (limitExit != 0 && IsCgroupLimitError(limitOut))
+            return new($"the {engine} machine cannot apply the sandbox's resource limits: {CgroupCause}", CgroupFixes);
         return null;
     }
 

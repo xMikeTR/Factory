@@ -171,7 +171,7 @@ public static class SandboxSetup
         var problem = await SandboxPreflight.ProblemAsync(["docker"], false, ctx.IsWindows, _ => true, engine,
             async (args, c) => { var r = await env.Run(engine, args, Environment.CurrentDirectory, TimeSpan.FromSeconds(60), null, c); return (r.TimedOut ? 124 : r.ExitCode, r.Output); }, image, ct);
         if (problem is not null) return Fail(problem.What, sw.Elapsed, [.. problem.Fixes]);
-        Ok("the engine has the image and the memory the sandbox asks for", sw.Elapsed);
+        Ok("the engine has the image, the memory the sandbox asks for, and cgroup limits that work", sw.Elapsed);
 
         // The npm check runs once, after a user is chosen, and only ever warns: a company can block the public registry and use a private feed.
         async Task NpmCheck(string? user)
@@ -204,9 +204,22 @@ public static class SandboxSetup
             }
             var failed = last.First(s => !s.Ok);
             o.WriteLine($"      step failed as user {user ?? "default"}: {failed.Name}");
+            if (ErrorDetail(failed.Output) is { } detail) o.WriteLine($"      engine said: {detail}");
+            if (user == "0:0" && Regex.IsMatch(failed.Output, @"permission denied|operation not permitted|cannot access", RegexOptions.IgnoreCase))
+                o.WriteLine("      expected for 0:0: the sandbox drops all capabilities (--cap-drop ALL), including the ones root needs to chmod or enter a folder it does not own; the next user is tried");
         }
         var bad = last!.First(s => !s.Ok);
         return Fail($"the sandbox test failed at: {bad.Name}", bad.Took, Diagnose(bad.Output, bad.Name).ToArray());
+    }
+
+    /// The last lines of an engine error for one candidate user, control characters and paths removed, cut short, so the reason shows next to the step name.
+    /// Printed on purpose (the person needs it to choose a user); the final failure line still carries only fixed text.
+    internal static string? ErrorDetail(string output)
+    {
+        var lines = output.Split('\n').Select(l => new string(l.Where(c => c >= ' ' && c < 127).ToArray()).Trim()).Where(l => l.Length > 0).TakeLast(2);
+        // A token that looks like a path (it holds a slash, a backslash or a drive letter) is replaced: paths and user names stay off the screen.
+        var text = Regex.Replace(string.Join(" | ", lines), @"[^\s'""`]*[\\/][^\s'""`]*|\b[A-Za-z]:\S*", "<path>");
+        return text.Length == 0 ? null : text.Length > 240 ? text[..240] + "..." : text;
     }
 
     /// The likely cause and the fix, from the engine's output. Only fixed text comes back: nothing from the output is repeated.
@@ -214,9 +227,16 @@ public static class SandboxSetup
     public static IReadOnlyList<string> Diagnose(string output, string? step = null)
     {
         var tail = string.Join("\n", output.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).TakeLast(30)).ToLowerInvariant();
+        // crun: the limits cannot apply (rootless podman, no delegated cgroup controllers). Checked first: its text also mentions "no such file".
+        if (SandboxPreflight.IsCgroupLimitError(tail))
+            return [$"cause: {SandboxPreflight.CgroupCause}", .. SandboxPreflight.CgroupFixes.Select(f => "fix: " + f)];
+        const string CertFix = "fix: build the image with your company's root certificate: put it in docker/runner/certs and see docs/sandbox.md, \"Behind a corporate proxy\". Adding it to the podman machine does not help, because a container build does not read the machine's trust store";
+        if (Regex.IsMatch(tail, @"server certificate verification failed|certificate verification failed"))
+            return ["cause: git inside the build does not trust the certificate it was given. This is usually a company proxy that re-signs TLS traffic", CertFix];
         if (Regex.IsMatch(tail, @"x509:|certificate verify failed|unable to get local issuer certificate|unable to verify the first certificate|self.signed certificate|self_signed_cert_in_chain|cert_untrusted|unknown authority|ssl certificate problem|tls: failed to verify|tls: bad certificate"))
-            return ["cause: a certificate error. This is usually a company proxy that re-signs TLS traffic, so the machine does not trust the certificate it sees",
-                "fix: add your company's root certificate to the podman machine (podman machine ssh, then update the CA store), or ask IT how the proxy is meant to be trusted"];
+            return ["cause: a certificate error. This is usually a company proxy that re-signs TLS traffic, so the machine does not trust the certificate it sees", CertFix];
+        if (Regex.IsMatch(tail, @"was not found in any of the following sources"))
+            return ["cause: gradle could not find a dependency in any repository. Behind a company proxy this is often a hidden TLS error (gradle reports the failed download as a missing artifact), not a missing package", CertFix];
         if (Regex.IsMatch(tail, @"no space left on device|disk quota exceeded|enospc"))
             return ["cause: the podman machine's disk is full",
                 "fix: podman system prune --all   (removes unused images). A WSL machine's disk grows inside the Windows drive, so also check the free space on C:. On a Hyper-V machine only: podman machine set --disk-size 120"];

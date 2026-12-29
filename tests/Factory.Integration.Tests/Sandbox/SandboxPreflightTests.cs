@@ -52,6 +52,33 @@ public class SandboxPreflightTests
         SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, engine, run, "factory-s2-runner:latest", CancellationToken.None);
 
     [Fact]
+    public async Task Windows_reports_cgroup_limits_that_cannot_apply_using_the_sandboxs_own_flags()
+    {
+        var asked = new List<string>();
+        SandboxPreflight.EngineRun run = (args, _) =>
+        {
+            asked.Add(string.Join(' ', args));
+            return Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (126, "crun: the requested cgroup controller `pids` is not available") : (0, ""));
+        };
+        var p = await OnWindows(run);
+        Assert.Contains("cannot apply the sandbox's resource limits", p!.What);
+        Assert.Contains("podman machine set --rootful", p.ToString());
+        Assert.Contains("Delegate=cpu cpuset io memory pids", p.ToString());
+        var probe = asked.Single(a => a.StartsWith("run "));
+        Assert.Contains("--memory 4g", probe);
+        Assert.Contains("--cpus 2", probe);
+        Assert.Contains("--pids-limit 1024", probe);
+        Assert.Contains("--cap-drop ALL", probe);
+    }
+
+    [Fact]
+    public async Task An_unrelated_failure_of_the_limit_probe_does_not_stop_a_run()
+    {
+        SandboxPreflight.EngineRun run = (args, _) => Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (125, "something else") : (0, ""));
+        Assert.Null(await OnWindows(run));
+    }
+
+    [Fact]
     public async Task Windows_with_a_stopped_machine_says_to_start_it()
     {
         var p = await OnWindows(Engine(info: 125));
@@ -87,7 +114,7 @@ public class SandboxPreflightTests
     {
         var asked = new List<string>();
         Assert.Null(await OnWindows(Engine(asked: asked)));
-        Assert.Equal(2, asked.Count);
+        Assert.Equal(3, asked.Count); // info, image inspect, and the limit probe
     }
 
     [Fact]

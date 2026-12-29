@@ -57,3 +57,20 @@ A proxy such as Zscaler re-signs HTTPS with its own root CA, so the image build 
 2. Rerun `factory-s2 setup --section sandbox`. This is the supported way to build the image, and it labels the image with a hash of its inputs. The `*.crt` files in the certs folder are part of that hash, so adding or changing a cert rebuilds the image. Only `*.crt` files are copied in (`docker/runner/.dockerignore`), so a stray key or `.pfx` in that folder never reaches the image or the hash. An image built by hand with `docker/runner/build.sh` carries no label; setup rebuilds it once when the folder holds a `.crt`. To rebuild by hand instead, remove the old image first (`podman rmi factory-s2-runner:latest` or `docker rmi factory-s2-runner:latest`).
 
 The restore window (the only step with network) runs in this same image, so it trusts the same CA; no other setting is needed.
+
+## Cgroup limits on rootless podman (WSL)
+
+Every sandbox container is started with `--memory`, `--cpus` and `--pids-limit`. They are part of the sandbox and are never dropped. A rootless podman machine on WSL often has no delegated cgroup controllers for the user, so crun refuses to start the container with `controller 'cpu' is not available` (or `pids`, `memory`) or `open memory.max ... No such file or directory`. `factory-s2 setup --section sandbox` and the preflight before `preview`, `replay`, `check` and `run` run a trivial container with the same flags and name this cause before anything else fails. The choice is yours; the tool changes neither.
+
+**(a) Rootful machine.** `podman machine set --rootful` (this restarts the machine). Root owns the cgroup tree, so the limits apply. Rootful podman has separate storage from rootless: images and containers you made rootless (for example a Langfuse stack) are not visible until you switch back with `podman machine set --rootful=false`, and the runner image has to be built again in the rootful store (`factory-s2 setup --section sandbox`).
+
+**(b) Delegate the controllers.** Inside the machine (`podman machine ssh`) run `sudo systemctl edit user@.service` and add:
+
+```
+[Service]
+Delegate=cpu cpuset io memory pids
+```
+
+Then restart the machine (`podman machine stop`, `podman machine start`). Storage stays rootless, so nothing disappears.
+
+The probe user order (`0:0`, then `1000:1000`, then `keep-id`) is unrelated: with `--cap-drop ALL` root loses the powers that let it chmod files or enter folders it does not own, so `0:0` failing there is expected, and setup prints the engine's message for each candidate.
