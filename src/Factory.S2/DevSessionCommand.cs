@@ -96,6 +96,7 @@ public static class DevSessionCommand
 
         Publish("starting");
         var token = cancellation.Token;
+        var removalFailed = false;
         try
         {
             using var portLock = mode == "local" ? HoldLocalPort(port) : null;
@@ -104,7 +105,6 @@ public static class DevSessionCommand
             current = current with { Worktree = checkout.Path, Commit = checkout.Commit };
             Publish("starting");
             var sandbox = await OpenSandboxAsync(mode, repo, state, id, checkout.Path, error, token);
-            var removalFailed = false;
             try
             {
                 using var monitorCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -156,6 +156,12 @@ public static class DevSessionCommand
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
+            // A leaked container is a failure even when the user stopped the session; the message was already printed.
+            if (removalFailed)
+            {
+                Publish("failed", "The development session failed. See the Factory terminal for details.");
+                return 1;
+            }
             Publish("stopped", "Development session stopped.");
             return 0;
         }
