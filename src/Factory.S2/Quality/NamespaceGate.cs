@@ -29,6 +29,9 @@ public static class NamespaceGate
 
     private static readonly string[] CodeFiles = [".cs", ".fs", ".csproj", ".fsproj"];
 
+    private static bool IsProjectFile(string f) =>
+        f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase);
+
     /// Whether the task changed .NET code, or any file under a project's folder (the folder rule makes that project's assembly-use
     /// debt blocking, so it must be judged even when no source or project file changed).
     public static bool Touches(IEnumerable<string> paths, string worktree)
@@ -43,8 +46,11 @@ public static class NamespaceGate
         return dirs.Any(d =>
         {
             var full = d.Length == 0 ? worktree : System.IO.Path.Combine(worktree, d);
-            try { return Directory.Exists(full) && (Directory.EnumerateFiles(full, "*.csproj").Any() || Directory.EnumerateFiles(full, "*.fsproj").Any()); }
-            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return false; }
+            if (!Directory.Exists(full)) return false;
+            // Match the extension case-insensitively (App.CSPROJ counts on case-sensitive disks). A folder that cannot be listed may
+            // hold a project: judge it rather than let a read error skip the gate.
+            try { return Directory.EnumerateFiles(full).Any(IsProjectFile); }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return true; }
         });
     }
 

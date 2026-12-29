@@ -155,6 +155,9 @@ public class NamespaceEdgesTests
             Assert.True(NamespaceGate.Touches(["src/App/Program.cs"], root));
             Assert.False(NamespaceGate.Touches(["docs/readme.md"], root));
             Assert.False(NamespaceGate.Touches([], root));
+            Directory.CreateDirectory(Path.Combine(root, "lib/Shared"));
+            File.WriteAllText(Path.Combine(root, "lib/Shared/Shared.FSPROJ"), "<Project />");
+            Assert.True(NamespaceGate.Touches(["lib/Shared/config.json"], root));
         }
         finally { Directory.Delete(root, true); }
     }
