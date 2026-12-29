@@ -57,12 +57,24 @@ let tests: (string * (unit -> unit)) list =
           equal [ "surcharge", "db" ] isNew "api->db is debt whatever the kind"
           let debt = AllowedEdges.debt [ v ProjectReference "api" "db" "a"; v ProjectReference "web" "db" "w" ] [ v AssemblyUse "api" "db" "a"; v Import "api" "db" "b"; v Import "surcharge" "db" "r" ]
           equal [ ElementId "api", ElementId "db" ] debt "once, and only the pair the baseline crossed"
-      "allowed edges: the line names the missing relationship for each kind", fun () ->
-          let v kind = { Kind = kind; Edge = edge "s" "t"; FromElement = ElementId "A"; ToElement = ElementId "B" }
-          for kind, verb in [ ProjectReference, "references"; AssemblyUse, "uses types from"; Import, "imports" ] do
-              let l = AllowedEdges.line (v kind)
-              check (l.StartsWith $"- s {verb} t: ") $"verb {verb}: {l}"
-              check (l.Contains "no relationship A → B") $"names the rel: {l}"
+      "allowed edges: a violation prints the template with the route the design allows", fun () ->
+          let h = { example with Elements = example.Elements |> List.map (fun e -> if e.Id.Value = "S/Web" then { e with Why = Some "Thin UI: no data access" } else e) }
+          let v = AllowedEdges.violations h None Import [ edge "web/app.ts" "db/a.ts" ] |> List.head
+          let lines = (AllowedEdges.explain h v).Split('\n')
+          equal 4 lines.Length "four lines"
+          equal "[EDGE S/Web->S/Db] web/app.ts imports db/a.ts" lines[0] "header"
+          check (lines[1].StartsWith "Why: S/Web: Thin UI: no data access.") lines[1]
+          check (lines[2].StartsWith "Fix: go through S/Api/Repo: S/Web allows it and it allows S/Db.") lines[2]
+          check (lines[3].StartsWith "Model: element S/Web, element S/Db") lines[3]
+      "allowed edges: with no route or why, the fix says add the relationship or move the code", fun () ->
+          let v = AllowedEdges.violations example None ProjectReference [ edge "db/a.csproj" "web/w.csproj" ] |> List.head
+          let l = AllowedEdges.explain example v
+          check (l.Contains "[EDGE S/Db->S/Web] db/a.csproj project reference to web/w.csproj") l
+          check (l.Contains "Why: The design has no relationship S/Db → S/Web.") l
+          check (l.Contains "Fix: add the relationship in designc if it is intended (a new handover), or move the code.") l
+      "allowed edges: routes are one hop and sorted", fun () ->
+          equal [ ElementId "S/Api/Repo" ] (AllowedEdges.routes example (ElementId "S/Web") (ElementId "S/Db")) "web via repo"
+          equal [] (AllowedEdges.routes example (ElementId "S/Db") (ElementId "S/Web")) "none"
       "allowed edges: a task's repo is the single repo of its elements", fun () ->
           let elements = [ el "a" "a/**" (Some "Api"); el "b" "b/**" (Some "Ui"); el "c" "c/**" None ]
           let task els = { Id = TaskId "T"; Title = ""; Instructions = ""; Elements = els |> List.map ElementId; Writes = []; TestWrites = []; DependsOn = []; Covers = []; Verify = []; Unit = None }

@@ -98,7 +98,11 @@ public class NamespaceEdgesTests
         var v = Assert.Single(found.New);
         Assert.Equal(("harness", "core", EdgeKind.AssemblyUse), (v.FromElement.Value, v.ToElement.Value, v.Kind));
         Assert.Empty(found.Debt);
-        Assert.Contains("harness may not depend on core", AllowedEdges.line(v));
+        var text = AllowedEdges.explain(h, v);
+        Assert.StartsWith("[EDGE harness->core] ", text);
+        Assert.Contains("Why: The design has no relationship harness → core.", text);
+        Assert.Contains("Fix: add the relationship in designc", text);
+        Assert.Contains("Model: element harness, element core", text);
     }
 
     [Fact]

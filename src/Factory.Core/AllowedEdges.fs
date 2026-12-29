@@ -65,7 +65,39 @@ module AllowedEdges =
         let known = pairs baseline |> Set.ofList
         pairs current |> List.filter known.Contains |> List.distinct
 
-    /// One line for a brief or a verify failure. It always names the missing relationship.
-    let line (v: AllowViolation) : string =
-        let verb = match v.Kind with ProjectReference -> "references" | AssemblyUse -> "uses types from" | Import -> "imports"
-        $"- {v.Edge.Source} {verb} {v.Edge.Target}: {v.FromElement.Value} may not depend on {v.ToElement.Value}. The design has no relationship {v.FromElement.Value} → {v.ToElement.Value}: remove the dependency, or add the relationship in designc (a new handover)"
+    let private verb (kind: EdgeKind) =
+        match kind with ProjectReference -> "project reference to" | AssemblyUse -> "uses types from" | Import -> "imports"
+
+    /// Elements that `from` allows and that themselves allow `to`: the one-hop route the design permits. At most three, sorted.
+    let routes (h: Handover) (from: ElementId) (target: ElementId) : ElementId list =
+        let allowed = allows h
+        let get e = allowed |> Map.tryFind e |> Option.defaultValue Set.empty
+        get from
+        |> Set.filter (fun via -> via <> target && via <> from && (get via).Contains target)
+        |> Set.toList
+        |> List.sortBy (fun e -> e.Value)
+        |> List.truncate 3
+
+    /// The fix text for a violation: what to do, from the design's own allow list.
+    /// Every new violation prints this template (a brief, a verify failure, `arch check`).
+    ///   [EDGE from->to] file what-was-found
+    ///   Why: the element's design rationale, else the missing relationship
+    ///   Fix: the route the design allows, else add the relationship or move the code
+    ///   Model: the registry refs
+    let explain (h: Handover) (v: AllowViolation) : string =
+        let f, t = v.FromElement.Value, v.ToElement.Value
+        let why =
+            match h.Elements |> List.tryFind (fun e -> e.Id = v.FromElement) |> Option.bind (fun e -> e.Why) with
+            | Some w when w.Trim() <> "" -> $"{f}: {w.Trim()}. The design has no relationship {f} → {t}."
+            | _ -> $"The design has no relationship {f} → {t}."
+        let fix =
+            match routes h v.FromElement v.ToElement with
+            | [] -> "add the relationship in designc if it is intended (a new handover), or move the code."
+            | vias ->
+                let names = vias |> List.map (fun e -> e.Value) |> String.concat ", "
+                $"go through {names}: {f} allows it and it allows {t}. Otherwise add the relationship in designc if it is intended, or move the code."
+        String.concat "\n"
+            [ $"[EDGE {f}->{t}] {v.Edge.Source} {verb v.Kind} {v.Edge.Target}"
+              $"Why: {why}"
+              $"Fix: {fix}"
+              $"Model: element {f}, element {t}; relationship {f} → {t} absent" ]
