@@ -16,7 +16,11 @@ public class ArchCheckTests : IDisposable
     private readonly string _root = Directory.CreateTempSubdirectory("arch-check").FullName;
     private string Repo => Path.Combine(_root, "repo");
 
-    public void Dispose() { try { Directory.Delete(_root, true); } catch (IOException) { } }
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); } catch (IOException) { }
+        GC.SuppressFinalize(this);
+    }
 
     private static ElementSpec El(string id, string area, string? repo = null) =>
         new(ElementId.NewElementId(id), id, FsCore.ToList([PathPatternModule.createOrFail(area)]), RiskLevel.Low, true,
@@ -49,15 +53,13 @@ public class ArchCheckTests : IDisposable
         }
     }
 
-    private string? _scratch;
-
-    private async Task<(int Code, string Out, string Err)> RunAsync(string repo, params string[] flags) => await RunWithAsync(RepoMap.Parse([repo]), flags);
+    private static async Task<(int Code, string Out, string Err)> RunAsync(string repo, params string[] flags) => await RunWithAsync(RepoMap.Parse([repo]), flags);
 
     private static async Task<(int Code, string Out, string Err)> RunWithAsync(RepoMap repos, string[] flags, string? scratch = null)
     {
         var opts = new Dictionary<string, string>();
         for (var i = 0; i < flags.Length; i++)
-            if (flags[i].StartsWith("--")) opts[flags[i][2..]] = i + 1 < flags.Length && !flags[i + 1].StartsWith("--") ? flags[++i] : "true";
+            if (flags[i].StartsWith("--", StringComparison.Ordinal)) opts[flags[i][2..]] = i + 1 < flags.Length && !flags[i + 1].StartsWith("--", StringComparison.Ordinal) ? flags[++i] : "true";
         var (o, e) = (new StringWriter(), new StringWriter());
         var code = await ArchCheck.RunAsync(["check"], opts, repos, o, e, default, scratch);
         return (code, o.ToString(), e.ToString());
@@ -198,19 +200,19 @@ public class ArchCheckTests : IDisposable
         Assert.Equal(0, code);
         Assert.False(Directory.Exists(Path.Combine(Repo, ".factory")), "nothing is written under the repo");
         var worktrees = await ProcessRunner.RunAsync("git", ["worktree", "list", "--porcelain"], Repo, TimeSpan.FromSeconds(30));
-        Assert.Equal(1, worktrees.Output.Split('\n').Count(l => l.StartsWith("worktree ")));
+        Assert.Equal(1, worktrees.Output.Split('\n').Count(l => l.StartsWith("worktree ", StringComparison.Ordinal)));
     }
 
     [Fact]
     public async Task The_baseline_scratch_folder_is_removed_when_the_check_ends()
     {
         await SeedAsync(Proj());
-        _scratch = Path.Combine(_root, "scratch"); // this test's own scratch root: nothing else writes here
-        var (code, _, _) = await RunWithAsync(RepoMap.Parse([Repo]), ["--handover", await WriteHandoverAsync()], _scratch);
+        var scratch = Path.Combine(_root, "scratch"); // this test's own scratch root: nothing else writes here
+        var (code, _, _) = await RunWithAsync(RepoMap.Parse([Repo]), ["--handover", await WriteHandoverAsync()], scratch);
 
         Assert.Equal(0, code);
-        Assert.True(Directory.Exists(_scratch));
-        Assert.Empty(Directory.GetFileSystemEntries(_scratch));
+        Assert.True(Directory.Exists(scratch));
+        Assert.Empty(Directory.GetFileSystemEntries(scratch));
     }
 
     [Fact]

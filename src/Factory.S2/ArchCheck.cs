@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Factory.Core;
@@ -17,25 +18,26 @@ using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.C
 /// so only a run judges it. Exit 0 clean or debt only, 1 a new violation, 2 usage error or no handover.
 public static class ArchCheck
 {
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
     private const string Snapshot = "arch-check";
     private static readonly string[] TsExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
     public static async Task<int> RunAsync(string[] args, IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct, string? scratchRoot = null)
     {
         const string Usage = "usage: factory-s2 arch check [--handover <dir>] [--repo [<alias>=]<path>] [--baseline <file>] [--base <branch>] [--json]";
-        if (args.FirstOrDefault() != "check") { error.WriteLine(Usage); return 2; }
+        if (args.FirstOrDefault() != "check") { await error.WriteLineAsync(Usage); return 2; }
         // A value flag given without its value is a usage error, never a silent default.
         foreach (var flag in new[] { "handover", "baseline", "base", "registry" })
             if (opts.TryGetValue(flag, out var v) && (v is "true" or ""))
-            { error.WriteLine($"--{flag} needs a value\n{Usage}"); return 2; }
-        try { return await CheckAsync(opts, repos, output, error, ct, scratchRoot); }
+            { await error.WriteLineAsync($"--{flag} needs a value\n{Usage}"); return 2; }
+        try { return await CheckAsync(opts, repos, output, error, scratchRoot, ct); }
         catch (OperationCanceledException) { throw; }
         // Anything unexpected (git failed, a file vanished) is not "a new violation": exit 2, so a CI gate cannot mistake it for exit 1.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or FactoryRejectedException or System.ComponentModel.Win32Exception or System.Xml.XmlException)
-        { error.WriteLine($"arch check failed: {e.Message}"); return 2; }
+        { await error.WriteLineAsync($"arch check failed: {e.Message}"); return 2; }
     }
 
-    private static async Task<int> CheckAsync(IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct, string? scratchRoot)
+    private static async Task<int> CheckAsync(IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, string? scratchRoot, CancellationToken ct)
     {
         var json = opts.ContainsKey("json");
         // `--repo Api=.. --repo Ui=..`: every named repo is judged with its own elements; one plain path (or none) judges all elements.
@@ -48,7 +50,7 @@ public static class ArchCheck
         var source = opts.GetValueOrDefault("handover") ?? LastFrozen(settings);
         if (source is null || !(Directory.Exists(source) || File.Exists(source)))
         {
-            error.WriteLine(source is null
+            await error.WriteLineAsync(source is null
                 ? "no frozen handover found: pass --handover <dir> (or --registry <dir> with a handovers/ folder)"
                 : $"handover not found: {source}");
             return 2;
@@ -62,15 +64,15 @@ public static class ArchCheck
                 ? await new DesigncHandoverReader().LoadAsync(source, S2Config.Default, ct)
                 : Core.ParseHandover(await File.ReadAllTextAsync(source, ct));
         }
-        catch (FactoryRejectedException e) { error.WriteLine($"handover {source} is not usable: {e.Message}"); return 2; }
+        catch (FactoryRejectedException e) { await error.WriteLineAsync($"handover {source} is not usable: {e.Message}"); return 2; }
         var hash = HashOf(source);
 
         IReadOnlyList<(string From, string To)>? baselinePairs = null;
         if (opts.GetValueOrDefault("baseline") is { } baselineFile)
         {
-            if (!File.Exists(baselineFile)) { error.WriteLine($"baseline file not found: {baselineFile}"); return 2; }
+            if (!File.Exists(baselineFile)) { await error.WriteLineAsync($"baseline file not found: {baselineFile}"); return 2; }
             try { baselinePairs = ReadBaseline(await File.ReadAllTextAsync(baselineFile, ct)); }
-            catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { error.WriteLine($"baseline file {baselineFile} is not readable: {e.Message}"); return 2; }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { await error.WriteLineAsync($"baseline file {baselineFile} is not readable: {e.Message}"); return 2; }
         }
 
         // A repo alias that names no element would judge nothing and pass: stop, and say what the handover knows.
@@ -78,7 +80,7 @@ public static class ArchCheck
         foreach (var (alias, _) in targets)
             if (alias is not null && !known.Contains(alias))
             {
-                error.WriteLine($"repo alias '{alias}' matches no element of the handover; known aliases: {(known.Count == 0 ? "(none: the handover's elements name no repo)" : string.Join(", ", known))}");
+                await error.WriteLineAsync($"repo alias '{alias}' matches no element of the handover; known aliases: {(known.Count == 0 ? "(none: the handover's elements name no repo)" : string.Join(", ", known))}");
                 return 2;
             }
         var explicitBase = opts.ContainsKey("base");
@@ -102,7 +104,7 @@ public static class ArchCheck
         var fresh = AllowedEdges.newSince(bl, cl).ToList();
         var debt = AllowedEdges.debt(bl, cl).Select(p => (p.Item1, p.Item2)).ToList();
 
-        output.Write(json ? ToJson(handover, fresh, debt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, notes));
+        await output.WriteAsync(json ? ToJson(handover, fresh, debt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, notes));
         return fresh.Count == 0 ? 0 : 1;
     }
 
@@ -206,8 +208,8 @@ public static class ArchCheck
     {
         var sb = new StringBuilder();
         foreach (var v in fresh) sb.Append(AllowedEdges.explain(h, v)).Append("\n\n");
-        foreach (var (from, to) in debt) sb.Append($"debt: {from.Value} -> {to.Value} (already crossed on the baseline)\n");
-        foreach (var n in notes) sb.Append($"note: {n}\n");
+        foreach (var (from, to) in debt) sb.Append(CultureInfo.InvariantCulture, $"debt: {from.Value} -> {to.Value} (already crossed on the baseline)\n");
+        foreach (var n in notes) sb.Append(CultureInfo.InvariantCulture, $"note: {n}\n");
         sb.Append(fresh.Count == 0 ? $"arch check: ok ({debt.Count} debt)\n" : $"arch check: {fresh.Count} new violation{(fresh.Count == 1 ? "" : "s")}, {debt.Count} debt\n");
         return sb.ToString();
     }
@@ -224,5 +226,5 @@ public static class ArchCheck
             debt = debt.Select(p => new { from = p.Item1.Value, to = p.Item2.Value }),
             handover = new { path = Path.GetFullPath(source), hash },
             notes,
-        }, new JsonSerializerOptions { WriteIndented = false });
+        }, JsonOptions);
 }

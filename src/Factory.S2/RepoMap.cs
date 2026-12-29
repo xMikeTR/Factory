@@ -9,7 +9,7 @@ public sealed record RepoMap(string? Primary, IReadOnlyDictionary<string, string
     {
         // A `--repo` with no value (last token, or followed by another flag) is an error, never a silent fall back to ".".
         var given = a.Select((x, i) => (x, i)).Where(t => t.x == "--repo").ToList();
-        var missing = given.Where(t => t.i + 1 >= a.Length || a[t.i + 1].StartsWith("--")).ToList();
+        var missing = given.Where(t => t.i + 1 >= a.Length || a[t.i + 1].StartsWith("--", StringComparison.Ordinal)).ToList();
         var map = Parse(given.Except(missing).Select(t => a[t.i + 1]));
         return missing.Count == 0 ? map : map with { Errors = [.. map.Errors, "--repo needs a value (<path> or <alias>=<path>)"] };
     }
