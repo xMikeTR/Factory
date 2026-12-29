@@ -87,6 +87,14 @@ public class DesigncHandoverInvariantsContractTests
     public async Task A_scope_may_name_any_element_of_the_model_even_one_without_code() =>
         Assert.Equal(["S/Person"], (await LoadAsync(Dir(d => d["invariants"]![1]!["scope"] = new JsonArray("S/Person")))).Invariants.ToArray()[1].Scope.Select(s => s.Value));
 
+    [Fact]
+    public async Task An_empty_why_or_fix_is_accepted_because_the_schema_has_no_minimum()
+    {
+        var read = (await LoadAsync(Dir(d => { d["invariants"]![0]!["why"] = ""; d["invariants"]![0]!["fix"] = ""; }))).Invariants.Head;
+        Assert.Equal("", read.Why);
+        Assert.Contains("'id' must be a non-empty string", await RefusedAsync(Dir(d => d["invariants"]![0]!["id"] = "")));
+    }
+
     [Theory]
     [InlineData("id")]
     [InlineData("why")]
@@ -94,5 +102,5 @@ public class DesigncHandoverInvariantsContractTests
     [InlineData("severity")]
     [InlineData("rule")]
     public async Task A_null_required_string_is_refused_naming_the_field(string field) =>
-        Assert.Contains($"'{field}' must be a non-empty string", await RefusedAsync(Dir(d => d["invariants"]![0]![field] = null)));
+        Assert.Contains($"'{field}' must be a", await RefusedAsync(Dir(d => d["invariants"]![0]![field] = null)));
 }

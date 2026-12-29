@@ -70,6 +70,17 @@ let tests: (string * (unit -> unit)) list =
           equal [ 1 ] (lines "src/Api/a.cs" "logger.LogInformation($\"Shipped {{Id}} {id}\");") "a real hole after doubled braces"
           equal [] (lines "web/a.ts" "console.log(`shipped \\${id}`);") "escaped template substitution"
           equal [ 1 ] (lines "web/a.ts" "console.log(`shipped \\${id} ${id}`);") "a real one after"
+      "invariants: a named constant template after the exception is not a string-built message", fun () ->
+          equal [] (lines "src/Api/a.cs" "logger.LogError(ex, ErrorText, $\"customer {id}\");") "ex, template name, args"
+          equal [] (lines "src/Api/a.cs" "logger.LogError(ErrorText, $\"customer {id}\");") "template name only"
+          equal [ 1 ] (lines "src/Api/a.cs" "logger.LogError(LogLevel.Error, 42, ex, $\"customer {id}\");") "level, event id, exception, message"
+      "invariants: quotes inside interpolation holes and regex literals do not hide a later call", fun () ->
+          equal [ 1 ] (lines "src/Api/a.cs" "var url = $\"{item ?? \"http://example\"}\"; logger.LogInformation(\"x \" + id);") "cs hole with nested quotes"
+          equal [ 1 ] (lines "src/Api/a.cs" "logger.LogInformation($\"a {(x ? \"y\" : \"z\")} {id}\");") "a call whose message has nested quotes in a hole"
+          equal [ 1 ] (lines "web/a.ts" "const s = `a ${b ?? \"c\"}`; console.log('x' + id);") "ts hole"
+          equal [ 1 ] (lines "web/a.ts" "const quotes = /['\"]/; console.log(`id ${id}`);") "regex literal with quotes"
+          equal [ 1 ] (lines "web/a.ts" "const r = /[/'\"]+/g; log.info('a' + b);") "slash inside a class"
+          equal [] (lines "web/a.ts" "const r = /x/; // console.log(`id ${id}`)") "comment after a regex"
       "invariants: supports names the languages with a rule", fun () ->
           check (Invariants.supports "a.cs" && Invariants.supports "a.fsx" && Invariants.supports "a.TSX") "code"
           check (not (Invariants.supports "a.md" || Invariants.supports "a.csproj")) "other"

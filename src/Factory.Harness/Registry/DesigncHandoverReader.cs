@@ -438,10 +438,10 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             {
                 index++;
                 // A required string: JSON null (or any non-string) is refused naming the field, never read as a missing value.
-                string? Field(string name, string at)
+                string? Field(string name, string at, bool allowEmpty = false)
                 {
-                    if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } text) return text;
-                    errors.Add($"{at} '{name}' must be a non-empty string");
+                    if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { } text && (allowEmpty || text.Length > 0)) return text;
+                    errors.Add($"{at} '{name}' must be {(allowEmpty ? "a string" : "a non-empty string")}");
                     return null;
                 }
                 var id = Field("id", $"invariants.json: entry {index}");
@@ -451,8 +451,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
                 if (severity is not null && severity is not ("hard" or "soft")) errors.Add($"{where} severity '{severity}' is not hard or soft");
                 var rule = Field("rule", where);
                 if (rule is not null && rule != Factory.Core.Invariants.ruleName(InvariantRule.StructuredLogging)) errors.Add($"{where} rule '{rule}' is not on the menu ({string.Join(", ", Factory.Core.Invariants.ruleNames)})");
-                var why = Field("why", where);
-                var fix = Field("fix", where);
+                var why = Field("why", where, true);
+                var fix = Field("fix", where, true);
                 var scope = new List<string>();
                 foreach (var s in entry.GetProperty("scope").EnumerateArray())
                 {

@@ -257,6 +257,10 @@ public class ArchCheckTests : IDisposable
         Assert.Equal("Web", Assert.Single(inv.GetProperty("new").EnumerateArray()).GetProperty("repo").GetString());
         Assert.Equal("Api", Assert.Single(inv.GetProperty("debt").EnumerateArray()).GetProperty("repo").GetString());
 
+        var (_, text, _) = await RunWithAsync(repos, ["--handover", handover]);
+        Assert.Contains("(repo Web) [INV INV-9] src/A/Ship.cs:1", text);
+        Assert.Contains("debt: INV INV-9 [Api] src/A/Ship.cs:1", text);
+
         // the saved output is a baseline: Api's debt is debt there, and Web's finding is still new
         var baseline = Path.Combine(_root, "two-baseline.json");
         await File.WriteAllTextAsync(baseline, json);

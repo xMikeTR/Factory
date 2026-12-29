@@ -22,7 +22,7 @@ module Invariants =
     // A log call is `logger`/`_logger`/`log`/`_log` (any case of the first letter) with a level method. The first argument, after an optional
     // level or exception, is the message: it is "string-built" when it is an interpolated string with a hole, a literal followed by `+`,
     // a name followed by `+ "..."`, or string.Format. Message templates (`"x {Id}", id`) never match, so a correct call is never flagged.
-    let private dotnetReceiver = """\b(?:_?[Ll]ogger|_?[Ll]og)\s*\.\s*(?:Log(?:Trace|Debug|Information|Warning|Error|Critical)?|Trace|Debug|Info|Information|Warn|Warning|Error|Fatal|Verbose)\s*(?:\(\s*|\s+)(?:(?:LogLevel\.\w+|\d+|(?:new\s+)?EventId\s*\([^()]*\)|\w*EventId\w*|\w*(?:[eE]x|[eE]xception)\w*|e)\s*,\s*){0,3}"""
+    let private dotnetReceiver = """\b(?:_?[Ll]ogger|_?[Ll]og)\s*\.\s*(?:Log(?:Trace|Debug|Information|Warning|Error|Critical)?|Trace|Debug|Info|Information|Warn|Warning|Error|Fatal|Verbose)\s*(?:\(\s*|\s+)(?:LogLevel\.\w+\s*,\s*)?(?:(?:\d+|(?:new\s+)?EventId\s*\([^()]*\)|\w*EventId\w*)\s*,\s*)?(?:(?:\w*[Ee]xception|ex|exc|err|e)\s*,\s*)?"""
     let private dotnetBuilt = """(?:(?:\$@?|@\$)"(?:[^"{]|\{\{)*\{(?!\{)|"(?:[^"\\]|\\.)*"\s*\+|[A-Za-z_][\w.]*\s*\+\s*"|[Ss]tring\.Format\s*\()"""
     let private csharp = Regex(dotnetReceiver + dotnetBuilt, opts)
     let private fsharp = Regex(dotnetReceiver + """(?:sprintf\b|""" + dotnetBuilt.Substring 3, opts)
@@ -45,6 +45,18 @@ module Invariants =
 
     let private isComment (trimmed: string) = trimmed.StartsWith "//" || trimmed.StartsWith "/*" || trimmed.StartsWith "*"
 
+    // Does a `/` at `i` start a regex literal (not a division)? Yes after an operator or opening punctuation, at the start of the line, or after return/typeof.
+    let private regexMayStart (line: string) (i: int) : bool =
+        let mutable j = i - 1
+        while j >= 0 && line.[j] = ' ' do j <- j - 1
+        if j < 0 then true
+        elif "(,=:[!&|?{};".IndexOf line.[j] >= 0 then true
+        else
+            let mutable k = j
+            while k >= 0 && System.Char.IsLetter line.[k] do k <- k - 1
+            let word = line.Substring(k + 1, j - k)
+            word = "return" || word = "typeof"
+
     /// A simple line-level lexer: the line without its trailing `//` comment (and any single-line F# `(* *)` comment, blanked), and for each
     /// character whether it sits inside a string literal. A call named inside a string or a comment is not a call.
     let private lex (ext: string) (line: string) : string * bool[] =
@@ -54,6 +66,10 @@ module Invariants =
         let inStr = Array.zeroCreate<bool> line.Length
         let mutable quote = '\000'
         let mutable verbatim = false
+        let mutable interp = false
+        // an interpolation hole suspends the string around it: (quote, verbatim, interp, brace depth of the code before the hole)
+        let mutable holes: (char * bool * bool * int) list = []
+        let mutable depth = 0
         let mutable cut = line.Length
         let mutable i = 0
         while i < cut do
@@ -67,10 +83,45 @@ module Invariants =
                 elif c = quote && verbatim && next = quote then
                     inStr.[i + 1] <- true
                     i <- i + 2
+                elif interp && c = '{' && quote = '"' && next = '{' then
+                    inStr.[i + 1] <- true
+                    i <- i + 2
+                elif interp && ((quote = '"' && c = '{') || (quote = '`' && c = '$' && next = '{')) then
+                    holes <- (quote, verbatim, interp, depth) :: holes
+                    quote <- '\000'
+                    depth <- 0
+                    i <- (if c = '$' then i + 2 else i + 1)
                 else
                     if c = quote then quote <- '\000'
                     i <- i + 1
             elif c = '/' && next = '/' then cut <- i
+            elif ts && c = '/' && regexMayStart line i then
+                // a regex literal: its quotes are not strings. Skip to the closing unescaped `/`, outside a [...] class.
+                let mutable j = i + 1
+                let mutable inClass = false
+                while j < line.Length && (inClass || line.[j] <> '/') do
+                    if line.[j] = '\\' then j <- j + 1
+                    elif line.[j] = '[' then inClass <- true
+                    elif line.[j] = ']' then inClass <- false
+                    j <- j + 1
+                if j < line.Length then
+                    for k in i .. j do inStr.[k] <- true
+                    i <- j + 1
+                else i <- i + 1
+            elif not holes.IsEmpty && c = '{' then
+                depth <- depth + 1
+                i <- i + 1
+            elif not holes.IsEmpty && c = '}' then
+                if depth = 0 then
+                    let (q, v, ip, d) = holes.Head
+                    holes <- holes.Tail
+                    quote <- q
+                    verbatim <- v
+                    interp <- ip
+                    depth <- d
+                    inStr.[i] <- true
+                else depth <- depth - 1
+                i <- i + 1
             elif fs && c = '(' && next = '*' && not (i + 2 < line.Length && line.[i + 2] = ')') then
                 match line.IndexOf("*)", i + 2, System.StringComparison.Ordinal) with
                 | -1 -> cut <- i
@@ -80,6 +131,7 @@ module Invariants =
             elif c = '"' || (c = '\'' && not fs) || (c = '`' && ts) then
                 quote <- c
                 verbatim <- c = '"' && not ts && i > 0 && (line.[i - 1] = '@' || (line.[i - 1] = '$' && i > 1 && line.[i - 2] = '@'))
+                interp <- (c = '`' && ts) || (c = '"' && not ts && i > 0 && (line.[i - 1] = '$' || (line.[i - 1] = '@' && i > 1 && line.[i - 2] = '$')))
                 inStr.[i] <- true
                 i <- i + 1
             elif fs && c = '\'' && i + 2 < line.Length && line.[i + 2] = '\'' then i <- i + 3 // a char literal such as '"'

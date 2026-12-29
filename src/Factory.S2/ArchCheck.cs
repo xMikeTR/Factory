@@ -118,7 +118,7 @@ public static class ArchCheck
 
         var failing = fresh.Count > 0 || invFresh.Any(f => f.Finding.Invariant.Severity.IsHard);
 
-        await output.WriteAsync(json ? ToJson(handover, fresh, debt, invFresh, invDebt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, invFresh.Select(f => f.Finding).ToList(), invDebt.Select(f => f.Finding).ToList(), notes));
+        await output.WriteAsync(json ? ToJson(handover, fresh, debt, invFresh, invDebt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, invFresh, invDebt, notes));
         return failing ? 1 : 0;
     }
 
@@ -240,15 +240,15 @@ public static class ArchCheck
 
     private static string KindName(EdgeKind k) => k.IsProjectReference ? "project" : k.IsAssemblyUse ? "assembly" : "import";
 
-    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<InvariantFinding> invFresh, List<InvariantFinding> invDebt, List<string> notes)
+    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<(string? Repo, InvariantFinding Finding)> invFresh, List<(string? Repo, InvariantFinding Finding)> invDebt, List<string> notes)
     {
         var sb = new StringBuilder();
         foreach (var v in fresh) sb.Append(AllowedEdges.explain(h, v)).Append("\n\n");
-        foreach (var f in invFresh.OrderBy(f => f.Invariant.Severity.IsHard ? 0 : 1)) sb.Append(Invariants.explain(f)).Append("\n\n");
+        foreach (var (repo, f) in invFresh.OrderBy(x => x.Finding.Invariant.Severity.IsHard ? 0 : 1)) sb.Append(repo is null ? "" : $"(repo {repo}) ").Append(Invariants.explain(f)).Append("\n\n");
         foreach (var (from, to) in debt) sb.Append(CultureInfo.InvariantCulture, $"debt: {from.Value} -> {to.Value} (already crossed on the baseline)\n");
-        foreach (var f in invDebt) sb.Append(CultureInfo.InvariantCulture, $"debt: INV {f.Invariant.Id} {f.File}:{f.Line} (already on the baseline)\n");
+        foreach (var (repo, f) in invDebt) sb.Append(CultureInfo.InvariantCulture, $"debt: INV {f.Invariant.Id} {(repo is null ? "" : $"[{repo}] ")}{f.File}:{f.Line} (already on the baseline)\n");
         foreach (var n in notes) sb.Append(CultureInfo.InvariantCulture, $"note: {n}\n");
-        var hardNew = invFresh.Count(f => f.Invariant.Severity.IsHard);
+        var hardNew = invFresh.Count(f => f.Finding.Invariant.Severity.IsHard);
         var total = fresh.Count + hardNew;
         var debts = debt.Count + invDebt.Count;
         var advisory = invFresh.Count - hardNew;
