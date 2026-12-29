@@ -11,7 +11,7 @@
 #
 #   scripts/selfcheck.sh                 check HEAD in the container
 #   scripts/selfcheck.sh --commit <sha>  check another commit
-#   scripts/selfcheck.sh --stage <name>  one stage (build | tests-core | tests-integration | sabotage | contracts | docs)
+#   scripts/selfcheck.sh --stage <name>  one stage (build | tests-core | tests-integration | sabotage | warnings | contracts | docs)
 #   scripts/selfcheck.sh --designc <dir> where designc is checked out (else FACTORY_DESIGNC_DIR, else ../designc)
 #   scripts/selfcheck.sh --strict-contracts  a fixture behind designc HEAD fails instead of warning
 #   scripts/selfcheck.sh --local         on the host, no container
@@ -143,10 +143,11 @@ command -v python3 >/dev/null || { echo "selfcheck: python3 is needed to write t
 # SELFCHECK_CMD_<NAME> (name upper-cased, - as _) replaces a command. It exists so tests/selfcheck can drive the
 # script without a real build; nothing else sets it.
 stages=(
-  "build|dotnet build Factory.sln -warnaserror{NR}|900"
+  "build|dotnet build Factory.sln -warnaserror -p:FactoryAnalyzers=false{NR}|900"
   "tests-core|dotnet run --project tests/Factory.Core.Tests{NR}|900"
   "tests-integration|dotnet test tests/Factory.Integration.Tests{NR}|1800"
   "sabotage|bash scripts/selfcheck/sabotage.sh{NR}|900"
+  "warnings|bash scripts/warnings-ratchet.sh{NR}|900"
   "contracts|bash scripts/selfcheck/contracts.sh|120"
   "docs|bash scripts/selfcheck/docs.sh|60"
 )
@@ -239,7 +240,7 @@ for s in "${stages[@]}"; do
   if [ "$restore_failed" = 1 ]; then
     echo "selfcheck: $name not run (restore failed)" >&2; : > "$out"; record "$name" not_run 0 "$out"; continue
   fi
-  if [ "$build_failed" = 1 ] && { [ "${name#tests-}" != "$name" ] || [ "$name" = sabotage ]; }; then
+  if [ "$build_failed" = 1 ] && { [ "${name#tests-}" != "$name" ] || [ "$name" = sabotage ] || [ "$name" = warnings ]; }; then
     echo "selfcheck: $name not run (build failed)" >&2; : > "$out"; record "$name" not_run 0 "$out"; continue
   fi
   echo "selfcheck: $name: $cmd" >&2

@@ -6,4 +6,21 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
   </PropertyGroup>
+
+  <!-- Analyzers (C# projects of the solution only; the sample projects under tests/fixtures are test data).
+       Findings stay warnings. scripts/warnings-ratchet.sh counts them per rule and fails when a count rises
+       above the committed baseline (docs/analyzers.md). -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' And !$(MSBuildProjectDirectory.Contains('/fixtures/')) And !$(MSBuildProjectDirectory.Contains('\fixtures\'))">
+    <FactoryAnalyzed>true</FactoryAnalyzed>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+  </PropertyGroup>
+  <!-- selfcheck's build stage passes -warnaserror and -p:FactoryAnalyzers=false: it checks the compiler, and the
+       warnings stage (the ratchet) checks the analyzers. -->
+  <PropertyGroup Condition="'$(FactoryAnalyzers)' == 'false'">
+    <RunAnalyzers>false</RunAnalyzers>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(FactoryAnalyzed)' == 'true'">
+    <PackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" PrivateAssets="all" />
+  </ItemGroup>
 </Project>
