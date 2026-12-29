@@ -194,6 +194,11 @@ public class KitCommandTests : IDisposable
         File.WriteAllText(PreviewFile(app, "a.ts"), "// mine\n");
         Assert.Equal(2, Run(kit, "add", "--app", app, "--update", "false").Exit);
         Assert.Equal("// mine\n", File.ReadAllText(PreviewFile(app, "a.ts")));
+        Assert.Equal(2, Run(kit, "add", "--app", app, "--update", "true").Exit);
+        Assert.Equal(2, Run(kit, "add", "--app", app, "--update", "x").Exit);
+        Assert.Equal(2, Run(kit, "add", "--app", app, "--update=x").Exit);
+        Assert.Equal(2, Run(kit, "add", "--app", app, "--update", "false", "--update").Exit);
+        Assert.Equal("// mine\n", File.ReadAllText(PreviewFile(app, "a.ts")));
         Assert.Equal(0, Run(kit, "add", "--app", app, "--update").Exit);
     }
 
@@ -264,6 +269,21 @@ public class KitCommandTests : IDisposable
         Assert.Equal(0, Run(kit, "add", "--app", app).Exit);
         File.WriteAllText(PreviewFile(app, "a.ts"), "export const a = 7;\r\n");
         Assert.Equal("edited", (string?)Json(Run(kit, "status", "--app", app, "--json").Out)["state"]);
+    }
+
+    [Theory]
+    [InlineData("ui-contract")]
+    [InlineData("ui-contract/preview")]
+    public void A_file_where_the_preview_folder_or_its_parent_goes_is_refused_with_exit_1_and_named(string blocker)
+    {
+        var kit = FakeKit(); var app = App();
+        var path = Path.Combine(app, blocker);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "not a folder");
+        var r = Run(kit, "add", "--app", app);
+        Assert.Equal(1, r.Exit);
+        Assert.Contains(blocker, r.Out);
+        Assert.True(File.Exists(path));
     }
 
     [Fact]

@@ -23,10 +23,13 @@ public static class KitCommand
     {
         var sub = args.FirstOrDefault();
         var rest = args.Skip(1).ToArray();
+        // `--update` is a bare switch. ParseOptions would read `--update true` as the bare form and keep only the last occurrence,
+        // so every occurrence is checked in the raw arguments: a value (`--update x`, `--update=x`) is not consent to overwrite local edits.
+        for (var i = 0; i < rest.Length; i++)
+            if (rest[i].StartsWith("--update=", StringComparison.Ordinal) || rest[i] == "--update" && i + 1 < rest.Length && !rest[i + 1].StartsWith("--"))
+                return Usage("--update takes no value", stderr);
         var opts = CliOptions.ParseOptions(rest);
         var json = opts.ContainsKey("json");
-        // `--update` is a bare switch: a value (`--update false`) is not consent to overwrite local edits.
-        if (opts.TryGetValue("update", out var updateValue) && updateValue != "true") return Usage($"--update takes no value (got {updateValue})", stderr);
         if (sub is not ("add" or "status")) return Usage("kit needs a subcommand: add or status", stderr);
         if (!opts.TryGetValue("app", out var app) || app == "true") return Usage($"kit {sub} needs --app <dir>", stderr);
         if (!Directory.Exists(app)) return Usage($"--app {app}: no such folder", stderr);
@@ -139,7 +142,7 @@ public static class KitCommand
     {
         var target = Path.Combine(app, PreviewDir);
         // Before anything is written: a folder where a kit file (or KIT_VERSION) goes, or a file where a folder goes, would fail halfway through.
-        var conflicts = PathConflicts(target, shipped.Keys.Append(VersionFile));
+        var conflicts = PathConflicts(app, shipped.Keys.Append(VersionFile));
         if (conflicts.Count > 0)
         {
             stdout.WriteLine(json ? new JsonObject { ["ok"] = false, ["state"] = "conflict", ["conflicts"] = new JsonArray(conflicts.Select(c => (JsonNode?)c).ToArray()) }.ToJsonString()
@@ -170,18 +173,18 @@ public static class KitCommand
     }
 
     /// Kit paths whose existing entry is the wrong kind: a directory where a file goes, or a file where one of its folders goes.
-    private static List<string> PathConflicts(string target, IEnumerable<string> relatives)
+    private static List<string> PathConflicts(string app, IEnumerable<string> relatives)
     {
         var found = new List<string>();
         foreach (var rel in relatives)
         {
-            var parts = rel.Split('/');
-            var path = target;
+            var parts = (PreviewDir + "/" + rel).Split('/'); // ui-contract and ui-contract/preview too: a file there fails CreateDirectory
+            var path = app;
             for (var i = 0; i < parts.Length; i++)
             {
                 path = Path.Combine(path, parts[i]);
                 var last = i == parts.Length - 1;
-                if (last ? Directory.Exists(path) : File.Exists(path)) { found.Add(PreviewDir + "/" + string.Join('/', parts[..(i + 1)])); break; }
+                if (last ? Directory.Exists(path) : File.Exists(path)) { found.Add(string.Join('/', parts[..(i + 1)])); break; }
             }
         }
         return [.. found.Distinct()];
