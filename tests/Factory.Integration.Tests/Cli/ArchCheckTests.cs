@@ -118,7 +118,9 @@ public class ArchCheckTests : IDisposable
         var (unchanged, _, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
         await File.WriteAllTextAsync(Path.Combine(Repo, "src", "B", "Other.cs"), "// not the project that carries the debt\n");
         var (otherFile, _, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
-        Assert.Equal((0, 0, 0), (plain, unchanged, otherFile));
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "New.cs"), "// a new source file next to the project that carries the debt\n");
+        var (sameFolder, _, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
+        Assert.Equal((0, 0, 0, 0), (plain, unchanged, otherFile, sameFolder)); // a project reference is touched only by its own .csproj
 
         await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "A.csproj"), Proj("../B/B.csproj").Replace("<ItemGroup>", "<!-- changed --><ItemGroup>"));
         var (code, output, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");

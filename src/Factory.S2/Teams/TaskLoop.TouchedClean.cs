@@ -39,6 +39,8 @@ internal sealed partial class TaskLoop
         if (Svc.Settings.QualityPolicy is not { Mode: not QualityMode.Off }) return;
         var found = new List<DebtFinding<AllowViolation>>();
         var kindOf = QualityGate.FsOption(Repo);
+        // A write glob must cover the project file itself: a project reference is judged by its exact file, so a glob over only the
+        // folder's sources (not the .csproj) plans no touch of it.
         foreach (var file in (await Svc.Git.RepoFilesAsync(Worktree, ct)).Where(p => (p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
             && task.Writes.Concat(task.TestWrites).Any(w => Core.Matches(w, p))))
             if (await Svc.Git.BaseFileAsync(Worktree, RunId, file, ct) is { } before)

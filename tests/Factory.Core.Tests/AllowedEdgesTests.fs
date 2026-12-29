@@ -139,13 +139,22 @@ let tests: (string * (unit -> unit)) list =
           equal 1 (List.length (AllowedEdges.newSince [] now)) "new"
           equal [] (AllowedEdges.debtViolations [] now) "not debt, so nothing for IC7 to add"
       "touched clean: a soft finding stays advisory, a hard one blocks, in touched files only", fun () ->
-          let f file hard = { Rule = "R"; File = file; Hard = hard; Item = file }
+          let f file hard = { Rule = "R"; File = file; Hard = hard; ByFolder = false; Item = file }
           let findings = [ f "a.cs" true; f "b.cs" false; f "c.cs" true ]
           equal [ "a.cs" ] (TouchedClean.blocking (Set.ofList [ "a.cs"; "b.cs" ]) findings |> List.map (fun x -> x.Item)) "b is soft, c untouched"
-      "touched clean: a project counts as touched when a file under its folder changed", fun () ->
-          check (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) "src/Api/Api.csproj") "inside the project folder"
-          check (not (TouchedClean.isTouched (Set.ofList [ "src/Apix/Foo.cs" ]) "src/Api/Api.csproj")) "a sibling folder is not it"
-          check (not (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) "src/Api/Foo.ts")) "a source file only matches itself"
+      "touched clean: only an assembly-use edge matches by project folder, a project reference needs its exact .csproj", fun () ->
+          check (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) true "src/Api/Api.csproj") "by folder: inside the project folder"
+          check (not (TouchedClean.isTouched (Set.ofList [ "src/Apix/Foo.cs" ]) true "src/Api/Api.csproj")) "a sibling folder is not it"
+          check (not (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) true "src/Api/Foo.ts")) "a source file only matches itself"
+          check (not (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) false "src/Api/Api.csproj")) "exact: another file in the folder is not the project file"
+          check (TouchedClean.isTouched (Set.ofList [ "src/Api/Api.csproj" ]) false "src/Api/Api.csproj") "exact: the project file itself"
+          let h = handover [ el "api" "src/Api/**" None; el "db" "src/Db/**" None ] [] (Some [ allow "api" []; allow "db" [] ])
+          let pr = AllowedEdges.violations h None ProjectReference [ edge "src/Api/Api.csproj" "src/Db/Db.csproj" ]
+          let au = AllowedEdges.violations h None AssemblyUse [ edge "src/Api/Api.csproj" "src/Db/Db.csproj" ]
+          let touched = Set.ofList [ "src/Api/NewThing.cs" ]
+          equal [] (TouchedClean.blockingEdges touched pr) "a new .cs file does not make old ProjectReference debt block"
+          equal 1 (List.length (TouchedClean.blockingEdges touched au)) "a file in the project folder makes assembly-use debt block"
+          equal 1 (List.length (TouchedClean.blockingEdges (Set.ofList [ "src/Api/Api.csproj" ]) pr)) "editing the .csproj makes ProjectReference debt block"
       "touched clean: the per-file counts and the split threshold", fun () ->
           let h = handover [ el "api" "src/Api/**" None; el "db" "src/Db/**" None ] [] (Some [ allow "api" []; allow "db" [] ])
           let many n = AllowedEdges.violations h None ProjectReference [ for i in 1..n -> edge "src/Api/Api.csproj" $"src/Db/D{i}.csproj" ] |> List.map TouchedClean.ofEdge

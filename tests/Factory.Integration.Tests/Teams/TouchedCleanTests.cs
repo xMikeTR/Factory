@@ -26,7 +26,7 @@ public class TouchedCleanTests
     private static void SeedDebt(string repo, int refs) => File.WriteAllText(Path.Combine(repo, DataCsproj), Refs(refs));
 
     [Fact]
-    public async Task Debt_in_a_file_the_task_leaves_alone_is_still_excused()
+    public async Task Adding_a_source_file_in_the_project_folder_does_not_make_project_reference_debt_block()
     {
         var model = new ScriptedChatClient(
             Say("Approach: add BookingStatus.cs"), Call("declare_done", new { summary = "tests" }), Say("done"),
@@ -40,7 +40,7 @@ public class TouchedCleanTests
     }
 
     [Fact]
-    public async Task Debt_in_a_file_the_task_changes_blocks_until_it_is_cleared_and_says_it_is_existing_debt()
+    public async Task Debt_in_a_csproj_the_task_edits_blocks_until_it_is_cleared_and_says_it_is_existing_debt()
     {
         var model = new ScriptedChatClient(
             Say("Approach: add BookingStatus.cs"), Call("declare_done", new { summary = "tests" }), Say("done"),

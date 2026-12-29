@@ -3,7 +3,7 @@ namespace Factory.Core
 /// A rule finding that existed before the task, for the touched-files-leave-clean rule. `Rule` is the id printed to the agent
 /// (`EDGE from->to`), `File` where it sits, `Hard` whether it blocks. `Item` carries whatever the caller needs back.
 /// The model-invariant findings of IC3 (hard or soft severity) feed in the same way: one finding each, `Hard` from the severity.
-type DebtFinding<'a> = { Rule: string; File: string; Hard: bool; Item: 'a }
+type DebtFinding<'a> = { Rule: string; File: string; Hard: bool; ByFolder: bool; Item: 'a }
 
 /// IC7, "touched files leave clean". The ratchet excuses debt: a violation the baseline already had does not fail the task.
 /// That keeps debt level but not falling, and agents copy the code they read. So for HARD rules only, debt in a file the task
@@ -20,11 +20,13 @@ module TouchedClean =
     let private isProject (file: string) =
         file.EndsWith(".csproj", System.StringComparison.OrdinalIgnoreCase) || file.EndsWith(".fsproj", System.StringComparison.OrdinalIgnoreCase)
 
-    /// A file counts as touched when the task changed it. An edge read from assemblies is only known to the project that
-    /// uses the type, not the file, so a project counts as touched when the task changed any file under its folder.
-    let isTouched (touched: Set<string>) (file: string) =
+    /// A file counts as touched when the task changed it. With `byFolder` (a finding that only knows its project, such as an edge
+    /// read from assemblies) a project file also counts when the task changed any file under its folder. Findings that know their
+    /// exact file (a ProjectReference sits in a named .csproj, an import in a named source file) match exactly.
+    let isTouched (touched: Set<string>) (byFolder: bool) (file: string) =
         touched.Contains file
-        || (isProject file
+        || (byFolder
+            && isProject file
             && (let slash = file.LastIndexOf '/'
                 let dir = if slash < 0 then "" else file.Substring(0, slash + 1)
                 touched |> Set.exists (fun t -> t.StartsWith(dir, System.StringComparison.Ordinal))))
@@ -32,11 +34,12 @@ module TouchedClean =
     /// The findings that now block: hard ones in a file the task touched. The one place the rule lives, so a later source of
     /// findings (IC3 model invariants) only has to map its findings to `DebtFinding`.
     let blocking (touched: Set<string>) (findings: DebtFinding<'a> list) : DebtFinding<'a> list =
-        findings |> List.filter (fun f -> f.Hard && isTouched touched f.File)
+        findings |> List.filter (fun f -> f.Hard && isTouched touched f.ByFolder f.File)
 
-    /// An existing edge violation as a finding. Every edge violation is hard: AllowedEdges has no advisory kind.
+    /// An existing edge violation as a finding. Every edge violation is hard: AllowedEdges has no advisory kind. Only an assembly-use
+    /// edge is matched by folder (it knows its project, not its file).
     let ofEdge (v: AllowViolation) : DebtFinding<AllowViolation> =
-        { Rule = $"EDGE {v.FromElement.Value}->{v.ToElement.Value}"; File = v.Edge.Source; Hard = true; Item = v }
+        { Rule = $"EDGE {v.FromElement.Value}->{v.ToElement.Value}"; File = v.Edge.Source; Hard = true; ByFolder = v.Kind.IsAssemblyUse; Item = v }
 
     /// The existing (baselined) edge violations the task must now clear: debt in files it touched.
     let blockingEdges (touched: Set<string>) (debt: AllowViolation list) : AllowViolation list =
