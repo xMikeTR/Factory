@@ -22,14 +22,14 @@ module Invariants =
     // A log call is `logger`/`_logger`/`log`/`_log` (any case of the first letter) with a level method. The first argument, after an optional
     // level or exception, is the message: it is "string-built" when it is an interpolated string with a hole, a literal followed by `+`,
     // a name followed by `+ "..."`, or string.Format. Message templates (`"x {Id}", id`) never match, so a correct call is never flagged.
-    let private dotnetReceiver = """\b(?:_?[Ll]ogger|_?[Ll]og)\s*\.\s*(?:Log(?:Trace|Debug|Information|Warning|Error|Critical)?|Trace|Debug|Info|Information|Warn|Warning|Error|Fatal|Verbose)\s*(?:\(\s*|\s+)(?:(?:LogLevel\.\w+|\w*(?:[eE]x|[eE]xception)\w*|e)\s*,\s*)?"""
-    let private dotnetBuilt = """(?:(?:\$@?|@\$)"[^"]*\{|"(?:[^"\\]|\\.)*"\s*\+|[A-Za-z_][\w.]*\s*\+\s*"|[Ss]tring\.Format\s*\()"""
+    let private dotnetReceiver = """\b(?:_?[Ll]ogger|_?[Ll]og)\s*\.\s*(?:Log(?:Trace|Debug|Information|Warning|Error|Critical)?|Trace|Debug|Info|Information|Warn|Warning|Error|Fatal|Verbose)\s*(?:\(\s*|\s+)(?:(?:LogLevel\.\w+|\d+|(?:new\s+)?EventId\s*\([^()]*\)|\w*EventId\w*|\w*(?:[eE]x|[eE]xception)\w*|e)\s*,\s*){0,3}"""
+    let private dotnetBuilt = """(?:(?:\$@?|@\$)"(?:[^"{]|\{\{)*\{(?!\{)|"(?:[^"\\]|\\.)*"\s*\+|[A-Za-z_][\w.]*\s*\+\s*"|[Ss]tring\.Format\s*\()"""
     let private csharp = Regex(dotnetReceiver + dotnetBuilt, opts)
     let private fsharp = Regex(dotnetReceiver + """(?:sprintf\b|""" + dotnetBuilt.Substring 3, opts)
 
     // console / logger / log with a level method; a template literal with `${`, a quoted literal followed by `+`, or a name followed by `+ "..."`.
     let private ts =
-        Regex("""\b(?:console|_?logger|_?log)\s*\.\s*(?:log|debug|info|warn|error|trace|fatal)\s*\(\s*(?:`[^`\n]*\$\{|"(?:[^"\\]|\\.)*"\s*\+|'(?:[^'\\]|\\.)*'\s*\+|[A-Za-z_$][\w.$]*\s*\+\s*["'`])""", opts)
+        Regex("""\b(?:console|_?logger|_?log)\s*\.\s*(?:log|debug|info|warn|error|trace|fatal)\s*\(\s*(?:`(?:[^`\\\n]|\\.)*\$\{|"(?:[^"\\]|\\.)*"\s*\+|'(?:[^'\\]|\\.)*'\s*\+|[A-Za-z_$][\w.$]*\s*\+\s*["'`])""", opts)
 
     let private tsExtensions = set [ ".ts"; ".tsx"; ".mts"; ".cts"; ".js"; ".jsx"; ".mjs"; ".cjs" ]
 
@@ -40,16 +40,65 @@ module Invariants =
         | e when tsExtensions.Contains e -> Some ts
         | _ -> None
 
+    /// Is there a rule for this file's language?
+    let supports (file: string) = (patternFor file).IsSome
+
     let private isComment (trimmed: string) = trimmed.StartsWith "//" || trimmed.StartsWith "/*" || trimmed.StartsWith "*"
+
+    /// A simple line-level lexer: the line without its trailing `//` comment (and any single-line F# `(* *)` comment, blanked), and for each
+    /// character whether it sits inside a string literal. A call named inside a string or a comment is not a call.
+    let private lex (ext: string) (line: string) : string * bool[] =
+        let fs = ext = ".fs" || ext = ".fsx"
+        let ts = tsExtensions.Contains ext
+        let buf = line.ToCharArray()
+        let inStr = Array.zeroCreate<bool> line.Length
+        let mutable quote = '\000'
+        let mutable verbatim = false
+        let mutable cut = line.Length
+        let mutable i = 0
+        while i < cut do
+            let c = line.[i]
+            let next = if i + 1 < line.Length then line.[i + 1] else '\000'
+            if quote <> '\000' then
+                inStr.[i] <- true
+                if c = '\\' && not verbatim && i + 1 < line.Length then
+                    inStr.[i + 1] <- true
+                    i <- i + 2
+                elif c = quote && verbatim && next = quote then
+                    inStr.[i + 1] <- true
+                    i <- i + 2
+                else
+                    if c = quote then quote <- '\000'
+                    i <- i + 1
+            elif c = '/' && next = '/' then cut <- i
+            elif fs && c = '(' && next = '*' && not (i + 2 < line.Length && line.[i + 2] = ')') then
+                match line.IndexOf("*)", i + 2, System.StringComparison.Ordinal) with
+                | -1 -> cut <- i
+                | j ->
+                    for k in i .. j + 1 do buf.[k] <- ' '
+                    i <- j + 2
+            elif c = '"' || (c = '\'' && not fs) || (c = '`' && ts) then
+                quote <- c
+                verbatim <- c = '"' && not ts && i > 0 && (line.[i - 1] = '@' || (line.[i - 1] = '$' && i > 1 && line.[i - 2] = '@'))
+                inStr.[i] <- true
+                i <- i + 1
+            elif fs && c = '\'' && i + 2 < line.Length && line.[i + 2] = '\'' then i <- i + 3 // a char literal such as '"'
+            else i <- i + 1
+        System.String(buf, 0, cut).TrimEnd(), inStr
 
     /// The lines of `text` (file name picks the language) that break the rule: (1-based line, trimmed text). Comments and other languages find nothing.
     let scan (rule: InvariantRule) (file: string) (text: string) : (int * string) list =
         match rule, patternFor file with
         | StructuredLogging, Some re ->
+            let ext = Path.GetExtension(file).ToLowerInvariant()
             text.Split('\n')
             |> Array.mapi (fun i l -> i + 1, l.Trim())
-            |> Array.filter (fun (_, l) -> l <> "" && not (isComment l) && re.IsMatch l)
-            |> Array.map (fun (n, l) -> n, Regex.Replace(l, @"\s+", " "))
+            |> Array.choose (fun (n, l) ->
+                if l = "" || isComment l then None
+                else
+                    let code, inStr = lex ext l
+                    if re.Matches(code) |> Seq.exists (fun m -> m.Index < inStr.Length && not inStr.[m.Index]) then Some(n, Regex.Replace(code, @"\s+", " "))
+                    else None)
             |> List.ofArray
         | StructuredLogging, None -> []
 

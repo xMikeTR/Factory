@@ -47,6 +47,8 @@ public static class InvariantGate
         var current = new List<(string, string)>();
         foreach (var path in await git.TaskPathsAsync(worktree, runId, ct))
         {
+            // Only a file some invariant can judge is read (or fetched from git): other languages and out-of-scope paths cost nothing.
+            if (!Invariants.supports(path) || !handover.Invariants.Any(i => Invariants.applies(handover, Opt(repo), i, path))) continue;
             var full = Path.Combine(worktree, path);
             if (File.Exists(full)) current.Add((path, await File.ReadAllTextAsync(full, ct)));
             if (await git.BaseFileAsync(worktree, runId, path, ct) is { } old) before.Add((path, old));
@@ -71,12 +73,12 @@ public static class InvariantGate
         }
     }
 
-    /// Findings a baseline file lists as debt (`{"invariants":{"debt":[{"invariant","file","text"}]}}`, a saved `arch check --json`), as findings of the handover's invariants.
-    /// Entries naming an invariant the handover does not have are dropped (they cannot be judged).
-    public static IReadOnlyList<InvariantFinding> FromBaseline(Handover handover, IEnumerable<(string Invariant, string File, string Text)> entries) =>
-        entries.Select(e => (Inv: handover.Invariants.FirstOrDefault(i => i.Id == e.Invariant), e.File, e.Text))
+    /// Findings a baseline file lists as debt (`{"invariants":{"debt":[{"repo","invariant","file","text"}]}}`, a saved `arch check --json`), as findings of the
+    /// handover's invariants, each with the `--repo` alias it was saved under (null for a single-repo check). Entries naming an invariant the handover does not have are dropped.
+    public static IReadOnlyList<(string? Repo, InvariantFinding Finding)> FromBaseline(Handover handover, IEnumerable<(string Invariant, string? Repo, string File, string Text)> entries) =>
+        entries.Select(e => (e.Repo, Inv: handover.Invariants.FirstOrDefault(i => i.Id == e.Invariant), e.File, e.Text))
             .Where(x => x.Inv is not null)
-            .Select(x => new InvariantFinding(x.Inv!, x.File, 0, x.Text)).ToList();
+            .Select(x => (x.Repo, new InvariantFinding(x.Inv!, x.File, 0, x.Text))).ToList();
 
     /// The explained findings, hard first then soft, one block each.
     public static List<string> Lines(IEnumerable<InvariantFinding> found) =>

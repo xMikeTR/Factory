@@ -23,7 +23,8 @@ public class DesigncHandoverInvariantsContractTests
             ["schema"] = "designc.handover.elements/1",
             ["elements"] = new JsonArray(
                 new JsonObject { ["id"] = "S/Api", ["name"] = "Api", ["kind"] = "component", ["code"] = new JsonArray("api/**"), ["risk"] = "low" },
-                new JsonObject { ["id"] = "S/Web", ["name"] = "Web", ["kind"] = "component", ["code"] = new JsonArray("web/**"), ["risk"] = "low" }),
+                new JsonObject { ["id"] = "S/Web", ["name"] = "Web", ["kind"] = "component", ["code"] = new JsonArray("web/**"), ["risk"] = "low" },
+                new JsonObject { ["id"] = "S/Person", ["name"] = "Person", ["kind"] = "person" }), // no code: not an ElementSpec, still an element of the model
         }.ToJsonString();
         var invJson = inv.ToJsonString();
         var dir = Directory.CreateTempSubdirectory("inv-handover").FullName;
@@ -81,4 +82,17 @@ public class DesigncHandoverInvariantsContractTests
     [Fact]
     public async Task An_unfrozen_invariants_file_is_refused() =>
         Assert.Contains("invariants.json", await RefusedAsync(Dir(freeze: false)));
+
+    [Fact]
+    public async Task A_scope_may_name_any_element_of_the_model_even_one_without_code() =>
+        Assert.Equal(["S/Person"], (await LoadAsync(Dir(d => d["invariants"]![1]!["scope"] = new JsonArray("S/Person")))).Invariants.ToArray()[1].Scope.Select(s => s.Value));
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("why")]
+    [InlineData("fix")]
+    [InlineData("severity")]
+    [InlineData("rule")]
+    public async Task A_null_required_string_is_refused_naming_the_field(string field) =>
+        Assert.Contains($"'{field}' must be a non-empty string", await RefusedAsync(Dir(d => d["invariants"]![0]![field] = null)));
 }

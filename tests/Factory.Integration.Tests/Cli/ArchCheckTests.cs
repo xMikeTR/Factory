@@ -230,6 +230,44 @@ public class ArchCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task Invariant_findings_are_judged_per_repo_and_the_saved_debt_names_the_repo()
+    {
+        // two repos, each with the same file path and the same line: one finding must not hide the other's
+        await SeedAsync(Proj());
+        var other = Path.Combine(_root, "other");
+        Directory.CreateDirectory(Path.Combine(other, "src", "A"));
+        await File.WriteAllTextAsync(Path.Combine(other, "src", "A", "A.csproj"), Proj());
+        foreach (var args in new[] { new[] { "init", "-q", "-b", "main" }, ["config", "user.name", "t"], ["config", "user.email", "t@localhost"], ["add", "-A"], ["commit", "-q", "-m", "base"] })
+            Assert.Equal(0, (await ProcessRunner.RunAsync("git", args, other, TimeSpan.FromSeconds(30))).ExitCode);
+        // Api already has the finding on its base; Web adds the identical one now
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        await CommitAsync("debt in Api");
+        await File.WriteAllTextAsync(Path.Combine(other, "src", "A", "Ship.cs"), Built);
+
+        var b = await new DesigncHandoverReader().LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "handover"), S2Config.Default, CancellationToken.None);
+        var h = b.WithElements(El("a", "src/A/**", "Api"), El("b", "src/B/**", "Web")).WithDependencies(("a", []), ("b", [])).WithInvariants(("INV-9", "hard", []));
+        var handover = Path.Combine(_root, "h-two.json");
+        await File.WriteAllTextAsync(handover, FsCore.HandoverJson(h));
+        var repos = RepoMap.Parse([$"Api={Repo}", $"Web={other}"]);
+
+        var (code, json, _) = await RunWithAsync(repos, ["--handover", handover, "--json"]);
+        Assert.Equal(1, code);
+        using var doc = JsonDocument.Parse(json);
+        var inv = doc.RootElement.GetProperty("invariants");
+        Assert.Equal("Web", Assert.Single(inv.GetProperty("new").EnumerateArray()).GetProperty("repo").GetString());
+        Assert.Equal("Api", Assert.Single(inv.GetProperty("debt").EnumerateArray()).GetProperty("repo").GetString());
+
+        // the saved output is a baseline: Api's debt is debt there, and Web's finding is still new
+        var baseline = Path.Combine(_root, "two-baseline.json");
+        await File.WriteAllTextAsync(baseline, json);
+        Assert.Equal(1, (await RunWithAsync(repos, ["--handover", handover, "--baseline", baseline])).Code);
+        // with Web's finding saved as debt too, it round-trips to a pass
+        var debtJson = JsonDocument.Parse(json).RootElement.GetProperty("invariants").GetProperty("new")[0].GetRawText();
+        await File.WriteAllTextAsync(baseline, "{\"debt\":[],\"invariants\":{\"debt\":[" + inv.GetProperty("debt")[0].GetRawText() + "," + debtJson + "]}}");
+        Assert.Equal(0, (await RunWithAsync(repos, ["--handover", handover, "--baseline", baseline])).Code);
+    }
+
+    [Fact]
     public async Task A_missing_handover_exits_2()
     {
         await SeedAsync(Proj());

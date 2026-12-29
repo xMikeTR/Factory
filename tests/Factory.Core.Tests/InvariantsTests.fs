@@ -46,6 +46,33 @@ let tests: (string * (unit -> unit)) list =
                     "const s = `a ${b}`;" ]                              // 7 not a log call
           equal [ 1; 2; 3 ] (lines "web/a.ts" src) "ts"
           equal [ 1 ] (lines "web/a.jsx" "console.warn(`x ${y}`)") "jsx is read too"
+      "invariants: a trailing comment or a string literal that names a log call is not a call", fun () ->
+          let src =
+              String.concat "\n"
+                  [ "Save(); // logger.LogInformation($\"Shipped {id}\");"           // 1 trailing comment
+                    "var s = \"logger.Info(\\\"a\\\" + b)\";"                      // 2 inside a string
+                    "var url = \"http://x\"; logger.Info(\"a\" + b);"                // 3 // inside a string, real call after it
+                    "logger.Info(\"a\" + b); // fine here" ]                          // 4 real call, comment after
+          equal [ 3; 4 ] (lines "src/Api/a.cs" src) "cs"
+          equal [ 1 ] (lines "web/a.ts" "log.info('a' + b); // x\nlog.info('x'); // log.info('a' + b)" ) "ts"
+          equal [ 2 ] (lines "src/a.fs" "log.Info \"x\" (* logger.Info(sprintf \"a %d\" b) *)\nlog.Info (sprintf \"a %d\" b) (* c *)") "fs block comment"
+          equal [] (lines "src/a.fs" "log.Info \"x\" // logger.Info(sprintf \"a %d\" b)") "fs line comment"
+      "invariants: an event id before the message does not hide a string-built call", fun () ->
+          let src =
+              String.concat "\n"
+                  [ "logger.LogInformation(42, $\"Shipped {id}\");"
+                    "logger.LogError(new EventId(7, \"x\"), ex, $\"Failed {id}\");"
+                    "logger.LogError(42, ex, \"Failed \" + id);"
+                    "logger.LogInformation(42, \"Shipped {OrderId}\", id);" ]
+          equal [ 1; 2; 3 ] (lines "src/Api/a.cs" src) "event id first"
+      "invariants: escaped braces are not interpolation holes", fun () ->
+          equal [] (lines "src/Api/a.cs" "logger.LogInformation($\"Shipped {{Id}}\");") "doubled braces"
+          equal [ 1 ] (lines "src/Api/a.cs" "logger.LogInformation($\"Shipped {{Id}} {id}\");") "a real hole after doubled braces"
+          equal [] (lines "web/a.ts" "console.log(`shipped \\${id}`);") "escaped template substitution"
+          equal [ 1 ] (lines "web/a.ts" "console.log(`shipped \\${id} ${id}`);") "a real one after"
+      "invariants: supports names the languages with a rule", fun () ->
+          check (Invariants.supports "a.cs" && Invariants.supports "a.fsx" && Invariants.supports "a.TSX") "code"
+          check (not (Invariants.supports "a.md" || Invariants.supports "a.csproj")) "other"
       "invariants: other languages and file types find nothing", fun () ->
           equal [] (lines "docs/a.md" "logger.Info($\"x {y}\")") "markdown"
           equal [] (lines "src/a.py" "logger.info(f'x {y}')") "python is not on the menu yet"
