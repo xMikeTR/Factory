@@ -13,7 +13,7 @@ update=0; allow=0; nr=""; from=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --update) update=1 ;; --allow-raise) allow=1 ;; --no-restore) nr="--no-restore" ;;
-    --from) from="${2:-}"; shift ;;
+    --from) [ $# -ge 2 ] || { echo "warnings-ratchet: --from needs a log path" >&2; exit 2; }; from="$2"; shift ;;
     *) echo "warnings-ratchet: unknown argument: $1" >&2; exit 2 ;;
   esac; shift
 done
@@ -22,24 +22,37 @@ if [ -z "$log" ]; then
   log=$(mktemp "${TMPDIR:-/tmp}/warnings.XXXXXX.log")
   # Clean build so every project reports its warnings; -v:q keeps warnings and errors.
   dotnet build Factory.sln $nr --no-incremental -v:q -nologo -clp:NoSummary > "$log" 2>&1
+  rc=$?
   if grep -qE ' error [A-Za-z]+[0-9]+:' "$log"; then grep -E ' error [A-Za-z]+[0-9]+:' "$log" | head -5 >&2; echo "warnings-ratchet: the build has errors" >&2; exit 2; fi
+  # A build that failed without an "error ID:" line (a crash, a killed process) must not read as "no warnings".
+  if [ "$rc" -ne 0 ]; then tail -5 "$log" >&2; echo "warnings-ratchet: dotnet build exited $rc" >&2; exit 2; fi
 fi
+[ -r "$log" ] || { echo "warnings-ratchet: cannot read the build log: $log" >&2; exit 2; }
 exec python3 - "$log" "$update" "$allow" <<'PY'
 import json, os, re, sys, collections
 log, update, allow = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1"
 base_path = "scripts/warnings-baseline.json"
-# "path(line,col): warning ID: text [/abs/Project.csproj]": the same warning repeats per target and per solution pass, so dedupe.
-rx = re.compile(r"^(?P<loc>\S.*?\(\d+,\d+\)): warning (?P<id>[A-Za-z]+\d+): .*\[(?P<proj>[^\]]+)\]\s*$")
-seen = set()
+# "path(line,col): warning ID: text [/abs/Project.csproj]" (project-level ones have no (line,col); multi-target
+# projects end "[/abs/Project.csproj::TargetFramework=net9.0]"). The same warning repeats per target framework and per
+# solution pass, so the target is dropped from the project and the repeats are de-duplicated.
+rx = re.compile(r"^(?P<loc>\S.*?): warning (?P<id>[A-Za-z]+\d+): (?P<msg>.*?)(?: \[(?P<proj>[^\]]+)\])?\s*$")
+any_warning = re.compile(r": warning [A-Za-z]+\d+: ")
+seen, unparsed = set(), []
 rules, projects = collections.Counter(), collections.defaultdict(collections.Counter)
 for line in open(log, encoding="utf-8", errors="replace"):
-    m = rx.match(line.rstrip("\n"))
-    if not m: continue
-    key = (m["loc"], m["id"], m["proj"], line.split(": warning ", 1)[1])
+    line = line.rstrip("\n")
+    m = rx.match(line)
+    if not m:
+        if any_warning.search(line): unparsed.append(line)
+        continue
+    projpath = (m["proj"] or "(none)").split("::", 1)[0]
+    key = (m["loc"], m["id"], projpath, m["msg"])
     if key in seen: continue
     seen.add(key)
-    proj = os.path.splitext(os.path.basename(m["proj"]))[0]
+    proj = os.path.splitext(os.path.basename(projpath))[0]
     rules[m["id"]] += 1; projects[proj][m["id"]] += 1
+if unparsed:
+    print("warnings-ratchet: could not parse these warning lines (they would be left out of the count):\n  " + "\n  ".join(unparsed[:5]), file=sys.stderr); sys.exit(2)
 now = {"rules": dict(sorted(rules.items())), "projects": {p: dict(sorted(c.items())) for p, c in sorted(projects.items())}}
 base = json.load(open(base_path)) if os.path.exists(base_path) else None
 
@@ -55,6 +68,9 @@ def rises(old, new):
 
 def write(d): open(base_path, "w").write(json.dumps(d, indent=1) + "\n")
 total = sum(now["rules"].values())
+# No warnings at all against a baseline full of them means the analyzers did not run or the log is not a build log.
+if total == 0 and base is not None and sum(base["rules"].values()) > 0 and not allow:
+    print("warnings-ratchet: the log holds no warnings but the baseline has " + str(sum(base["rules"].values())) + "; analyzers off or wrong log? (--update --allow-raise to accept)", file=sys.stderr); sys.exit(2)
 if update:
     if base is not None and not allow:
         r = rises(base, now)
