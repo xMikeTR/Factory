@@ -258,6 +258,69 @@ Exit codes: 0 recorded, 1 refused.
 
 For a task whose check needs a person. Then run `factory-s2 run ... --run-id <id>` again to reach the merge.
 
+### `dev-session`
+
+Run one development app in a dedicated Factory worktree at the committed `--base` revision (default `HEAD`). Edit the reported `worktree` to see updates when the app supports hot reload. The original checkout stays separate. The detached development checkout stays available after the app stops. To preserve commits beyond the life of that checkout, create a branch using `git -C <worktree> switch -c <branch>`.
+
+```bash
+factory-s2 dev-session --repo . --command 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort' --port 5173
+```
+
+Use a foreground command and bind the app to `127.0.0.1` on the selected port. Factory supplies `HOST` and `PORT` to the command. The `--ready-path` defaults to `/` and must return an HTTP 2xx directly. The `--ready-timeout` defaults to 60 seconds (range 1–600) and starts when Factory launches the command. Standard output contains JSON state transitions. Application output goes to standard error. Keep this Factory process alive while working.
+
+The default container uses the existing sandbox limits, guarded dependency restore and an offline app process. Factory checks readiness inside the container. A container session has no browser URL. Set `FACTORY_SANDBOX=local` explicitly to work with a trusted app in your local browser. Local mode runs on your host without filesystem or network isolation and expects the app command to bind only to loopback. Use the command to install dependencies in the fresh local checkout. That install counts toward the readiness timeout.
+
+```bash
+FACTORY_SANDBOX=local factory-s2 dev-session --repo . --command 'npm ci && exec npm run dev -- --host 127.0.0.1 --port 5173 --strictPort' --port 5173 --ready-timeout 180
+```
+
+Development sessions operate on code. They do not consume a frozen handover, render baseline evidence, or grant production approval.
+
+In local mode on Linux and other systems with `setsid`, the command runs in its own process group and Factory kills the whole group when the session ends, so a server it backgrounded does not keep the port. On Windows (no Job Object yet) and where `setsid` is missing, only the direct process tree is killed; a daemonised background server can outlive the session.
+
+#### Live checks in trusted local sessions
+
+Pass `--check-profile ./check.json` with `FACTORY_SANDBOX=local` to run a check as you edit the session worktree. Relative profile paths resolve from your current directory. Factory freezes the profile at startup. Docker sessions reject this option.
+
+```json
+{
+  "name": "Server syntax",
+  "command": "node --check server.cjs",
+  "inputs": ["server.cjs"],
+  "timeoutSeconds": 10
+}
+```
+
+List every file the check needs. Factory polls about every 300 ms and waits for a stable sample before starting a check. It copies the declared bytes into a fresh temporary directory and runs the command there, with at most one check running at a time. If a newer input revision is observed, Factory cancels the superseded run and discards its result. Missing, unreadable, non-regular or oversized inputs mark the revision `could_not_run`. Restoring a valid input allows the check to run again. Check failures leave the app running. Factory discards check output.
+
+A profile may be up to 64 KiB, with 1–64 unique files at up to 4 MiB each and 16 MiB total. Input paths are relative to the development worktree and use forward slashes. Traversal, `.git`, symlinks, reparse points, directories and wildcard paths are rejected. The timeout defaults to 30 seconds and accepts 1–600 seconds. An optional `modelRevision` is a caller-supplied 64-hex digest recorded as a fixed label for this session.
+
+To identify the model used by each check, set `modelInput` to an exact path from `inputs` and omit `modelRevision` from the profile. The path can be up to 512 characters with no leading or trailing whitespace. Factory reports the SHA-256 of that file's sampled bytes as the check's `modelRevision`.
+
+An optional `exitMessages` object maps exit codes to profile text, for example `{"0":"Model check passed","7":"Model differs"}`. Use decimal keys from `0` to `255` without leading zeroes, and nonblank messages of up to 240 characters without control characters. Factory uses the configured text for matching exit codes on completion. Unmapped codes retain the default messages.
+
+Use a self-contained trusted command that reads the staged files, writes only inside its working directory and stops its child processes. Local execution uses host tools and allows filesystem and network access. The temporary directory and input path checks provide no security isolation from hostile code or concurrent filesystem changes. The input hash covers the declared file paths and their copied bytes. The harness hash covers the exact profile bytes. Toolchain, environment, dependencies outside the declared files and the running app are outside that evidence. Factory does not write these results to the delivery ledger.
+
+### `dev-session-status`
+
+```bash
+factory-s2 dev-session-status --repo . --session <id> --json
+```
+
+Use the original repo and the 32-character ID printed by `dev-session`. When overriding `FACTORY_STATE_DIR`, use the same absolute directory for start, status and stop. The JSON contains `schemaVersion` (1), `sessionId`, `status`, `sandbox`, `repo`, `worktree`, `commit`, `url`, `message`, and `updatedAt`. The worktree and commit become available after checkout. The URL is set for a ready local session. Readiness is checked at startup. The status reader checks whether the Factory owner still exists and reports `interrupted` when it cannot confirm the owner of an active session.
+
+The optional `validation` object is null when no profile is configured. It contains `name`, `status`, `revision`, `inputHash`, `harnessHash`, `modelRevision`, `durationMs`, `exitCode` and `message`. Check status is `pending`, `running`, `passed`, `failed`, `could_not_run` or `stale`. The revision increases as Factory observes changed inputs, independently of the session's Git commit. Hashes are lowercase SHA-256 digests. `inputHash` is null until a complete input revision is available. Stopping, stopped, failed or interrupted sessions report validation as `stale`.
+
+When the profile names a `modelInput`, validation includes that path. The sampled `modelRevision` is null until the check has a complete input revision and whenever a declared input is missing or invalid.
+
+### `dev-session-stop`
+
+```bash
+factory-s2 dev-session-stop --repo . --session <id>
+```
+
+The Factory owner stops the foreground app and removes its dedicated container, if any. Ctrl+C also stops the session. A forced kill can leave the app process or container running. The status command reads the owner record and leaves cleanup to you. Look for an orphaned container with `podman ps --filter name=s2-dev-` (or the configured engine) and match its worktree mount before removing it. The checkout and session record remain on disk. After saving your changes, you can remove the dedicated checkout with `git worktree remove <worktree>` from the original repo.
+
 ### `preview`
 
 Render a screen's spec with the app's library in the runner image.

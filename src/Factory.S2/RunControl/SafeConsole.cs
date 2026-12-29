@@ -4,7 +4,7 @@ namespace Factory.S2;
 
 /// A run must be able to end when its terminal is gone (SIGHUP): writing to a dead terminal throws IOException, and one thrown inside a
 /// signal handler or a late progress line would crash the process before the end is recorded. `Install` wraps stdout and stderr so a
-/// failed write is dropped. Used by `factory-s2 run` only; every other command keeps the plain console.
+/// failed write is dropped. Used by `factory-s2 run` and `factory-s2 dev-session`.
 public static class SafeConsole
 {
     public static void Install()

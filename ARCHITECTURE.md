@@ -4,7 +4,8 @@
 > whenever module boundaries or interfaces change.
 > Source of truth for blast radius assessment, onboarding, and enterprise
 > architecture aggregation.
-> Last updated: 2026-11-30 — Baseline probe (`FACTORY_PROBE=1`, default off): `Core/Probe.fs` (pure: checks = in-scope elements' `fail_to_pass` tests with a command; verdict satisfied | partly | not_satisfied | unproven | unrunnable, a missing or environmental outcome never satisfies; `briefSection`; `planErrors` refuses a task whose elements are all satisfied with no `covers` and no `SATISFIED:` reason; `probe.json` factory.probe/2 with `commits: {repo: sha}`, /1 still read), `S2/BaselineProbe.cs` (one base-branch checkout per repo, each check routed to its element's repo, frozen test files seeded from the handover folder, `VerifyRunner.RunCommandAsync` stage `probe`, ledger kind `probe`, run ledger only). Wired in `PlannerExecutor` (run before drafting, section in the brief) and `PlanValidatorExecutor` (errors join the validator's).
+> Last updated: 2026-12-28 — Local development sessions can identify a saved model among their declared check inputs and map exit codes to trusted profile messages. The Build panel reads both through the existing session status command.
+> 2026-11-30 — Baseline probe (`FACTORY_PROBE=1`, default off): `Core/Probe.fs` (pure: checks = in-scope elements' `fail_to_pass` tests with a command; verdict satisfied | partly | not_satisfied | unproven | unrunnable, a missing or environmental outcome never satisfies; `briefSection`; `planErrors` refuses a task whose elements are all satisfied with no `covers` and no `SATISFIED:` reason; `probe.json` factory.probe/2 with `commits: {repo: sha}`, /1 still read), `S2/BaselineProbe.cs` (one base-branch checkout per repo, each check routed to its element's repo, frozen test files seeded from the handover folder, `VerifyRunner.RunCommandAsync` stage `probe`, ledger kind `probe`, run ledger only). Wired in `PlannerExecutor` (run before drafting, section in the brief) and `PlanValidatorExecutor` (errors join the validator's).
 > 2026-12-24 — Verify speed: `Core/P2pResults.fs` (per-test p2p judgement, `FailFast`), `S2/UiPageTests.cs` (own page tests out of p2p, paths test in the sole last writer's verify via `VerifyRunner.PagePaths`), `VerifyRunner.FailFast` (red_run/stash_check bail per check), `Teams/StashCheckReuse.cs` (content-hash reuse of a stash check result).
 > 2026-12-24 — Popup-aware page check: `Core/UiPageIds.fs` (id rule per declaring spec, relative-import following) used by `UiCodeCheck.checkPage`; `S2/UiPageStatic.cs` runs it in the page task's verify (`ui page code`, sole last writer only) and in `UiPageCheck`; `UiBlame.tasks` blames page writers first; `explain-run` lists the `ui:<screen>` findings, blamed tasks and skipped checks (see docs/changes/2026-12-24-popup-page-check.md).
 > 2026-12-22 — Tracing gaps: `Harness/Telemetry/LangfuseTarget.cs` (target detection, read-only probe, best-effort `task_passed` score via `/api/public/scores`), `ExportFailureWarning.cs` (one warning per process from the OTLP exporter's EventSource); `FactoryTelemetry` adopts `TRACEPARENT`/`TRACESTATE` as the run's parent and wraps deterministic checks in `check <name>` spans (`CheckAsync`); `Doctor` tests the tracing connection; `Setup/EnvHint.cs` prints PowerShell hints on Windows (see docs/changes/2026-12-22-tracing-gaps.md).
@@ -209,6 +210,14 @@ graph TD
   end
   subgraph S2["Factory.S2 (C#, MAF host)"]
     Program --> Workflow
+    Program --> DevSessionCommand
+    DevSessionCommand --> GitWorkspace
+    DevSessionCommand --> Sandbox
+    DevSessionCommand -->|optional trusted local profile| DevSessionCheckProfile
+    DevSessionCheckProfile -->|sampled files in a temporary directory| Sandbox
+    DevSessionCheckProfile -->|input hash and optional sampled model digest| DevSessionValidation
+    DevSessionCheckProfile -->|result and optional exit message| DevSessionValidation
+    DevSessionCommand -->|publish current advisory result| DevSessionValidation
     Program --> TaskRerun
     Workflow --> Executors
     Executors --> TeamRunner
@@ -228,6 +237,7 @@ graph TD
   Harness --> Core
   S2 --> Harness
   S2 --> Core
+  BuildPanel["designc Build panel"] -->|dev-session-status with advisory check results| DevSessionCommand
   Configurator -. HTTP .-> Router["tools/router-sidecar"]
   Sandbox -. docker .-> Runner["docker/runner (+ pobserve-check)"]
   CoreTests["Factory.Core.Tests"] --> Core
