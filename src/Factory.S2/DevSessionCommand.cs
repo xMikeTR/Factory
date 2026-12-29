@@ -137,11 +137,7 @@ public static class DevSessionCommand
                 finally
                 {
                     monitorCancellation.Cancel();
-                    if (monitor is not null)
-                    {
-                        try { await monitor; }
-                        catch (Exception e) when (e is not OperationCanceledException) { } // already reported, or the session is ending
-                    }
+                    await SettleMonitorAsync(monitor);
                 }
             }
             finally
@@ -165,6 +161,15 @@ public static class DevSessionCommand
 
         Publish("stopped", "The development command exited.");
         return 0;
+    }
+
+    /// Teardown wait for the monitor. Every outcome (a fault or a cancellation, including one already handled by MonitorFailure) is already
+    /// reported or the session is ending, so none may escape and mask the application's own result.
+    public static async Task SettleMonitorAsync(Task? monitor)
+    {
+        if (monitor is null) return;
+        try { await monitor; }
+        catch (Exception) { }
     }
 
     /// Why a finished monitor counts as failed: it faulted, or ended (cancelled by something other than the session, or returned) while the session still runs.

@@ -67,4 +67,34 @@ public class DockerStartupCleanupTests : IDisposable
 
         Assert.Contains("restore container", e.InnerException?.Message);
     }
+
+    [Fact]
+    public async Task An_unconfirmed_dotnet_restore_removal_stops_before_the_npm_login_container()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        File.WriteAllText(Path.Combine(_dir, "app.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");
+        Directory.CreateDirectory(Path.Combine(_dir, "web"));
+        File.WriteAllText(Path.Combine(_dir, "web", "package.json"), "{\"name\":\"web\",\"version\":\"1.0.0\"}");
+        File.WriteAllText(Path.Combine(_dir, "web", "package-lock.json"), "{\"name\":\"web\",\"lockfileVersion\":3,\"packages\":{}}");
+        foreach (var args in new[] { new[] { "init", "-q" }, new[] { "add", "-A" }, new[] { "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x" } })
+            await Factory.Harness.ProcessRunner.RunAsync("git", args, _dir, TimeSpan.FromSeconds(30));
+        var npmrc = Path.Combine(_dir, "..", Path.GetFileName(_dir) + "-npmrc");
+        File.WriteAllText(npmrc, "registry=https://registry.example.test/\n");
+        File.SetUnixFileMode(npmrc, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var log = Path.Combine(_dir, "..", Path.GetFileName(_dir) + "-engine.log");
+        var path = Path.Combine(_dir, "engine.sh");
+        File.WriteAllText(path, $"#!/bin/bash\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  rm) case \"$*\" in *-restore*) echo 'Cannot connect to the daemon' >&2; exit 1;; esac;;\nesac\nexit 0\n");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Environment.SetEnvironmentVariable("FACTORY_CONTAINER_ENGINE", path);
+        try
+        {
+            var e = await Assert.ThrowsAsync<InvalidOperationException>(() => DockerSandbox.StartAsync("t", _dir,
+                new DockerSandboxOptions(NpmFeed: new NpmFeed(npmrc, []), NuGetCache: Path.Combine(_dir, "nuget"), RestoreOnStart: true, ContainerUser: "1000:1000"), default, requireCleanup: true));
+
+            Assert.Contains("restore container", e.InnerException?.Message);
+            var runs = File.ReadAllLines(log).Where(l => l.StartsWith("run ")).ToList();
+            Assert.DoesNotContain(runs, l => l.Contains("-restore-npm"));
+        }
+        finally { File.Delete(npmrc); File.Delete(log); }
+    }
 }

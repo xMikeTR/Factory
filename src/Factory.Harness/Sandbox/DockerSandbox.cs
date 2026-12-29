@@ -107,6 +107,9 @@ public sealed class DockerSandbox : IDevelopmentSandbox
                     sandbox.Restore = o.NpmFeed is not null && plan.NpmDirs.Count > 0
                         ? await sandbox.RestoreWithLoginAsync(plan, user, o, ct)
                         : await sandbox.RestoreWindowAsync(RestoreGate.FullCommand(plan), user, o, withLogin: false, ct);
+                    // Checked at the window boundary: nothing (stamp, rebuild) touches the worktree after an unconfirmed removal.
+                    if (requireCleanup && sandbox.RemovalFailed)
+                        throw new InvalidOperationException("Could not confirm removal of the restore container.");
                     sandbox.Restore = Finish(sandbox.Restore, o.NpmFeed, sandbox.HeadSecrets);
                     if (sandbox.Restore.Succeeded) RestoreStamp.Record(worktree, plan);
                     if (sandbox.Restore.Succeeded && plan.NpmDirs.Count > 0)
@@ -189,6 +192,8 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         {
             dotnet = await RestoreWindowAsync(RestoreGate.Command(plan.Projects), user, o, withLogin: false, ct);
             if (!dotnet.Succeeded) return dotnet;
+            // The credential-bearing npm container must not start while the dotnet one may still be running.
+            if (_requireCleanup && RemovalFailed) return dotnet;
         }
         // The file may have changed since start-up: checked again right before it is mounted.
         if (o.NpmFeed!.Problems(("the worktree", _worktree)) is { Count: > 0 } problems) throw new ArgumentException(string.Join("\n", problems));

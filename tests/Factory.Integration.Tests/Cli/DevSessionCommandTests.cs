@@ -114,6 +114,16 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Settling_a_cancelled_monitor_does_not_throw()
+    {
+        using var other = new CancellationTokenSource();
+        other.Cancel();
+        await Factory.S2.DevSessionCommand.SettleMonitorAsync(Task.FromCanceled(other.Token));
+        await Factory.S2.DevSessionCommand.SettleMonitorAsync(Task.FromException(new IOException("x")));
+        await Factory.S2.DevSessionCommand.SettleMonitorAsync(null);
+    }
+
+    [Fact]
     public async Task A_monitor_failure_never_leaves_an_old_pass_looking_current()
     {
         if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null) return;
