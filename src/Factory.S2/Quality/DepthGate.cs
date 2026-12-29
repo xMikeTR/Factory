@@ -16,12 +16,14 @@ public static class DepthGate
         var files = new List<Tuple<DepthMetrics, FSharpOption<DepthMetrics>>>();
         foreach (var (path, from) in await git.TaskChangesAsync(worktree, runId, ct))
         {
-            if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || IsTest(path, testWrites) || !FileSizeModule.isMeasured(gen, path)) continue;
+            if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || IsTest(path, testWrites) || !FileSizeModule.isCovered(gen, path)) continue;
             var full = Path.Combine(worktree, path);
             if (!File.Exists(full)) continue;
             var now = CSharpDepth.Measure(path, await File.ReadAllTextAsync(full, ct));
             if (Depth.reasons(thresholds, now).IsEmpty) continue; // only a flagged file can be a finding: skip the baseline read
             var before = await git.BaseFileAsync(worktree, runId, from ?? path, ct);
+            // A name (vendor/, fixtures/, .g.cs) only exempts a file that was already there under such a name, as in FileSizeGate.
+            if (!FileSizeModule.isMeasuredChange(gen, path, before is null ? FSharpOption<string>.None : FSharpOption<string>.Some(from ?? path))) continue;
             files.Add(Tuple.Create(now, before is null ? FSharpOption<DepthMetrics>.None : FSharpOption<DepthMetrics>.Some(CSharpDepth.Measure(path, before))));
         }
         return Depth.check(thresholds, ListModule.OfSeq(files));

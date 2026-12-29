@@ -25,7 +25,8 @@ public static class CSharpDepth
     private static int PublicMembers(SyntaxNode n)
     {
         if (n is not (MethodDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax or ConstructorDeclarationSyntax
-            or EventDeclarationSyntax or EventFieldDeclarationSyntax or FieldDeclarationSyntax or OperatorDeclarationSyntax)) return 0;
+            or EventDeclarationSyntax or EventFieldDeclarationSyntax or FieldDeclarationSyntax or OperatorDeclarationSyntax
+            or ConversionOperatorDeclarationSyntax)) return 0;
         var m = (MemberDeclarationSyntax)n;
         var implicitlyPublic = n.Parent is InterfaceDeclarationSyntax && !m.Modifiers.Any(k =>
             k.IsKind(SyntaxKind.PrivateKeyword) || k.IsKind(SyntaxKind.InternalKeyword) || k.IsKind(SyntaxKind.ProtectedKeyword) || k.IsKind(SyntaxKind.PublicKeyword));

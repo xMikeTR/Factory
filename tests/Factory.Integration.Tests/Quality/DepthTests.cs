@@ -50,6 +50,12 @@ public class DepthTests
     }
 
     [Fact]
+    public void Conversion_operators_are_public_surface()
+    {
+        Assert.Equal(2, Measure("public static implicit operator int(A a) => 1;\npublic static explicit operator long(A a) => 2;").Surface);
+    }
+
+    [Fact]
     public void An_interface_member_is_public_only_without_an_accessibility_modifier()
     {
         var m = CSharpDepth.Measure("I.cs", "public interface I { void A(); internal void B() {} protected void C() {} protected internal void D() {} private void E() {} public void F(); }");
@@ -214,5 +220,28 @@ public class DepthGateTests
 
         Assert.Null(report);
         Assert.False(string.IsNullOrEmpty(error));
+    }
+
+    [Fact]
+    public async Task A_name_exempts_only_a_file_that_was_already_there_under_it()
+    {
+        var h = await Support.TeamHarness.CreateAsync(new Support.ScriptedChatClient(), new Factory.Core.Limits(3, 2));
+        using var _ = h;
+        var wt = await h.Services.Git.EnsureTeamAsync(Support.TeamHarness.RunId, "team-x", CancellationToken.None);
+        Directory.CreateDirectory(Path.Combine(wt, Dir, "vendor"));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Old.cs"), Wrapper(1, 4));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Plain.cs"), Wrapper(1, 4));
+        await h.Services.Git.CommitAllAsync(wt, "base", CancellationToken.None);
+        await h.GitIn(h.Services.Git.IntegrationPath(Support.TeamHarness.RunId), "merge", "--ff-only", Factory.S2.Git.GitWorkspace.TeamBranch(Support.TeamHarness.RunId, "team-x"));
+
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Old.cs"), Wrapper(3, 4)); // was already under vendor/: exempt
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "New.cs"), Wrapper(2, 4));  // born under vendor/: measured
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Gen.g.cs"), Wrapper(2, 4));         // a new .g.cs: measured
+        File.Move(Path.Combine(wt, Dir + "Plain.cs"), Path.Combine(wt, Dir, "vendor", "Moved.cs")); // moved into vendor/: measured
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Moved.cs"), Wrapper(2, 4));
+
+        var report = await DepthGate.EvaluateAsync(h.Services.Git, wt, Support.TeamHarness.RunId, T, [], [], CancellationToken.None);
+
+        Assert.Equal([Dir + "Gen.g.cs", Dir + "vendor/Moved.cs", Dir + "vendor/New.cs"], report.New.Select(f => f.Metrics.File).Order());
     }
 }
