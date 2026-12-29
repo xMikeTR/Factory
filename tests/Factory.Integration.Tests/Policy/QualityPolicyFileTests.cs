@@ -181,4 +181,26 @@ public class QualityPolicyFileTests
         Assert.Single(QualityPolicyFile.UnknownAllowListRepos(single, ["Api"]));
         Assert.Empty(QualityPolicyFile.UnknownAllowListRepos(null, ["Api"]));
     }
+
+    [Fact]
+    public void Depth_reports_by_default_and_the_file_sets_the_mode_and_thresholds()
+    {
+        var d = QualityPolicyFile.Load(RepoWith(null));
+        Assert.Equal(QualityMode.Report, d.DepthMode);
+        Assert.Equal((8.0, 5), (d.DepthLimits.Ratio, d.DepthLimits.MinSurface));
+
+        var p = QualityPolicyFile.Load(RepoWith("quality:\n  depth: off\n  depthRatio: 12\n  depthMinSurface: 3\n"));
+        Assert.Equal(QualityMode.Off, p.DepthMode);
+        Assert.Equal((12.0, 3), (p.DepthLimits.Ratio, p.DepthLimits.MinSurface));
+    }
+
+    [Fact]
+    public void Depth_cannot_block_and_bad_thresholds_are_rejected()
+    {
+        var e = Assert.Throws<FactoryRejectedException>(() => QualityPolicyFile.Load(RepoWith("quality:\n  depth: block\n")));
+        Assert.Contains(e.Errors, x => x.Contains("depth is report-only"));
+        Assert.Throws<FactoryRejectedException>(() => QualityPolicyFile.Load(RepoWith("quality:\n  depth: loud\n")));
+        Assert.Throws<FactoryRejectedException>(() => QualityPolicyFile.Load(RepoWith("quality:\n  depthRatio: 0\n")));
+        Assert.Throws<FactoryRejectedException>(() => QualityPolicyFile.Load(RepoWith("quality:\n  depthMinSurface: -1\n")));
+    }
 }

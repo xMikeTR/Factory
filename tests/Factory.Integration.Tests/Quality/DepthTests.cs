@@ -1,0 +1,164 @@
+using Factory.Core;
+using Factory.S2.Quality;
+using Microsoft.FSharp.Collections;
+using Microsoft.FSharp.Core;
+using Xunit;
+
+namespace Factory.Integration.Tests.Quality;
+
+/// The depth report: the C# adapter (pass-throughs, surface, body lines) and the pure ratchet.
+public class DepthTests
+{
+    private static DepthMetrics Measure(string body) => CSharpDepth.Measure("A.cs", "class A {\n" + body + "\n}");
+
+    private static IEnumerable<string> Passes(string body) => Measure(body).PassThroughs.Select(p => p.Name);
+
+    [Theory]
+    [InlineData("public int F(int a, int b) { return G(a, b); }")]
+    [InlineData("public int F(int a, int b) => G(b, a);")]
+    [InlineData("public void F(int a) { G(a); }")]
+    [InlineData("public int F(int a) => _inner.F(a);")]
+    [InlineData("public Task<int> F(int a) => G(a);")]
+    [InlineData("public async Task<int> F(int a) { return await G(a); }")]
+    public void A_method_that_only_forwards_its_own_parameters_is_a_pass_through(string method) =>
+        Assert.Equal(["F"], Passes(method));
+
+    [Theory]
+    [InlineData("public int F(int a) => G(a, 1);")]                               // a literal added
+    [InlineData("public int F(int a) => G(a + 1);")]                              // a computed argument
+    [InlineData("public int F(int a, int b) => G(a);")]                           // drops a parameter
+    [InlineData("public int F(int a) => G(a, a);")]                               // not exactly the parameters
+    [InlineData("public int F(int a) { Log(a); return G(a); }")]                  // two statements
+    [InlineData("public int F(int a) { var x = G(a); return x; }")]               // two statements
+    [InlineData("public Func<int> F(int a) => () => G(a);")]                      // a lambda, not an invocation
+    [InlineData("public int F(int a) => G(a).Value;")]                            // not a plain call
+    [InlineData("public int F(int a) => G(this, a);")]                            // this state
+    [InlineData("public int F(int a) => G(_state);")]                             // not a parameter
+    [InlineData("public int F() => G();")]                                        // nothing forwarded
+    [InlineData("public int F(int a) { if (a > 0) return G(a); return 0; }")]     // logic
+    public void Anything_else_is_not_a_pass_through(string method) => Assert.Empty(Passes(method));
+
+    [Fact]
+    public void Surface_counts_public_members_and_body_lines_skip_blanks_comments_and_usings()
+    {
+        var m = CSharpDepth.Measure("A.cs", """
+            using System;
+
+            // a comment
+            public class A
+            {
+                /* block
+                   comment */
+                public int P { get; set; }
+                private int _x;
+                public void M()
+                {
+                    var s = @"a
+            b";
+                }
+            }
+            """);
+
+        Assert.Equal(2, m.Surface);   // P and M (the class itself and the private field are not members of the surface)
+        Assert.Equal(1, m.Functions);
+        Assert.Equal(10, m.BodyLines); // class, {, P, _x, M, {, var s, b";, }, }
+    }
+
+    private static readonly DepthThresholds T = new(8.0, 5);
+
+    private static DepthMetrics M(string file, int surface, int body, int functions = 0, int passes = 0) =>
+        new(file, surface, body, functions, ListModule.OfSeq(Enumerable.Range(1, passes).Select(i => new PassThrough("F" + i, i))));
+
+    private static DepthReport Check(params (DepthMetrics Now, DepthMetrics? Before)[] files) =>
+        Depth.check(T, ListModule.OfSeq(files.Select(f => Tuple.Create(f.Now, f.Before is null ? FSharpOption<DepthMetrics>.None : FSharpOption<DepthMetrics>.Some(f.Before)))));
+
+    [Fact]
+    public void Few_body_lines_per_public_member_flags_a_file_but_only_with_enough_surface()
+    {
+        Assert.Equal(1, Check((M("Thin.cs", 6, 40), null)).New.Length);    // 6.7 per member, under 8
+        Assert.True(Check((M("Deep.cs", 6, 48), null)).New.IsEmpty);       // exactly 8: fine
+        Assert.True(Check((M("Small.cs", 4, 4), null)).New.IsEmpty);       // surface under S: not judged
+        Assert.True(Depth.reasons(T, M("Zero.cs", 0, 3)).IsEmpty);         // no surface, no ratio
+    }
+
+    [Fact]
+    public void A_file_whose_functions_are_mostly_pass_throughs_is_a_wrapper_file_and_one_pass_through_is_flagged_alone()
+    {
+        var reasons = Depth.reasons(T, M("W.cs", 3, 100, functions: 5, passes: 3));
+        Assert.Contains(reasons, r => r.IsWrapperFile);
+        Assert.Contains(reasons, r => r.IsHasPassThroughs);
+
+        var one = Depth.reasons(T, M("One.cs", 3, 100, functions: 10, passes: 1));
+        Assert.Single(one);
+        Assert.True(one.Single().IsHasPassThroughs);
+    }
+
+    [Fact]
+    public void An_unchanged_bad_file_is_debt_and_a_file_the_task_made_worse_or_added_is_new()
+    {
+        var bad = M("Bad.cs", 6, 40, functions: 6, passes: 2);
+        var report = Check(
+            (bad, bad),                                        // flagged at base, the same now: debt
+            (M("Worse.cs", 6, 40, 6, 3), M("Worse.cs", 6, 40, 6, 2)), // one more pass-through
+            (M("Shallower.cs", 6, 30), M("Shallower.cs", 6, 40)),     // ratio fell
+            (M("Born.cs", 6, 10), null),                              // new file
+            (M("Fixed.cs", 6, 100), M("Fixed.cs", 6, 10)));           // better now: not listed
+
+        Assert.Equal(["Bad.cs"], report.Debt.Select(f => f.Metrics.File));
+        Assert.Equal(["Born.cs", "Shallower.cs", "Worse.cs"], report.New.Select(f => f.Metrics.File).Order());
+    }
+
+    [Fact]
+    public void A_file_that_got_better_but_is_still_flagged_is_debt()
+    {
+        var report = Check((M("Better.cs", 6, 45), M("Better.cs", 6, 30)));
+        Assert.Equal(["Better.cs"], report.Debt.Select(f => f.Metrics.File));
+        Assert.Empty(report.New);
+    }
+
+    [Fact]
+    public void The_message_names_the_file_the_reasons_and_each_pass_through()
+    {
+        var text = Depth.message(Check((M("W.cs", 6, 20, 2, 2), null)).New.Single());
+        Assert.Contains("W.cs", text);
+        Assert.Contains("2 pass-through", text);
+        Assert.Contains("F1:1", text);
+        Assert.Contains("shallow", text);
+    }
+}
+
+/// The gate against a real git baseline: an unchanged bad file is debt, a worse or new one is a finding.
+public class DepthGateTests
+{
+    private const string Dir = "src/Fares.Data/";
+    private static readonly DepthThresholds T = new(8.0, 5);
+
+    private static string Wrapper(int passes, int real = 0) =>
+        "public class W {\n"
+        + string.Concat(Enumerable.Range(1, passes).Select(i => $"public int P{i}(int a) => Inner{i}(a);\n"))
+        + string.Concat(Enumerable.Range(1, real).Select(i => $"public int R{i}(int a) {{ var b = a * {i}; return b + 1; }}\n"))
+        + "}\n";
+
+    [Fact]
+    public async Task A_file_flagged_at_base_and_untouched_is_debt_and_one_the_task_made_worse_or_added_is_new()
+    {
+        var h = await Support.TeamHarness.CreateAsync(new Support.ScriptedChatClient(), new Factory.Core.Limits(3, 2));
+        using var _ = h;
+        var wt = await h.Services.Git.EnsureTeamAsync(Support.TeamHarness.RunId, "team-x", CancellationToken.None);
+        foreach (var (name, text) in new[] { ("Same.cs", Wrapper(1, 4)), ("Grows.cs", Wrapper(1, 4)) })
+            await File.WriteAllTextAsync(Path.Combine(wt, Dir + name), text);
+        await h.Services.Git.CommitAllAsync(wt, "base", CancellationToken.None);
+        await h.GitIn(h.Services.Git.IntegrationPath(Support.TeamHarness.RunId), "merge", "--ff-only", Factory.S2.Git.GitWorkspace.TeamBranch(Support.TeamHarness.RunId, "team-x"));
+
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Same.cs"), Wrapper(1, 4) + "// touched\n"); // changed, no worse
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Grows.cs"), Wrapper(2, 4));              // one more pass-through
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Born.cs"), Wrapper(2, 4));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Clean.cs"), Wrapper(0, 4));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "BornTests.cs"), Wrapper(3));              // test files are not judged
+
+        var report = await DepthGate.EvaluateAsync(h.Services.Git, wt, Support.TeamHarness.RunId, T, [], CancellationToken.None);
+
+        Assert.Equal([Dir + "Born.cs", Dir + "Grows.cs"], report.New.Select(f => f.Metrics.File).Order());
+        Assert.Equal([Dir + "Same.cs"], report.Debt.Select(f => f.Metrics.File));
+    }
+}

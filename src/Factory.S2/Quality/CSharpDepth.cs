@@ -1,0 +1,60 @@
+using Factory.Core;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.FSharp.Collections;
+
+namespace Factory.S2.Quality;
+
+/// The C# depth adapter: syntax only, like CSharpMetrics. Counts the public surface, the body lines (non-blank,
+/// non-comment) and the pass-through methods: a method whose whole body is one call (an expression body, a single
+/// statement, or a `return` of it) whose arguments are exactly its own parameters, possibly reordered.
+public static class CSharpDepth
+{
+    public static DepthMetrics Measure(string file, string source)
+    {
+        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+        var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m.Body is not null || m.ExpressionBody is not null).ToList();
+        var passes = methods.OfType<MethodDeclarationSyntax>().Where(IsPassThrough)
+            .Select(m => new PassThrough(m.Identifier.Text, m.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
+        return new DepthMetrics(file, root.DescendantNodes().Count(IsPublicMember), BodyLines(root), methods.Count, ListModule.OfSeq(passes));
+    }
+
+    private static bool IsPublicMember(SyntaxNode n) => n is MethodDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax
+        or ConstructorDeclarationSyntax or EventDeclarationSyntax or EventFieldDeclarationSyntax or FieldDeclarationSyntax or OperatorDeclarationSyntax
+        && (n is MemberDeclarationSyntax m && (m.Modifiers.Any(SyntaxKind.PublicKeyword)
+            || (n.Parent is InterfaceDeclarationSyntax && !m.Modifiers.Any(SyntaxKind.PrivateKeyword))));
+
+    /// Lines holding at least one token that is not part of a using directive (comments are trivia, so they never count).
+    private static int BodyLines(SyntaxNode root)
+    {
+        var lines = new HashSet<int>();
+        foreach (var t in root.DescendantTokens().Where(t => t.Parent?.AncestorsAndSelf().OfType<UsingDirectiveSyntax>().Any() != true))
+        {
+            var span = t.GetLocation().GetLineSpan();
+            for (var l = span.StartLinePosition.Line; l <= span.EndLinePosition.Line; l++) lines.Add(l);
+        }
+        return lines.Count;
+    }
+
+    private static bool IsPassThrough(MethodDeclarationSyntax m)
+    {
+        var names = m.ParameterList.Parameters.Select(p => p.Identifier.Text).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        if (names.Count == 0) return false; // a call with no arguments forwards nothing
+        var expr = m.ExpressionBody?.Expression ?? SingleExpression(m.Body);
+        while (expr is AwaitExpressionSyntax a) expr = a.Expression;
+        if (expr is not InvocationExpressionSyntax call) return false;
+        var args = new List<string>();
+        foreach (var arg in call.ArgumentList.Arguments)
+        {
+            if (arg.Expression is not IdentifierNameSyntax id) return false; // a literal, a member access or a computed value adds logic
+            args.Add(id.Identifier.Text);
+        }
+        return args.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(names);
+    }
+
+    /// The expression of a body that is exactly one statement: `Call(...);` or `return Call(...);`.
+    private static ExpressionSyntax? SingleExpression(BlockSyntax? body) => body?.Statements is [var only]
+        ? only switch { ExpressionStatementSyntax e => e.Expression, ReturnStatementSyntax r => r.Expression, _ => null }
+        : null;
+}
