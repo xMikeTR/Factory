@@ -85,7 +85,7 @@ let tests: (string * (unit -> unit)) list =
           let v = AllowedEdges.violations h None Import [ edge "a/x.ts" "b/y.ts" ] |> List.head
           let l = AllowedEdges.explain h v
           check (l.Contains "The model has relationship a → b but the allow list lacks it.") l
-          check (l.Contains "check why Designc did not emit it, then resolve it in Designc and generate a fresh handover, or take an allowed local route if one exists") l
+          check (l.Contains "Fix: remove the dependency or move the code; for an intentional design change, check why Designc did not emit it and generate a fresh handover") l
           check (not (l.Contains "The design has no relationship")) l
           check (not (l.Contains "add b to the allows")) "no advice to edit dependencies.json"
       "allowed edges: a structural or person relationship left out of dependencies.json is not called a missing allow-list entry", fun () ->
@@ -98,7 +98,7 @@ let tests: (string * (unit -> unit)) list =
           for l in [ structural; person ] do
               check (not (l.Contains "lacks it")) l
               check (l.Contains "structural or involves a person") l
-              check (l.Contains "resolve it in Designc and generate a fresh handover, or take an allowed local route if one exists") l
+              check (l.Contains "Fix: remove the dependency or move the code. Freezing again will not authorize the edge") l
               check (not (l.Contains "The design has no relationship")) l
       "allowed edges: a fix only routes through intermediaries local to the task's repo", fun () ->
           let h = handover [ el "a" "a/**" (Some "Api"); el "m" "m/**" (Some "Ui"); el "b" "b/**" (Some "Api") ] []
