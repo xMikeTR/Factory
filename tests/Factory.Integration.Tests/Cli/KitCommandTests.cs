@@ -27,7 +27,15 @@ public class KitCommandTests : IDisposable
         File.WriteAllText(Path.Combine(kit, "VERSION"), version + "\n");
         File.WriteAllText(Path.Combine(kit, "ui-contract", "preview", "a.ts"), "export const a = 1;\n");
         File.WriteAllText(Path.Combine(kit, "ui-contract", "preview", "sub", "b.ts"), "export const b = 2;\n");
+        WriteManifest(kit);
         return kit;
+    }
+
+    private static void WriteManifest(string kit)
+    {
+        var dir = Path.Combine(kit, "ui-contract", "preview");
+        File.WriteAllLines(Path.Combine(kit, "MANIFEST.sha256"), Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Order()
+            .Select(f => KitCommand.Sha256(f) + "  ui-contract/preview/" + Path.GetRelativePath(dir, f).Replace('\\', '/')));
     }
 
     private string App()
@@ -54,7 +62,9 @@ public class KitCommandTests : IDisposable
         Assert.True(int.TryParse(File.ReadAllText(Path.Combine(Kit, "VERSION")).Trim(), out var v) && v >= 1);
         var listed = File.ReadAllLines(Path.Combine(Kit, "MANIFEST.sha256")).Where(l => l.Length > 0)
             .Select(l => l.Split("  ", 2)).ToDictionary(p => p[1], p => p[0]);
-        var actual = KitCommand.Shipped(Kit).ToDictionary(f => "ui-contract/preview/" + f.Key, f => KitCommand.Sha256(f.Value));
+        var previewDir = Path.Combine(Kit, "ui-contract", "preview");
+        var actual = Directory.EnumerateFiles(previewDir, "*", SearchOption.AllDirectories)
+            .ToDictionary(f => "ui-contract/preview/" + Path.GetRelativePath(previewDir, f).Replace('\\', '/'), KitCommand.Sha256);
         Assert.Equal(actual.OrderBy(x => x.Key), listed.OrderBy(x => x.Key));
         Assert.DoesNotContain(listed.Keys, k => k.EndsWith("registry.ts"));
     }
@@ -166,6 +176,7 @@ public class KitCommandTests : IDisposable
         Run(kit, "add", "--app", app);
         File.WriteAllText(Path.Combine(kit, "ui-contract", "preview", "a.ts"), "export const a = 99;\n");
         File.WriteAllText(Path.Combine(kit, "VERSION"), "2\n");
+        WriteManifest(kit);
         var j = Json(Run(kit, "status", "--app", app, "--json").Out);
         Assert.Equal("behind", (string?)j["state"]);
         Assert.Equal(1, (int?)j["app_version"]);
@@ -173,6 +184,86 @@ public class KitCommandTests : IDisposable
         Assert.Equal(1, Run(kit, "add", "--app", app).Exit);
         Assert.Equal(0, Run(kit, "add", "--app", app, "--update").Exit);
         Assert.Equal("current", (string?)Json(Run(kit, "status", "--app", app, "--json").Out)["state"]);
+    }
+
+    [Fact]
+    public void Update_with_a_value_is_not_consent_to_overwrite()
+    {
+        var kit = FakeKit(); var app = App();
+        Run(kit, "add", "--app", app);
+        File.WriteAllText(PreviewFile(app, "a.ts"), "// mine\n");
+        Assert.Equal(2, Run(kit, "add", "--app", app, "--update", "false").Exit);
+        Assert.Equal("// mine\n", File.ReadAllText(PreviewFile(app, "a.ts")));
+        Assert.Equal(0, Run(kit, "add", "--app", app, "--update").Exit);
+    }
+
+    [Fact]
+    public void A_hard_linked_file_outside_the_folder_is_not_truncated()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var kit = FakeKit(); var app = App();
+        Run(kit, "add", "--app", app);
+        var outside = Path.Combine(_tmp, "shared-version.txt");
+        File.Delete(PreviewFile(app, "KIT_VERSION"));
+        File.WriteAllText(outside, "someone else's file\n");
+        Assert.Equal(0, link(outside, PreviewFile(app, "KIT_VERSION")));
+        Assert.Equal(0, Run(kit, "add", "--app", app).Exit);
+        Assert.Equal("someone else's file\n", File.ReadAllText(outside));
+        Assert.Equal("2", File.ReadAllText(PreviewFile(app, "KIT_VERSION")).Trim());
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
+    private static extern int link(string oldpath, string newpath);
+
+    [Fact]
+    public void A_folder_where_a_kit_file_goes_is_refused_before_anything_is_written()
+    {
+        var kit = FakeKit(); var app = App();
+        Directory.CreateDirectory(PreviewFile(app, "sub/b.ts"));
+        var r = Run(kit, "add", "--app", app, "--json");
+        Assert.Equal(1, r.Exit);
+        Assert.Contains("ui-contract/preview/sub/b.ts", r.Out);
+        Assert.False(File.Exists(PreviewFile(app, "a.ts")));
+        Assert.False(File.Exists(PreviewFile(app, "KIT_VERSION")));
+        // and a folder in the place of KIT_VERSION, and a file where a folder goes
+        Directory.Delete(PreviewFile(app, "sub/b.ts"));
+        Directory.Delete(PreviewFile(app, "sub"));
+        File.WriteAllText(PreviewFile(app, "sub"), "x");
+        Assert.Equal(1, Run(kit, "add", "--app", app).Exit);
+        Assert.False(File.Exists(PreviewFile(app, "a.ts")));
+        File.Delete(PreviewFile(app, "sub"));
+        Directory.CreateDirectory(PreviewFile(app, "KIT_VERSION"));
+        Assert.Equal(1, Run(kit, "add", "--app", app).Exit);
+        Assert.False(File.Exists(PreviewFile(app, "a.ts")));
+    }
+
+    [Fact]
+    public void The_manifest_is_the_file_list_and_a_mismatch_makes_the_kit_unusable()
+    {
+        var kit = FakeKit(); var app = App();
+        File.WriteAllText(Path.Combine(kit, "ui-contract", "preview", "a.ts~"), "backup\n"); // not in the manifest
+        Assert.Equal(0, Run(kit, "add", "--app", app).Exit);
+        Assert.False(File.Exists(PreviewFile(app, "a.ts~")));
+        Assert.Equal("current", (string?)Json(Run(kit, "status", "--app", app, "--json").Out)["state"]);
+        File.WriteAllText(Path.Combine(kit, "ui-contract", "preview", "a.ts"), "export const a = 5;\n"); // no longer matches
+        var r = Run(kit, "status", "--app", app);
+        Assert.Equal(2, r.Exit);
+        Assert.Contains("MANIFEST.sha256", r.Err);
+        File.Delete(Path.Combine(kit, "ui-contract", "preview", "a.ts")); // listed but missing
+        Assert.Equal(2, Run(kit, "add", "--app", app).Exit);
+    }
+
+    [Fact]
+    public void Line_endings_alone_do_not_make_an_installed_kit_edited()
+    {
+        var kit = FakeKit(); var app = App();
+        Run(kit, "add", "--app", app);
+        foreach (var f in new[] { "a.ts", "sub/b.ts" })
+            File.WriteAllText(PreviewFile(app, f), File.ReadAllText(PreviewFile(app, f)).Replace("\n", "\r\n"));
+        Assert.Equal("current", (string?)Json(Run(kit, "status", "--app", app, "--json").Out)["state"]);
+        Assert.Equal(0, Run(kit, "add", "--app", app).Exit);
+        File.WriteAllText(PreviewFile(app, "a.ts"), "export const a = 7;\r\n");
+        Assert.Equal("edited", (string?)Json(Run(kit, "status", "--app", app, "--json").Out)["state"]);
     }
 
     [Fact]

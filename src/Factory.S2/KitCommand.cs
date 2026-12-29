@@ -25,13 +25,17 @@ public static class KitCommand
         var rest = args.Skip(1).ToArray();
         var opts = CliOptions.ParseOptions(rest);
         var json = opts.ContainsKey("json");
+        // `--update` is a bare switch: a value (`--update false`) is not consent to overwrite local edits.
+        if (opts.TryGetValue("update", out var updateValue) && updateValue != "true") return Usage($"--update takes no value (got {updateValue})", stderr);
         if (sub is not ("add" or "status")) return Usage("kit needs a subcommand: add or status", stderr);
         if (!opts.TryGetValue("app", out var app) || app == "true") return Usage($"kit {sub} needs --app <dir>", stderr);
         if (!Directory.Exists(app)) return Usage($"--app {app}: no such folder", stderr);
         if (!Directory.Exists(Path.Combine(kitRoot, PreviewDir)) || !int.TryParse(ReadText(Path.Combine(kitRoot, "VERSION")), out var factoryVersion))
             return Usage($"the shipped kit was not found at {kitRoot}", stderr);
 
-        var shipped = Shipped(kitRoot);
+        SortedDictionary<string, string> shipped;
+        try { shipped = Shipped(kitRoot); }
+        catch (InvalidDataException e) { return Usage($"the shipped kit is not intact: {e.Message}", stderr); }
         // A link anywhere under <app>/ui-contract/preview would send a read or a write outside that folder.
         if (LinkedPath(app, shipped.Keys.Append(VersionFile)) is { } linked)
         {
@@ -62,15 +66,42 @@ public static class KitCommand
         return null;
     }
 
-    /// Relative path (under the preview folder) to the shipped file's full path, in a stable order.
+    /// Relative path (under the preview folder) to the shipped file's full path, in a stable order. The kit's own file list is
+    /// `MANIFEST.sha256`: a file in the folder that it does not list (an editor backup, a stale build leftover) is not part of the kit, and a
+    /// listed file that is missing or has another hash makes the kit unusable (InvalidDataException).
     public static SortedDictionary<string, string> Shipped(string kitRoot)
     {
-        var dir = Path.Combine(kitRoot, PreviewDir);
-        return new(Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
-            .ToDictionary(f => Path.GetRelativePath(dir, f).Replace('\\', '/'), f => f), StringComparer.Ordinal);
+        var manifest = Path.Combine(kitRoot, "MANIFEST.sha256");
+        if (!File.Exists(manifest)) throw new InvalidDataException("MANIFEST.sha256 is missing");
+        var prefix = PreviewDir + "/";
+        var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in File.ReadAllLines(manifest).Select(l => l.Trim()).Where(l => l.Length > 0))
+        {
+            var parts = line.Split("  ", 2);
+            var rel = parts.Length == 2 ? parts[1].Replace('\\', '/') : "";
+            if (parts.Length != 2 || !rel.StartsWith(prefix) || rel.Split('/').Any(p => p is "" or "." or ".."))
+                throw new InvalidDataException($"MANIFEST.sha256 has an entry that is not under {PreviewDir}");
+            var path = Path.Combine(kitRoot, rel);
+            if (!File.Exists(path)) throw new InvalidDataException($"{rel} is listed in MANIFEST.sha256 but missing");
+            if (!string.Equals(Sha256(path), parts[0].Trim(), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException($"{rel} does not match MANIFEST.sha256");
+            result[rel[prefix.Length..]] = path;
+        }
+        if (result.Count == 0) throw new InvalidDataException("MANIFEST.sha256 lists no files");
+        return result;
     }
 
     public static string Sha256(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+
+    /// The hash that "same file" means for an app's copy: line endings are ignored, so `core.autocrlf=true` in the app's checkout does not make an
+    /// unchanged kit look edited. (The shipped files are LF, and their manifest hash stays byte exact.)
+    public static string ContentHash(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var lf = new List<byte>(bytes.Length);
+        for (var i = 0; i < bytes.Length; i++)
+            if (!(bytes[i] == (byte)'\r' && i + 1 < bytes.Length && bytes[i + 1] == (byte)'\n')) lf.Add(bytes[i]);
+        return Convert.ToHexString(SHA256.HashData(lf.ToArray())).ToLowerInvariant();
+    }
 
     private static (string State, int? AppVersion, List<string> Edited) Inspect(string app, int factoryVersion, SortedDictionary<string, string> shipped)
     {
@@ -78,7 +109,7 @@ public static class KitCommand
         var versionText = ReadText(Path.Combine(target, VersionFile));
         int? appVersion = int.TryParse(versionText, out var v) ? v : null;
         var present = shipped.Keys.Where(k => File.Exists(Path.Combine(target, k))).ToList();
-        var edited = present.Where(k => Sha256(Path.Combine(target, k)) != Sha256(shipped[k])).ToList();
+        var edited = present.Where(k => ContentHash(Path.Combine(target, k)) != ContentHash(shipped[k])).ToList();
         var absent = present.Count < shipped.Count;
         var state = present.Count == 0 && versionText is null ? "missing"
             : appVersion == factoryVersion && edited.Count == 0 && !absent ? "current"
@@ -107,6 +138,14 @@ public static class KitCommand
     private static int Add(string app, int factoryVersion, SortedDictionary<string, string> shipped, bool update, bool json, TextWriter stdout)
     {
         var target = Path.Combine(app, PreviewDir);
+        // Before anything is written: a folder where a kit file (or KIT_VERSION) goes, or a file where a folder goes, would fail halfway through.
+        var conflicts = PathConflicts(target, shipped.Keys.Append(VersionFile));
+        if (conflicts.Count > 0)
+        {
+            stdout.WriteLine(json ? new JsonObject { ["ok"] = false, ["state"] = "conflict", ["conflicts"] = new JsonArray(conflicts.Select(c => (JsonNode?)c).ToArray()) }.ToJsonString()
+                : "refused: these paths are the wrong kind (a folder where a file goes, or the reverse); nothing was written:\n" + string.Join("\n", conflicts.Select(c => "  " + c)));
+            return 1;
+        }
         var (state, appVersion, differing) = Inspect(app, factoryVersion, shipped);
         if (differing.Count > 0 && !update)
         {
@@ -118,16 +157,47 @@ public static class KitCommand
         foreach (var (rel, source) in shipped)
         {
             var dest = Path.Combine(target, rel);
-            if (File.Exists(dest) && Sha256(dest) == Sha256(source)) continue;
+            if (File.Exists(dest) && ContentHash(dest) == ContentHash(source)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(source, dest, overwrite: true);
+            ReplaceFile(dest, File.ReadAllBytes(source));
             written++;
         }
         Directory.CreateDirectory(target);
-        File.WriteAllText(Path.Combine(target, VersionFile), factoryVersion + "\n");
+        ReplaceFile(Path.Combine(target, VersionFile), System.Text.Encoding.UTF8.GetBytes(factoryVersion + "\n"));
         stdout.WriteLine(json ? Shape(true, "current", factoryVersion, factoryVersion, []).ToJsonString()
             : $"preview kit v{factoryVersion}: {written} file(s) written under {PreviewDir}");
         return 0;
+    }
+
+    /// Kit paths whose existing entry is the wrong kind: a directory where a file goes, or a file where one of its folders goes.
+    private static List<string> PathConflicts(string target, IEnumerable<string> relatives)
+    {
+        var found = new List<string>();
+        foreach (var rel in relatives)
+        {
+            var parts = rel.Split('/');
+            var path = target;
+            for (var i = 0; i < parts.Length; i++)
+            {
+                path = Path.Combine(path, parts[i]);
+                var last = i == parts.Length - 1;
+                if (last ? Directory.Exists(path) : File.Exists(path)) { found.Add(PreviewDir + "/" + string.Join('/', parts[..(i + 1)])); break; }
+            }
+        }
+        return [.. found.Distinct()];
+    }
+
+    /// Writes a new file beside the destination and swaps it in, so the destination's directory entry is replaced: opening an existing file
+    /// would truncate whatever a hard link shares it with, outside the preview folder.
+    private static void ReplaceFile(string dest, byte[] content)
+    {
+        var temp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temp, content);
+            File.Move(temp, dest, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
     private static string? ReadText(string path) => File.Exists(path) ? File.ReadAllText(path).Trim() : null;
