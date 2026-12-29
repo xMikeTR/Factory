@@ -30,4 +30,18 @@ public class QualityReportTests
     {
         Assert.Null(QualityReport.Section([Row("quality", "T-001", "clean", "{}")]));
     }
+
+    [Fact]
+    public void Depth_findings_show_like_the_others_and_existing_debt_is_listed_apart()
+    {
+        var section = QualityReport.Section(
+        [
+            Row("depth", "T-001", "reported", """{"attempt":1,"violations":["- src/A.cs: 2 pass-through function(s)"],"debt":["- src/Old.cs: shallow: 3.0 body lines per public member"]}"""),
+        ])!;
+
+        Assert.Contains("T-001 (depth) src/A.cs: 2 pass-through", section);
+        Assert.Contains("Depth debt", section);
+        Assert.Contains("src/Old.cs", section);
+        Assert.Null(QualityReport.Section([Row("depth", "T-001", "clean", """{"attempt":1,"violations":[],"debt":["- src/Old.cs: x"]}""")]));
+    }
 }
