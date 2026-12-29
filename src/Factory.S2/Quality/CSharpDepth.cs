@@ -17,8 +17,12 @@ public static class CSharpDepth
         var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m.Body is not null || m.ExpressionBody is not null).ToList();
         var passes = methods.OfType<MethodDeclarationSyntax>().Where(IsPassThrough)
             .Select(m => new PassThrough(m.Identifier.Text, m.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
-        return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties), BodyLines(root), methods.OfType<MethodDeclarationSyntax>().Count(), ListModule.OfSeq(passes));
+        return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties),
+            root.DescendantNodes().Where(IsContractMember).Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties), BodyLines(root), methods.OfType<MethodDeclarationSyntax>().Count(), ListModule.OfSeq(passes));
     }
+
+    /// Members declared directly in an interface or a record (including a record struct): contracts and data shapes.
+    private static bool IsContractMember(SyntaxNode n) => n.Parent is InterfaceDeclarationSyntax or RecordDeclarationSyntax;
 
     /// A positional record's parameters are public properties; one the record also declares explicitly is already counted as that property.
     private static int RecordProperties(RecordDeclarationSyntax r) => r.ParameterList is null ? 0

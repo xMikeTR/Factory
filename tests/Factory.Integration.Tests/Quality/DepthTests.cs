@@ -120,8 +120,8 @@ public class DepthTests
 
     private static readonly DepthThresholds T = new(8.0, 5);
 
-    private static DepthMetrics M(string file, int surface, int body, int functions = 0, int passes = 0) =>
-        new(file, surface, body, functions, ListModule.OfSeq(Enumerable.Range(1, passes).Select(i => new PassThrough("F" + i, i))));
+    private static DepthMetrics M(string file, int surface, int body, int functions = 0, int passes = 0, int contract = 0) =>
+        new(file, surface, contract, body, functions, ListModule.OfSeq(Enumerable.Range(1, passes).Select(i => new PassThrough("F" + i, i))));
 
     private static DepthReport Check(params (DepthMetrics Now, DepthMetrics? Before)[] files) =>
         Depth.check(T, ListModule.OfSeq(files.Select(f => Tuple.Create(f.Now, f.Before is null ? FSharpOption<DepthMetrics>.None : FSharpOption<DepthMetrics>.Some(f.Before)))));
@@ -136,15 +136,44 @@ public class DepthTests
     }
 
     [Fact]
+    public void Interfaces_and_records_are_never_shallow_on_the_ratio_alone_but_their_members_still_count()
+    {
+        var iface = CSharpDepth.Measure("I.cs", "public interface I { void A(); void B(); void C(); void D(); void E(); void F(); }");
+        Assert.Equal((6, 6), (iface.Surface, iface.ContractSurface));
+        Assert.Empty(Depth.reasons(T, iface));
+
+        var rec = CSharpDepth.Measure("R.cs", "public record R(int A, int B, int C, int D, int E, int F);");
+        Assert.Equal((6, 6), (rec.Surface, rec.ContractSurface));
+        Assert.Empty(Depth.reasons(T, rec));
+        var recStruct = CSharpDepth.Measure("R.cs", "public readonly record struct P(int A, int B, int C, int D, int E, int F);");
+        Assert.Empty(Depth.reasons(T, recStruct));
+
+        // a class beside them is still judged on its own members
+        var mixed = CSharpDepth.Measure("M.cs", "public interface I { void A(); }\npublic class C { public int P1 {get;set;} public int P2 {get;set;} public int P3 {get;set;} public int P4 {get;set;} public int P5 {get;set;} }");
+        Assert.Equal((6, 1), (mixed.Surface, mixed.ContractSurface));
+        Assert.Contains(Depth.reasons(T, mixed), r => r.IsLowRatio);
+    }
+
+    [Fact]
+    public void One_pass_through_flags_a_file_only_when_it_is_also_shallow_and_two_always_do()
+    {
+        Assert.Empty(Depth.reasons(T, M("Deep.cs", 6, 100, functions: 10, passes: 1)));
+        var shallow = Depth.reasons(T, M("Thin.cs", 6, 20, functions: 10, passes: 1));
+        Assert.Contains(shallow, r => r.IsHasPassThroughs);
+        Assert.Contains(shallow, r => r.IsLowRatio);
+        Assert.Contains(Depth.reasons(T, M("Two.cs", 6, 100, functions: 10, passes: 2)), r => r.IsHasPassThroughs);
+    }
+
+    [Fact]
     public void A_file_whose_functions_are_mostly_pass_throughs_is_a_wrapper_file_and_one_pass_through_is_flagged_alone()
     {
         var reasons = Depth.reasons(T, M("W.cs", 3, 100, functions: 5, passes: 3));
         Assert.Contains(reasons, r => r.IsWrapperFile);
         Assert.Contains(reasons, r => r.IsHasPassThroughs);
 
-        var one = Depth.reasons(T, M("One.cs", 3, 100, functions: 10, passes: 1));
-        Assert.Single(one);
-        Assert.True(one.Single().IsHasPassThroughs);
+        var two = Depth.reasons(T, M("Two.cs", 3, 100, functions: 10, passes: 2));
+        Assert.Single(two);
+        Assert.True(two.Single().IsHasPassThroughs);
     }
 
     [Fact]
@@ -199,13 +228,13 @@ public class DepthGateTests
         var h = await Support.TeamHarness.CreateAsync(new Support.ScriptedChatClient(), new Factory.Core.Limits(3, 2));
         using var _ = h;
         var wt = await h.Services.Git.EnsureTeamAsync(Support.TeamHarness.RunId, "team-x", CancellationToken.None);
-        foreach (var (name, text) in new[] { ("Same.cs", Wrapper(1, 4)), ("Grows.cs", Wrapper(1, 4)) })
+        foreach (var (name, text) in new[] { ("Same.cs", Wrapper(2, 4)), ("Grows.cs", Wrapper(2, 4)) })
             await File.WriteAllTextAsync(Path.Combine(wt, Dir + name), text);
         await h.Services.Git.CommitAllAsync(wt, "base", CancellationToken.None);
         await h.GitIn(h.Services.Git.IntegrationPath(Support.TeamHarness.RunId), "merge", "--ff-only", Factory.S2.Git.GitWorkspace.TeamBranch(Support.TeamHarness.RunId, "team-x"));
 
-        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Same.cs"), Wrapper(1, 4) + "// touched\n"); // changed, no worse
-        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Grows.cs"), Wrapper(2, 4));              // one more pass-through
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Same.cs"), Wrapper(2, 4) + "// touched\n"); // changed, no worse
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Grows.cs"), Wrapper(3, 4));              // one more pass-through
         await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Born.cs"), Wrapper(2, 4));
         await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Clean.cs"), Wrapper(0, 4));
         await File.WriteAllTextAsync(Path.Combine(wt, Dir + "BornTests.cs"), Wrapper(3));              // test files are not judged
@@ -251,16 +280,16 @@ public class DepthGateTests
         using var _ = h;
         var wt = await h.Services.Git.EnsureTeamAsync(Support.TeamHarness.RunId, "team-x", CancellationToken.None);
         Directory.CreateDirectory(Path.Combine(wt, Dir, "vendor"));
-        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Old.cs"), Wrapper(1, 4));
-        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Plain.cs"), Wrapper(1, 4));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Old.cs"), Wrapper(2, 4));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Plain.cs"), Wrapper(2, 4));
         await h.Services.Git.CommitAllAsync(wt, "base", CancellationToken.None);
         await h.GitIn(h.Services.Git.IntegrationPath(Support.TeamHarness.RunId), "merge", "--ff-only", Factory.S2.Git.GitWorkspace.TeamBranch(Support.TeamHarness.RunId, "team-x"));
 
         await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Old.cs"), Wrapper(3, 4)); // was already under vendor/: exempt
-        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "New.cs"), Wrapper(2, 4));  // born under vendor/: measured
-        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Gen.g.cs"), Wrapper(2, 4));         // a new .g.cs: measured
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "New.cs"), Wrapper(2, 6));  // born under vendor/: measured
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Gen.g.cs"), Wrapper(2, 5));         // a new .g.cs: measured
         File.Move(Path.Combine(wt, Dir + "Plain.cs"), Path.Combine(wt, Dir, "vendor", "Moved.cs")); // moved into vendor/: measured
-        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Moved.cs"), Wrapper(2, 4));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir, "vendor", "Moved.cs"), Wrapper(2, 7)); // distinct text, so git sees no rename
 
         var report = await DepthGate.EvaluateAsync(h.Services.Git, wt, Support.TeamHarness.RunId, T, [], [], CancellationToken.None);
 

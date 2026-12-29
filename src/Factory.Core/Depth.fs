@@ -4,10 +4,12 @@ namespace Factory.Core
 type PassThrough = { Name: string; Line: int }
 
 /// One file as an adapter measured it, in a neutral format (the same for every language).
-/// `Surface` = public/exported members, `BodyLines` = non-blank, non-comment lines, `Functions` = functions with a body.
+/// `Surface` = public/exported members (all of them), `ContractSurface` = those of them that sit in an interface or a record (a contract or
+/// a data shape: no hidden implementation, so never shallow on the ratio alone), `BodyLines` = non-blank, non-comment lines, `Functions` = functions with a body.
 type DepthMetrics =
     { File: string
       Surface: int
+      ContractSurface: int
       BodyLines: int
       Functions: int
       PassThroughs: PassThrough list }
@@ -40,12 +42,17 @@ module Depth =
 
     let private wrapperShare = 0.6
 
-    let private ratio (m: DepthMetrics) = float m.BodyLines / float m.Surface
+    /// The members the ratio judges: interface and record members are contracts and data shapes, left out.
+    let private judged (m: DepthMetrics) = m.Surface - m.ContractSurface
+
+    let private ratio (m: DepthMetrics) = float m.BodyLines / float (judged m)
 
     /// Why a file is flagged; empty when it is fine.
     let reasons (t: DepthThresholds) (m: DepthMetrics) : DepthReason list =
-        [ if not m.PassThroughs.IsEmpty then yield HasPassThroughs m.PassThroughs.Length
-          if m.Surface >= t.MinSurface && m.Surface > 0 && ratio m < t.Ratio then yield LowRatio(ratio m)
+        let shallow = judged m >= t.MinSurface && judged m > 0 && ratio m < t.Ratio
+        [ // one pass-through alone is normal (an overload, an adapter); it counts when the file is also shallow, or when there are two or more
+          if m.PassThroughs.Length >= 2 || (m.PassThroughs.Length = 1 && shallow) then yield HasPassThroughs m.PassThroughs.Length
+          if shallow then yield LowRatio(ratio m)
           if m.Functions > 0 && float m.PassThroughs.Length / float m.Functions >= wrapperShare then
               yield WrapperFile(float m.PassThroughs.Length / float m.Functions) ]
 
