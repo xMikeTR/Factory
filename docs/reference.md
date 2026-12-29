@@ -55,6 +55,8 @@ src/Factory.S2/          C#: the MAF workflow
   Git/GitWorkspace.cs    integration branch, one worktree per team, serialised idempotent merges
   Verify/VerifyRunner.cs verify blocks; cleanup always runs; a failed cleanup counts as a failure
   Integrations.cs        GitHub (gh CLI) / Azure DevOps (az CLI) / dry-run PRs; console human channel
+  KitCommand.cs          `factory-s2 kit add|status`: copies kit/ into an app's ui-contract/preview/
+kit/                     the UI preview kit Factory ships (ui-contract/preview/*, VERSION, MANIFEST.sha256); see ui-contract-verify.md "Preview kit"
 prompts/                 planner, task-planner and executor system prompts (reviewed like code)
 schemas/                 plan and handover JSON Schemas
 sql/ledger.sql           Postgres ledger + System 3 starter views
