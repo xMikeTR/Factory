@@ -122,9 +122,9 @@ public static class DevSessionCommand
                     var application = RunApplicationAsync(sandbox, checkout.Path, command, port, path, TimeSpan.FromSeconds(seconds),
                         Publish, error, applicationStop.Token);
                     // A monitor that faults would otherwise go unseen until the app exits, leaving the last "passed" looking current.
-                    if (monitor is not null && await Task.WhenAny(application, monitor) == monitor && monitor.IsFaulted)
+                    if (monitor is not null && await Task.WhenAny(application, monitor) == monitor && MonitorFailure(monitor, token) is { } monitorCause)
                     {
-                        try { await RecordMonitorFailureAsync(monitor.Exception!.GetBaseException(), token); }
+                        try { await RecordMonitorFailureAsync(monitorCause, token); }
                         catch
                         {
                             applicationStop.Cancel(); // the session is failing: do not leave the app running
@@ -165,6 +165,13 @@ public static class DevSessionCommand
 
         Publish("stopped", "The development command exited.");
         return 0;
+    }
+
+    /// Why a finished monitor counts as failed: it faulted, or ended (cancelled by something other than the session, or returned) while the session still runs.
+    public static Exception? MonitorFailure(Task monitor, CancellationToken session)
+    {
+        if (!monitor.IsCompleted || session.IsCancellationRequested) return null;
+        return monitor.Exception?.GetBaseException() ?? new InvalidOperationException("The live validation monitor ended while the session was running.");
     }
 
     private static async Task RunApplicationAsync(IDevelopmentSandbox sandbox, string worktree, string command, int port,

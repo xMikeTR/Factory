@@ -100,6 +100,20 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public void A_monitor_that_was_cancelled_or_ended_while_the_session_runs_is_a_failure()
+    {
+        using var session = new CancellationTokenSource();
+        using var other = new CancellationTokenSource();
+        other.Cancel();
+        Assert.NotNull(Factory.S2.DevSessionCommand.MonitorFailure(Task.FromCanceled(other.Token), session.Token));
+        Assert.NotNull(Factory.S2.DevSessionCommand.MonitorFailure(Task.FromException(new IOException("x")), session.Token));
+        Assert.NotNull(Factory.S2.DevSessionCommand.MonitorFailure(Task.CompletedTask, session.Token));
+        Assert.Null(Factory.S2.DevSessionCommand.MonitorFailure(new TaskCompletionSource().Task, session.Token));
+        session.Cancel();
+        Assert.Null(Factory.S2.DevSessionCommand.MonitorFailure(Task.FromCanceled(session.Token), session.Token));
+    }
+
+    [Fact]
     public async Task A_monitor_failure_never_leaves_an_old_pass_looking_current()
     {
         if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null) return;
