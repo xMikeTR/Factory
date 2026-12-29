@@ -407,6 +407,15 @@ public class SandboxSetupTests : SetupTestBase
     }
 
     [Fact]
+    public void A_multi_stage_build_header_with_a_stage_prefix_still_names_the_failing_stage()
+    {
+        var pull = string.Join(' ', SandboxSetup.Diagnose("[1/2] STEP 3/9: RUN apt-get update\n[2/2] STEP 1/4: FROM docker.io/library/node:22\nTrying to pull docker.io/library/node:22...\nError: initializing source: tls: failed to verify certificate: x509: certificate signed by unknown authority"));
+        Assert.Contains("podman machine ssh", pull);
+        var run = string.Join(' ', SandboxSetup.Diagnose("[1/2] STEP 1/4: FROM docker.io/library/node:22\nTrying to pull docker.io/library/node:22...\n[2/2] STEP 2/4: RUN git clone x\nfatal: unable to access: server certificate verification failed"));
+        Assert.DoesNotContain("podman machine ssh", run);
+    }
+
+    [Fact]
     public void A_certificate_failure_during_machine_init_gets_host_side_advice_not_machine_ssh()
     {
         var d = string.Join(' ', SandboxSetup.Diagnose("Error: x509: certificate signed by unknown authority", null, engineStage: true, machineInit: true));

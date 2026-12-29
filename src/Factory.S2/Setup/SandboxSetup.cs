@@ -231,7 +231,7 @@ public static class SandboxSetup
         const string InitCertFix = "fix: the podman machine does not exist yet, so the machine image was downloaded by this computer, which uses the host's trust: install your company's root certificate in the operating system trust store (Windows: Trusted Root Certification Authorities), or point podman at it with a host CA config (a .crt in %USERPROFILE%\\.config\\containers\\certs.d\\<registry>), or ask IT how the proxy is meant to be trusted. podman machine ssh will not work until the machine exists";
         // Where the failure happened: the engine itself (machine init/start, or pulling a base image) or a RUN step inside the build.
         // The failing stage is the one named by the LAST FROM/RUN header before the error: a RUN that succeeded earlier does not make a later FROM pull a RUN failure.
-        var header = new Regex(@"^(?:step \d+/\d+\s*:\s*|\[\d+/\d+\]\s*|#\d+ \[[^\]]*\]\s*)?(from|run)\b");
+        var header = new Regex(@"^(?:\[\d+/\d+\]\s*)?(?:step \d+/\d+\s*:\s*|#\d+ \[[^\]]*\]\s*)?(from|run)\b");
         string? lastStage = null;
         foreach (var line in tail.Split('\n'))
             if (header.Match(line) is { Success: true } hm) lastStage = hm.Groups[1].Value;
