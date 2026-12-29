@@ -52,12 +52,24 @@ public static class ProcessRunner
             if (captureOutput) { lock (output) output.AppendLine(line); }
             onLine?.Invoke(line);
         }
-        proc.OutputDataReceived += ReadLine;
-        proc.ErrorDataReceived += ReadLine;
+        if (captureOutput)
+        {
+            proc.OutputDataReceived += ReadLine;
+            proc.ErrorDataReceived += ReadLine;
+        }
         ct.ThrowIfCancellationRequested();
         proc.Start();
-        proc.BeginOutputReadLine();
-        proc.BeginErrorReadLine();
+        Task[] pumps = [];
+        if (captureOutput)
+        {
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+        }
+        else
+        {
+            // Bounded chunks: a line with no terminator is flushed at MaxForwardedLine instead of buffering without limit.
+            pumps = [PumpAsync(proc.StandardOutput, onLine), PumpAsync(proc.StandardError, onLine)];
+        }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
@@ -73,11 +85,55 @@ public static class ProcessRunner
             try { proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
             if (foregroundExit is null) await proc.WaitForExitAsync(CancellationToken.None);
             else await foregroundExit.Task;
+            if (foregroundExit is not null) await DrainAsync(pumps);
             if (!timedOut) throw;
         }
+        if (foregroundExit is not null) await DrainAsync(pumps);
 
         string text;
         lock (output) text = output.ToString();
         return new ProcessResult(timedOut ? 124 : proc.ExitCode, text, sw.Elapsed, timedOut);
+    }
+
+    /// Longest piece forwarded as one line when the child writes no newline.
+    internal const int MaxForwardedLine = 8192;
+
+    /// How long the final output may take to drain after the child exits; an inherited pipe held open must not hang shutdown.
+    internal static TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
+    private static async Task DrainAsync(Task[] pumps)
+    {
+        try { await Task.WhenAll(pumps).WaitAsync(DrainTimeout); }
+        catch { /* timed out, or the pipe broke: what arrived is what is kept */ }
+    }
+
+    private static async Task PumpAsync(StreamReader reader, Action<string>? onLine)
+    {
+        var buffer = new char[4096];
+        var line = new StringBuilder();
+        bool pendingCr = false;
+        try
+        {
+            int n;
+            while ((n = await reader.ReadAsync(buffer)) > 0)
+            {
+                for (var i = 0; i < n; i++)
+                {
+                    var c = buffer[i];
+                    if (pendingCr) { pendingCr = false; if (c == '\n') continue; }
+                    if (c == '\n' || c == '\r')
+                    {
+                        pendingCr = c == '\r';
+                        onLine?.Invoke(line.ToString());
+                        line.Clear();
+                        continue;
+                    }
+                    line.Append(c);
+                    if (line.Length >= MaxForwardedLine) { onLine?.Invoke(line.ToString()); line.Clear(); }
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { /* closed under us */ }
+        if (line.Length > 0) onLine?.Invoke(line.ToString());
     }
 }

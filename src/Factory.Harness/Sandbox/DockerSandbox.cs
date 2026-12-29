@@ -261,13 +261,24 @@ public sealed class DockerSandbox : IDevelopmentSandbox
 
     public async ValueTask DisposeAsync()
     {
-        try { await DockerAsync(CancellationToken.None, "rm", "-f", _container); }
+        try
+        {
+            var r = await ProcessRunner.RunAsync(ContainerEngine.Name, ["rm", "-f", _container], Environment.CurrentDirectory, DockerTimeout,
+                DockerCliEnv(), CancellationToken.None, inheritEnvironment: false);
+            // A container that never existed (start failed or was cancelled before it was created) is already gone.
+            if (!r.Succeeded && !IsNoSuchContainer(r.Output))
+                throw new InvalidOperationException($"{ContainerEngine.Name} rm -f failed:\n{r.Tail()}");
+        }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             RemovalFailed = true;
             Console.Error.WriteLine(RemovalWarning(_container, e.Message));
         }
     }
+
+    internal static bool IsNoSuchContainer(string output) =>
+        output.Contains("no such container", StringComparison.OrdinalIgnoreCase)
+        || output.Contains("no container with name", StringComparison.OrdinalIgnoreCase);
 
     /// What a person sees when a container could not be removed: which one, the command that removes it, and docker's first line.
     public static string RemovalWarning(string container, string dockerError) =>
