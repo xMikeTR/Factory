@@ -7,8 +7,8 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
     public LocalSandbox() : this(null) { }
 
     /// Host variables the toolchain needs on every OS. Everything else, including every FACTORY_* and *_KEY / *_TOKEN variable, is dropped.
-    /// The proxy and CA variables let a corporate proxy (Zscaler) certificate reach npm, pip and git. A proxy URL can carry credentials: it is
-    /// passed to the child process and never written to a log or a message.
+    /// The proxy and CA variables let a corporate proxy (Zscaler) certificate reach npm, pip and git. A proxy URL that carries credentials (user:password@host)
+    /// is not passed at all, because command output goes back to the agent; a warning names the variable and never the value.
     public static readonly IReadOnlyList<string> PassThrough =
     [
         "PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL",
@@ -55,15 +55,39 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
             onStarted: pid => { if (grouped) Interlocked.Exchange(ref _group, pid); });
     }
 
+    private static readonly HashSet<string> Warned = new(StringComparer.OrdinalIgnoreCase);
+
     private static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env) =>
-        ScrubbedEnv(env, Environment.GetEnvironmentVariable, OperatingSystem.IsWindows());
+        ScrubbedEnv(env, Environment.GetEnvironmentVariable, OperatingSystem.IsWindows(), name =>
+        {
+            lock (Warned) { if (!Warned.Add(name)) return; }
+            Console.Error.WriteLine(CredentialProxyWarning(name));
+        });
+
+    public static string CredentialProxyWarning(string name) =>
+        $"{name} has credentials in it, so it was not passed to the sandbox. Use a proxy without credentials in the URL (for example a local auth proxy).";
+
+    private static bool IsProxyName(string name) => name.EndsWith("_PROXY", StringComparison.OrdinalIgnoreCase);
+
+    /// True when a proxy value carries userinfo, whether or not it parses as a URI.
+    private static bool HasCredentials(string value)
+    {
+        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0) return true;
+        var authority = value[(value.IndexOf("://", StringComparison.Ordinal) is var i and >= 0 ? i + 3 : 0)..];
+        var end = authority.IndexOfAny(['/', '?', '#']);
+        return (end >= 0 ? authority[..end] : authority).Contains('@');
+    }
 
     /// The host variables a command may see (the lists above, minus anything secret by name), then the caller's own `env` on top.
-    public static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env, Func<string, string?> host, bool windows)
+    public static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env, Func<string, string?> host, bool windows, Action<string>? onCredentialProxy = null)
     {
         var scrubbed = new Dictionary<string, string>(windows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var name in windows ? PassThrough.Concat(WindowsPassThrough) : PassThrough)
-            if (!IsSecretName(name) && host(name) is { } v) scrubbed[name] = v;
+        {
+            if (IsSecretName(name) || host(name) is not { } v) continue;
+            if (IsProxyName(name) && name != "NO_PROXY" && name != "no_proxy" && HasCredentials(v)) { onCredentialProxy?.Invoke(name); continue; }
+            scrubbed[name] = v;
+        }
         foreach (var (k, v) in env) scrubbed[k] = v;
         return scrubbed;
     }

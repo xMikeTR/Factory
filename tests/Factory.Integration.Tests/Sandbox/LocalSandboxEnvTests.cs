@@ -26,10 +26,23 @@ public class LocalSandboxEnvTests
         foreach (var windows in new[] { false, true })
         {
             var env = Scrub(windows);
-            foreach (var n in new[] { "HTTP_PROXY", "https_proxy", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "PIP_CERT" })
+            foreach (var n in new[] { "https_proxy", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "PIP_CERT" })
                 Assert.True(env.ContainsKey(n), $"{n} (windows={windows})");
         }
-        Assert.Equal("http://u:pw@proxy:8080", Scrub(false)["HTTP_PROXY"]);
+        Assert.Equal("http://proxy:8080", Scrub(false)["https_proxy"]);
+    }
+
+    [Fact]
+    public void A_proxy_with_credentials_is_dropped_and_the_warning_never_holds_the_value()
+    {
+        var warnings = new List<string>();
+        var env = LocalSandbox.ScrubbedEnv(new Dictionary<string, string>(), n => Host.GetValueOrDefault(n), false, n => warnings.Add(LocalSandbox.CredentialProxyWarning(n)));
+        Assert.False(env.ContainsKey("HTTP_PROXY"));
+        Assert.True(env.ContainsKey("https_proxy"));
+        var w = Assert.Single(warnings);
+        Assert.Contains("HTTP_PROXY", w);
+        Assert.DoesNotContain("pw", w);
+        Assert.DoesNotContain("u:pw@proxy", w);
     }
 
     [Fact]
@@ -72,6 +85,15 @@ public class LocalSandboxEnvTests
         var m = ProcessRunner.ShellMissingMessage("bash");
         Assert.Contains("Git for Windows", m);
         Assert.Contains("FACTORY_SHELL", m);
+    }
+
+    [Fact]
+    public void Only_a_missing_shell_gets_the_Git_Bash_hint()
+    {
+        Assert.True(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(2), "bash"));
+        Assert.True(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(2), "/no/such/dir/bash"));
+        Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(5), "bash"));
+        Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(267), "bash"));
     }
 
     [Fact]

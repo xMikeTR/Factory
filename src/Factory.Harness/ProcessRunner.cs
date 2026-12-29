@@ -17,6 +17,10 @@ public static class ProcessRunner
     /// Shell used for verify and test commands. On Windows dev machines point this at Git Bash.
     public static string Shell { get; set; } = Environment.GetEnvironmentVariable("FACTORY_SHELL") ?? "bash";
 
+    /// Only "the shell is not there" earns the Git Bash hint; a bad working directory or access denied keeps its own error.
+    public static bool IsShellNotFound(System.ComponentModel.Win32Exception e, string shell) =>
+        e.NativeErrorCode is 2 or 3 && (!shell.Contains('/') && !shell.Contains('\\') || !File.Exists(shell));
+
     /// What the person sees when the shell itself cannot be started (on Windows: Git Bash is not installed or not on the PATH).
     public static string ShellMissingMessage(string shell) =>
         $"the shell '{shell}' could not be started. Factory runs commands through `{shell} -c`. On Windows install Git for Windows (it provides Git Bash) and put its bin folder on the PATH, or set FACTORY_SHELL to the full path of bash.exe";
@@ -64,7 +68,7 @@ public static class ProcessRunner
         }
         ct.ThrowIfCancellationRequested();
         try { proc.Start(); }
-        catch (System.ComponentModel.Win32Exception e) when (file == Shell)
+        catch (System.ComponentModel.Win32Exception e) when (file == Shell && IsShellNotFound(e, file))
         {
             throw new InvalidOperationException(ShellMissingMessage(file), e);
         }
