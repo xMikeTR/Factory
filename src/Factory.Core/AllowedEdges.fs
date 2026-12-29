@@ -87,8 +87,10 @@ module AllowedEdges =
     let explain (h: Handover) (v: AllowViolation) : string =
         let f, t = v.FromElement.Value, v.ToElement.Value
         let why =
-            match h.Elements |> List.tryFind (fun e -> e.Id = v.FromElement) |> Option.bind (fun e -> e.Why) with
-            | Some w when w.Trim() <> "" -> $"{f}: {w.Trim()}. The design has no relationship {f} → {t}."
+            // One line, and no doubled full stop: the rationale is free text from the model.
+            let oneLine (w: string) = System.String.Join(" ", w.Split([| '\n'; '\r' |], System.StringSplitOptions.RemoveEmptyEntries ||| System.StringSplitOptions.TrimEntries)).TrimEnd('.', ' ')
+            match h.Elements |> List.tryFind (fun e -> e.Id = v.FromElement) |> Option.bind (fun e -> e.Why) |> Option.map oneLine with
+            | Some w when w <> "" -> $"{f}: {w}. The design has no relationship {f} → {t}."
             | _ -> $"The design has no relationship {f} → {t}."
         let fix =
             match routes h v.FromElement v.ToElement with

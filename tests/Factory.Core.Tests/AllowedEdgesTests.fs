@@ -72,6 +72,20 @@ let tests: (string * (unit -> unit)) list =
           check (l.Contains "[EDGE S/Db->S/Web] db/a.csproj project reference to web/w.csproj") l
           check (l.Contains "Why: The design has no relationship S/Db → S/Web.") l
           check (l.Contains "Fix: add the relationship in designc if it is intended (a new handover), or move the code.") l
+      "allowed edges: a why is folded to one line without a doubled full stop", fun () ->
+          let h = { example with Elements = example.Elements |> List.map (fun e -> if e.Id.Value = "S/Web" then { e with Why = Some "Thin UI.\nNo data access." } else e) }
+          let v = AllowedEdges.violations h None Import [ edge "web/app.ts" "db/a.ts" ] |> List.head
+          let lines = (AllowedEdges.explain h v).Split('\n')
+          equal 4 lines.Length "still four lines"
+          equal "Why: S/Web: Thin UI. No data access. The design has no relationship S/Web → S/Db." lines[1] "why"
+          let h2 = { example with Elements = example.Elements |> List.map (fun e -> if e.Id.Value = "S/Web" then { e with Why = Some "Thin UI." } else e) }
+          check (not ((AllowedEdges.explain h2 v).Contains "..")) "no doubled full stop"
+      "allowed edges: a route needs from->via and via->to, and never goes through either end", fun () ->
+          let h = handover [ el "a" "a/**" None; el "b" "b/**" None; el "c" "c/**" None; el "d" "d/**" None ] []
+                      (Some [ allow "a" [ "a"; "b"; "c" ]; allow "b" [ "c" ]; allow "c" [ "a" ]; allow "d" [ "c" ] ])
+          equal [ ElementId "b" ] (AllowedEdges.routes h (ElementId "a") (ElementId "c")) "b only: a is itself, c is the target, d is not allowed from a"
+          equal [] (AllowedEdges.routes h (ElementId "a") (ElementId "d")) "nothing allows d"
+          equal [] (AllowedEdges.routes h (ElementId "d") (ElementId "b")) "c does not allow b"
       "allowed edges: routes are one hop and sorted", fun () ->
           equal [ ElementId "S/Api/Repo" ] (AllowedEdges.routes example (ElementId "S/Web") (ElementId "S/Db")) "web via repo"
           equal [] (AllowedEdges.routes example (ElementId "S/Db") (ElementId "S/Web")) "none"
