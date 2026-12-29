@@ -291,6 +291,34 @@ public class SandboxSetupTests : SetupTestBase
     }
 
     [Fact]
+    public void Diagnose_prefers_the_failed_buildkit_step_over_a_later_parallel_FROM_header()
+    {
+        var log = "#5 [stage-1 2/4] RUN git clone https://example.test/x.git\n#5 0.4 fatal: server certificate verification failed\n" +
+                  "#6 [stage-0 1/2] FROM docker.io/library/debian:12\n#6 CANCELED\n------\n > [stage-1 2/4] RUN git clone https://example.test/x.git:\n" +
+                  "#5 0.4 fatal: server certificate verification failed\n------\nERROR: failed to solve: process \"/bin/sh -c git clone https://example.test/x.git\" did not complete successfully: exit code: 128";
+        var text = string.Join(' ', SandboxSetup.Diagnose(log));
+        Assert.Contains("docker/runner/certs", text);
+        Assert.DoesNotContain("podman machine ssh", text);
+        // Without the summary lines the process-failure line alone also names a RUN step.
+        var bare = "#6 [stage-0 1/2] FROM docker.io/library/debian:12\nfatal: server certificate verification failed\nERROR: failed to solve: process \"/bin/sh -c git clone x\" did not complete successfully: exit code: 128";
+        Assert.Contains("docker/runner/certs", string.Join(' ', SandboxSetup.Diagnose(bare)));
+    }
+
+    [Fact]
+    public void A_swap_only_warning_does_not_make_matching_limits_inconclusive()
+    {
+        var o = new Factory.Harness.Sandbox.DockerSandboxOptions();
+        var mem = Factory.Harness.Sandbox.DockerSandbox.ResourceLimitArgs(o);
+        Assert.NotEmpty(mem);
+        string Read(string extra) => extra + $"mem={ParseMem(o.Memory)}\ncpu={(long)(o.Cpus * 100000)} 100000\npids={o.Pids}\n";
+        static long ParseMem(string s) { var t = s.ToLowerInvariant().TrimEnd('b'); return t[^1] switch { 'g' => long.Parse(t[..^1]) << 30, 'm' => long.Parse(t[..^1]) << 20, 'k' => long.Parse(t[..^1]) << 10, _ => long.Parse(t) }; }
+        Assert.Equal("cgroup limits verified", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap.\n"), o));
+        Assert.Contains("inconclusive", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support cgroup cpu limit.\n"), o));
+        // A combined warning names a requested limit too, so matching readback must not hide it.
+        Assert.Contains("inconclusive", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: memory and swap limits are not supported\n"), o));
+    }
+
+    [Fact]
     public void Diagnose_judges_the_tail_so_package_names_in_a_build_log_are_not_a_certificate_error()
     {
         var log = string.Join("\n", Enumerable.Range(0, 80).Select(i => $"Setting up openssl ({i}) ... ca-certificates libssl3 proxy timeout denied"))
@@ -323,6 +351,127 @@ public class SandboxSetupTests : SetupTestBase
     }
 
     [Fact]
+    public void Diagnose_names_a_git_certificate_failure_and_points_at_the_certs_folder()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("fatal: unable to access 'https://x/': server certificate verification failed. CAfile: none"));
+        Assert.Contains("git", d);
+        Assert.Contains("docker/runner/certs", d);
+        Assert.Contains("Behind a corporate proxy", d);
+        Assert.DoesNotContain("add your company's root certificate to the podman machine", d);
+        Assert.DoesNotContain("not recognised", d);
+    }
+
+    [Fact]
+    public void Diagnose_names_a_gradle_missing_dependency_as_a_possible_hidden_TLS_error()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("Could not resolve org.x:y:1.0.\n  Searched in the following locations\n  was not found in any of the following sources"));
+        Assert.Contains("hidden TLS error", d);
+        Assert.Contains("docker/runner/certs", d);
+    }
+
+    [Theory]
+    [InlineData("crun: the requested cgroup controller `cpu` is not available: OCI runtime error")]
+    [InlineData("Error: crun: controller pids is not available")]
+    [InlineData("crun: open /sys/fs/cgroup/user.slice/x/memory.max: No such file or directory: OCI runtime attempted to invoke")]
+    public void Diagnose_names_the_missing_cgroup_controllers_with_both_options_for_the_owner(string output)
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose(output));
+        Assert.Contains("no delegated controllers", d);
+        Assert.Contains("podman machine set --rootful", d);
+        Assert.Contains("SEPARATE storage", d);
+        Assert.Contains("rebuilt", d);
+        Assert.Contains("Delegate=cpu cpuset io memory pids", d);
+        Assert.DoesNotContain("not recognised", d);
+    }
+
+    [Fact]
+    public async Task A_probe_failure_prints_the_engines_message_for_that_user_and_explains_a_root_failure()
+    {
+        _probe = u => u == "0:0"
+            ? [new("write and chmod inside the sandbox", false, TimeSpan.FromSeconds(1), "chmod: changing permissions of 'w.txt': Operation not permitted")]
+            : [new("write", true, TimeSpan.FromSeconds(1), "")];
+        _engine = Healthy;
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(0, exit);
+        Assert.Contains("step failed as user 0:0: write and chmod inside the sandbox", o);
+        Assert.Contains("engine said: operation not permitted", o);
+        Assert.DoesNotContain("w.txt", o);
+        Assert.Contains("--cap-drop ALL", o);
+    }
+
+    [Fact]
+    public async Task Setup_reports_unavailable_cgroup_limits_before_the_sandbox_test()
+    {
+        _engine = c => c.Contains(" run ") && c.Contains("--memory") ? Bad("Error: crun: the requested cgroup controller `memory` is not available") : Healthy(c);
+        var (exit, o) = await Section(Wired(), "", "--yes");
+        Assert.Equal(1, exit);
+        Assert.Contains("cannot apply the sandbox's resource limits", o);
+        Assert.Contains("podman machine set --rootful", o);
+        Assert.Contains("Delegate=cpu cpuset io memory pids", o);
+        Assert.DoesNotContain("testing the sandbox", o);
+    }
+
+    [Fact]
+    public async Task A_probe_failure_never_prints_free_text_from_the_engine()
+    {
+        const string secret = "Authorization: Bearer abc123SECRET token=ghp_XYZ user=jdoe path=\"C:\\Users\\Jane Doe\\my project\\x\" /home/jdoe/my project";
+        _probe = u => u == "0:0"
+            ? [new("write and chmod inside the sandbox", false, TimeSpan.FromSeconds(1), secret)]
+            : [new("write", true, TimeSpan.FromSeconds(1), "")];
+        _engine = Healthy;
+        var (_, o) = await Section(Wired(), "", "--yes");
+        Assert.Contains("engine said: engine error (details not shown)", o);
+        foreach (var leak in new[] { "abc123SECRET", "ghp_XYZ", "jdoe", "Jane Doe", "my project", "Bearer" }) Assert.DoesNotContain(leak, o);
+    }
+
+    [Fact]
+    public void A_tls_failure_pulling_a_base_image_after_a_successful_RUN_gets_base_image_advice()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("STEP 3/9: RUN apt-get update\n--> ok\nSTEP 4/9: FROM docker.io/library/node:22\nTrying to pull docker.io/library/node:22...\nError: initializing source: tls: failed to verify certificate: x509: certificate signed by unknown authority"));
+        Assert.Contains("podman machine ssh", d);
+        Assert.DoesNotContain("build the image with", d);
+        var run = string.Join(' ', SandboxSetup.Diagnose("STEP 4/9: FROM docker.io/library/node:22\nSTEP 5/9: RUN git clone x\nfatal: unable to access: server certificate verification failed"));
+        Assert.DoesNotContain("podman machine ssh", run);
+    }
+
+    [Fact]
+    public void A_multi_stage_build_header_with_a_stage_prefix_still_names_the_failing_stage()
+    {
+        var pull = string.Join(' ', SandboxSetup.Diagnose("[1/2] STEP 3/9: RUN apt-get update\n[2/2] STEP 1/4: FROM docker.io/library/node:22\nTrying to pull docker.io/library/node:22...\nError: initializing source: tls: failed to verify certificate: x509: certificate signed by unknown authority"));
+        Assert.Contains("podman machine ssh", pull);
+        var run = string.Join(' ', SandboxSetup.Diagnose("[1/2] STEP 1/4: FROM docker.io/library/node:22\nTrying to pull docker.io/library/node:22...\n[2/2] STEP 2/4: RUN git clone x\nfatal: unable to access: server certificate verification failed"));
+        Assert.DoesNotContain("podman machine ssh", run);
+    }
+
+    [Fact]
+    public void A_certificate_failure_during_machine_init_gets_host_side_advice_not_machine_ssh()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("Error: x509: certificate signed by unknown authority", null, engineStage: true, machineInit: true));
+        Assert.DoesNotContain("podman machine ssh, then", d);
+        Assert.Contains("operating system trust store", d);
+        Assert.Contains("certs.d", d);
+    }
+
+    [Fact]
+    public void Certificate_failures_of_the_engine_itself_keep_the_machine_trust_advice()
+    {
+        var init = string.Join(' ', SandboxSetup.Diagnose("Error: x509: certificate signed by unknown authority", null, engineStage: true));
+        Assert.Contains("podman machine ssh", init);
+        Assert.DoesNotContain("build the image with", init);
+        var pull = string.Join(' ', SandboxSetup.Diagnose("STEP 1/9: FROM docker.io/library/node\nTrying to pull docker.io/library/node...\nError: initializing source: tls: failed to verify certificate: x509: certificate signed by unknown authority"));
+        Assert.Contains("podman machine ssh", pull);
+        Assert.DoesNotContain("build the image with", pull);
+    }
+
+    [Fact]
+    public void Certificate_failures_inside_a_RUN_step_point_at_the_certs_folder()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("STEP 4/9: RUN npm ci\nnpm ERR! code SELF_SIGNED_CERT_IN_CHAIN"));
+        Assert.Contains("docker/runner/certs", d);
+        Assert.DoesNotContain("podman machine ssh", d);
+    }
+
+    [Fact]
     public async Task A_failure_prints_each_label_once()
     {
         _engine = c => c.StartsWith("podman image inspect") ? Bad("none") : c.Contains("build") ? Bad("x509: certificate signed by unknown authority") : Healthy(c);
@@ -331,7 +480,8 @@ public class SandboxSetupTests : SetupTestBase
         Assert.DoesNotContain("fix: cause:", o);
         Assert.DoesNotContain("fix: fix:", o);
         Assert.Contains("  cause: a certificate error", o);
-        Assert.Contains("  fix: add your company's root certificate", o);
+        Assert.Contains("  fix: build the image with your company's root certificate", o);
+        Assert.DoesNotContain("podman machine ssh", o);
     }
 
     [Fact]

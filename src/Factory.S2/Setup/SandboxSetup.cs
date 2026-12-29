@@ -123,7 +123,7 @@ public static class SandboxSetup
                     return Stop("no podman machine and none was created", "run: podman machine init   then: podman machine start   then this setup again");
                 o.WriteLine("      creating the machine (podman machine init)");
                 var init = await Engine(["machine", "init"], TimeSpan.FromMinutes(30), Stream());
-                if (!init.Succeeded) return Fail("podman machine init failed", sw.Elapsed, Diagnose(init.Output).ToArray());
+                if (!init.Succeeded) return Fail("podman machine init failed", sw.Elapsed, Diagnose(init.Output, null, engineStage: true, machineInit: true).ToArray());
             }
             else if (!confirm("The podman machine is not running. Start it now (podman machine start)?", true))
                 return Stop("the podman machine was not started", "run: podman machine start   then this setup again");
@@ -131,7 +131,7 @@ public static class SandboxSetup
             var start = await Engine(["machine", "start"], TimeSpan.FromMinutes(10), Stream());
             // podman says so when it is already started; the info call below is what decides.
             info = await Engine(["info", "--format", Info()], TimeSpan.FromSeconds(60));
-            if (!info.Succeeded) return Fail("the podman machine did not start", sw.Elapsed, Diagnose(start.Output).ToArray());
+            if (!info.Succeeded) return Fail("the podman machine did not start", sw.Elapsed, Diagnose(start.Output, null, engineStage: true).ToArray());
         }
         Ok($"{engine} is running", sw.Elapsed);
 
@@ -168,10 +168,12 @@ public static class SandboxSetup
 
         // 3. the engine's own limits (Windows: the VM's memory)
         sw.Restart();
+        string? limits = null;
         var problem = await SandboxPreflight.ProblemAsync(["docker"], false, ctx.IsWindows, _ => true, engine,
-            async (args, c) => { var r = await env.Run(engine, args, Environment.CurrentDirectory, TimeSpan.FromSeconds(60), null, c); return (r.TimedOut ? 124 : r.ExitCode, r.Output); }, image, ct);
+            async (args, c) => { var r = await env.Run(engine, args, Environment.CurrentDirectory, TimeSpan.FromSeconds(60), null, c); return (r.TimedOut ? 124 : r.ExitCode, r.Output); }, image, ct, limitsStatus: v => limits = v);
         if (problem is not null) return Fail(problem.What, sw.Elapsed, [.. problem.Fixes]);
         Ok("the engine has the image and the memory the sandbox asks for", sw.Elapsed);
+        if (limits is not null) o.WriteLine(limits.StartsWith("cgroup limits verified") ? $"ok    {limits}" : $"WARN  {limits}. This does not stop setup.");
 
         // The npm check runs once, after a user is chosen, and only ever warns: a company can block the public registry and use a private feed.
         async Task NpmCheck(string? user)
@@ -204,19 +206,48 @@ public static class SandboxSetup
             }
             var failed = last.First(s => !s.Ok);
             o.WriteLine($"      step failed as user {user ?? "default"}: {failed.Name}");
+            o.WriteLine($"      engine said: {ErrorDetail(failed.Output)}");
+            if (user == "0:0" && Regex.IsMatch(failed.Output, @"permission denied|operation not permitted|cannot access", RegexOptions.IgnoreCase))
+                o.WriteLine("      expected for 0:0: the sandbox drops all capabilities (--cap-drop ALL), including the ones root needs to chmod or enter a folder it does not own; the next user is tried");
         }
         var bad = last!.First(s => !s.Ok);
         return Fail($"the sandbox test failed at: {bad.Name}", bad.Took, Diagnose(bad.Output, bad.Name).ToArray());
     }
 
+    /// Why a candidate user failed, as fixed text only: a known phrase found in the engine's output, else "details not shown". The output itself is
+    /// never repeated (it can hold tokens, user names or paths), and there is no verbose path.
+    internal static string ErrorDetail(string output) => SandboxPreflight.KnownPhrase(output) ?? "engine error (details not shown)";
+
     /// The likely cause and the fix, from the engine's output. Only fixed text comes back: nothing from the output is repeated.
     /// Only the tail of the output is judged (a normal build log is full of "openssl" and "ca-certificates"), and only real error phrases count.
-    public static IReadOnlyList<string> Diagnose(string output, string? step = null)
+    public static IReadOnlyList<string> Diagnose(string output, string? step = null, bool engineStage = false, bool machineInit = false)
     {
         var tail = string.Join("\n", output.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).TakeLast(30)).ToLowerInvariant();
-        if (Regex.IsMatch(tail, @"x509:|certificate verify failed|unable to get local issuer certificate|unable to verify the first certificate|self.signed certificate|self_signed_cert_in_chain|cert_untrusted|unknown authority|ssl certificate problem|tls: failed to verify|tls: bad certificate"))
-            return ["cause: a certificate error. This is usually a company proxy that re-signs TLS traffic, so the machine does not trust the certificate it sees",
-                "fix: add your company's root certificate to the podman machine (podman machine ssh, then update the CA store), or ask IT how the proxy is meant to be trusted"];
+        // crun: the limits cannot apply (rootless podman, no delegated cgroup controllers). Checked first: its text also mentions "no such file".
+        if (SandboxPreflight.IsCgroupLimitError(tail))
+            return [$"cause: {SandboxPreflight.CgroupCause}", .. SandboxPreflight.CgroupFixes.Select(f => "fix: " + f)];
+        const string CertFix = "fix: build the image with your company's root certificate: put it in docker/runner/certs and see docs/sandbox.md, \"Behind a corporate proxy\". Adding it to the podman machine does not help a RUN step in a container build, because the build does not read the machine's trust store";
+        const string EngineCertFix = "fix: add your company's root certificate to the podman machine (podman machine ssh, then update the CA store), or ask IT how the proxy is meant to be trusted. This is the engine's own download (machine image or base image), which uses the machine's trust, not the docker/runner/certs folder";
+        const string InitCertFix = "fix: the podman machine does not exist yet, so the machine image was downloaded by this computer, which uses the host's trust: install your company's root certificate in the operating system trust store (Windows: Trusted Root Certification Authorities), or point podman at it with a host CA config (a .crt in %USERPROFILE%\\.config\\containers\\certs.d\\<registry>), or ask IT how the proxy is meant to be trusted. podman machine ssh will not work until the machine exists";
+        // Where the failure happened: the engine itself (machine init/start, or pulling a base image) or a RUN step inside the build.
+        // The failing stage is the one named by the LAST FROM/RUN header before the error: a RUN that succeeded earlier does not make a later FROM pull a RUN failure.
+        var header = new Regex(@"^(?:\[\d+/\d+\]\s*)?(?:step \d+/\d+\s*:\s*|#\d+ \[[^\]]*\]\s*)?(from|run)\b");
+        string? lastStage = null;
+        foreach (var line in tail.Split('\n'))
+            if (header.Match(line) is { Success: true } hm) lastStage = hm.Groups[1].Value;
+        // BuildKit stages report in parallel, so the last header can belong to another stage: its own failed-step summary
+        // (`> [stage n/m] RUN ...` under the dashes, or `failed to solve: process "..." did not complete`) names the step that failed, and wins.
+        var failedStep = Regex.Match(tail, @"^>\s*\[[^\]]*\]\s*(from|run)\b", RegexOptions.Multiline);
+        if (failedStep.Success) lastStage = failedStep.Groups[1].Value;
+        else if (Regex.IsMatch(tail, @"failed to solve: process ""[^""]*"" did not complete")) lastStage = "run";
+        var inRunStep = lastStage == "run";
+        var engineSide = engineStage || lastStage == "from" || (!inRunStep && Regex.IsMatch(tail, @"pulling|trying to pull|getting image source|copying blob|manifest|registry|load metadata"));
+        if (Regex.IsMatch(tail, @"server certificate verification failed|certificate verification failed") && !engineSide)
+            return ["cause: git inside the build does not trust the certificate it was given. This is usually a company proxy that re-signs TLS traffic", CertFix];
+        if (Regex.IsMatch(tail, @"x509:|certificate verify failed|certificate verification failed|unable to get local issuer certificate|unable to verify the first certificate|self.signed certificate|self_signed_cert_in_chain|cert_untrusted|unknown authority|ssl certificate problem|tls: failed to verify|tls: bad certificate"))
+            return ["cause: a certificate error. This is usually a company proxy that re-signs TLS traffic, so the machine does not trust the certificate it sees", machineInit ? InitCertFix : engineSide ? EngineCertFix : CertFix];
+        if (Regex.IsMatch(tail, @"was not found in any of the following sources"))
+            return ["cause: gradle could not find a dependency in any repository. Behind a company proxy this is often a hidden TLS error (gradle reports the failed download as a missing artifact), not a missing package", CertFix];
         if (Regex.IsMatch(tail, @"no space left on device|disk quota exceeded|enospc"))
             return ["cause: the podman machine's disk is full",
                 "fix: podman system prune --all   (removes unused images). A WSL machine's disk grows inside the Windows drive, so also check the free space on C:. On a Hyper-V machine only: podman machine set --disk-size 120"];

@@ -43,7 +43,8 @@ try
         catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
         if (await SandboxPreflight.ProblemAsync(sandboxNames, localFallbackOk: cmd == "run" && sandboxNames.Contains("local"), OperatingSystem.IsWindows(),
                 n => ExecutableLookup.FindOnProcessPath(n) is not null, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
-                ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None) is { } sandboxProblem)
+                ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None,
+                limitsStatus: v => { if (SandboxPreflight.IsLimitsWarning(v)) Console.Error.WriteLine("warning: " + v); }) is { } sandboxProblem)
         {
             Console.Error.WriteLine(sandboxProblem);
             return 2;

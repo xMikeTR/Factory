@@ -52,6 +52,82 @@ public class SandboxPreflightTests
         SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, engine, run, "factory-s2-runner:latest", CancellationToken.None);
 
     [Fact]
+    public async Task Windows_reports_cgroup_limits_that_cannot_apply_using_the_sandboxs_own_flags()
+    {
+        var asked = new List<string>();
+        SandboxPreflight.EngineRun run = (args, _) =>
+        {
+            asked.Add(string.Join(' ', args));
+            return Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (126, "crun: the requested cgroup controller `pids` is not available") : (0, ""));
+        };
+        var p = await OnWindows(run);
+        Assert.Contains("cannot apply the sandbox's resource limits", p!.What);
+        Assert.Contains("podman machine stop, then podman machine set --rootful, then podman machine start", p.ToString());
+        Assert.Contains("Delegate=cpu cpuset io memory pids", p.ToString());
+        var probe = asked.Single(a => a.StartsWith("run "));
+        Assert.Contains("--memory 4g", probe);
+        Assert.Contains("--cpus 2", probe);
+        Assert.Contains("--pids-limit 1024", probe);
+        Assert.Contains("--cap-drop ALL", probe);
+        Assert.Contains("--network none", probe);
+        Assert.Contains("--entrypoint sh", probe);
+    }
+
+    [Fact]
+    public async Task An_unrelated_failure_of_the_limit_probe_does_not_stop_a_run()
+    {
+        SandboxPreflight.EngineRun run = (args, _) => Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (125, "something else") : (0, ""));
+        Assert.Null(await OnWindows(run));
+    }
+
+    private static async Task<string?> Status(int exit, string output)
+    {
+        string? status = null;
+        SandboxPreflight.EngineRun run = (args, _) => Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (exit, output) : (0, ""));
+        Assert.Null(await SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, "podman", run, "img", CancellationToken.None, s => status = s));
+        return status;
+    }
+
+    [Fact]
+    public async Task Limits_are_called_verified_only_when_the_container_reads_back_the_requested_values()
+    {
+        Assert.Equal("cgroup limits verified", await Status(0, "mem=4294967296\ncpu=200000 100000\npids=1024\n"));
+    }
+
+    [Fact]
+    public async Task A_probe_that_started_but_shows_a_dropped_or_different_limit_is_not_verified()
+    {
+        foreach (var o in new[] { "mem=max\ncpu=200000 100000\npids=1024", "mem=4294967296\ncpu=max 100000\npids=1024", "mem=4294967296\ncpu=200000 100000\npids=max", "", "mem=4294967296\ncpu=100000 100000\npids=1024" })
+            Assert.StartsWith("cgroup limits not verified (inconclusive:", await Status(0, o));
+    }
+
+    [Fact]
+    public async Task An_engine_warning_that_a_limit_is_unsupported_is_not_verified_even_with_exit_zero()
+    {
+        var s = await Status(0, "WARN[0000] Your kernel does not support memory limit capabilities or the cgroup is not mounted. Limitation discarded.\nmem=4294967296\ncpu=200000 100000\npids=1024");
+        Assert.StartsWith("cgroup limits not verified (inconclusive:", s);
+    }
+
+    [Fact]
+    public async Task An_inconclusive_limit_probe_says_not_verified_with_a_safe_reason_and_does_not_block()
+    {
+        string? status = null;
+        SandboxPreflight.EngineRun run = (args, _) => Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (125, "Error: token=ghp_SECRET C:\\Users\\jdoe") : (0, ""));
+        Assert.Null(await SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, "podman", run, "img", CancellationToken.None, s => status = s));
+        Assert.StartsWith("cgroup limits not verified (inconclusive:", status);
+        Assert.DoesNotContain("ghp_SECRET", status);
+        Assert.DoesNotContain("jdoe", status);
+    }
+
+    [Fact]
+    public async Task A_skipped_limit_probe_says_not_verified()
+    {
+        string? status = null;
+        Assert.Null(await SandboxPreflight.ProblemAsync(Docker, false, false, _ => true, "podman", Engine(), "img", CancellationToken.None, s => status = s));
+        Assert.StartsWith("cgroup limits not verified (skipped", status);
+    }
+
+    [Fact]
     public async Task Windows_with_a_stopped_machine_says_to_start_it()
     {
         var p = await OnWindows(Engine(info: 125));
@@ -87,7 +163,7 @@ public class SandboxPreflightTests
     {
         var asked = new List<string>();
         Assert.Null(await OnWindows(Engine(asked: asked)));
-        Assert.Equal(2, asked.Count);
+        Assert.Equal(3, asked.Count); // info, image inspect, and the limit probe
     }
 
     [Fact]

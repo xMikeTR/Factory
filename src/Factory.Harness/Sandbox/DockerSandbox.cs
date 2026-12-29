@@ -249,13 +249,20 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         return args;
     }
 
+    /// The resource limits and privilege drops every sandbox container gets. SandboxPreflight runs a trivial container with exactly these,
+    /// so a machine whose cgroups cannot apply them is found before a run, not inside it.
+    public static string[] ResourceLimitArgs(DockerSandboxOptions o) =>
+    [
+        "--memory", o.Memory, "--cpus", o.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "--pids-limit", o.Pids.ToString(), "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+    ];
+
     /// Limits, user and mounts shared by the team container and the restore containers.
     /// The shared NuGet cache is read-write only in a restore container (packages come from nuget.org, hash-checked). The team
     /// container runs agent code, so it gets the cache read-only: nothing an agent does can plant a file a later run trusts.
     private static string[] LimitArgs(DockerSandboxOptions o, string user, string worktree, string? nugetDir, bool readOnlyCache = false) =>
     [
-        "--memory", o.Memory, "--cpus", o.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        "--pids-limit", o.Pids.ToString(), "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+        .. ResourceLimitArgs(o),
         .. ContainerUsers.Args(user), "--tmpfs", "/tmp:exec,mode=1777",
         "-v", $"{worktree}:{o.PathMap.ToSandbox(worktree, worktree)}", .. (nugetDir is null ? [] : new[] { "-v", $"{nugetDir}:/nuget{(readOnlyCache ? ":ro" : "")}" }), "-w", o.PathMap.ToSandbox(worktree, worktree),
     ];

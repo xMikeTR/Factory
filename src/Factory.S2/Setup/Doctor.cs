@@ -123,7 +123,8 @@ public static class Doctor
             var names = FallbackSandboxFactory.Parse(Get("FACTORY_SANDBOX") is { Length: > 0 } s ? s : null);
             var engine = Get("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } e ? e : "podman";
             if (await SandboxPreflight.ProblemAsync(names, localFallbackOk: false, ctx.IsWindows, ctx.OnPath, engine, ctx.Engine(engine),
-                    ContainerEngine.Image(Get), ct) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
+                    ContainerEngine.Image(Get), ct,
+                    limitsStatus: v => { if (SandboxPreflight.IsLimitsWarning(v)) o.WriteLine($"WARNING  {v}"); }) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
             else if (await SandboxPreflight.StaleImageProblemAsync(names, engine, ctx.Engine(engine), ContainerEngine.Image(Get), ct) is { } stale)
                 Note(UiOnly(stale));
             else if (names.Contains("docker") && ctx.BrowserProbe is { } browser && await browser(engine, ContainerEngine.Image(Get), ct) is { } noBrowser)
