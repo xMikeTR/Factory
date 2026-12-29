@@ -79,6 +79,34 @@ public class SandboxPreflightTests
     }
 
     [Fact]
+    public async Task Limits_are_called_verified_only_after_a_probe_that_succeeded()
+    {
+        string? status = null;
+        var p = await SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, "podman", Engine(), "img", CancellationToken.None, s => status = s);
+        Assert.Null(p);
+        Assert.Equal("cgroup limits verified", status);
+    }
+
+    [Fact]
+    public async Task An_inconclusive_limit_probe_says_not_verified_with_a_safe_reason_and_does_not_block()
+    {
+        string? status = null;
+        SandboxPreflight.EngineRun run = (args, _) => Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (125, "Error: token=ghp_SECRET C:\\Users\\jdoe") : (0, ""));
+        Assert.Null(await SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, "podman", run, "img", CancellationToken.None, s => status = s));
+        Assert.StartsWith("cgroup limits not verified (inconclusive:", status);
+        Assert.DoesNotContain("ghp_SECRET", status);
+        Assert.DoesNotContain("jdoe", status);
+    }
+
+    [Fact]
+    public async Task A_skipped_limit_probe_says_not_verified()
+    {
+        string? status = null;
+        Assert.Null(await SandboxPreflight.ProblemAsync(Docker, false, false, _ => true, "podman", Engine(), "img", CancellationToken.None, s => status = s));
+        Assert.StartsWith("cgroup limits not verified (skipped", status);
+    }
+
+    [Fact]
     public async Task Windows_with_a_stopped_machine_says_to_start_it()
     {
         var p = await OnWindows(Engine(info: 125));

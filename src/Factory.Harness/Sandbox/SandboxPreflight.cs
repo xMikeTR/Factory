@@ -38,15 +38,40 @@ public static class SandboxPreflight
         "option (b), you choose: inside the machine (podman machine ssh) delegate the controllers: a drop-in for user@.service with Delegate=cpu cpuset io memory pids (systemctl edit user@.service), then restart the machine. See docs/sandbox.md, cgroup limits on rootless podman",
     ];
 
+    /// A reason that can be printed: only fixed text, chosen by a known phrase in the engine's output. Nothing of the output itself is repeated,
+    /// because it can hold tokens, user names or paths. null when no known phrase is there.
+    public static string? KnownPhrase(string output)
+    {
+        foreach (var (pattern, text) in KnownPhrases)
+            if (System.Text.RegularExpressions.Regex.IsMatch(output, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return text;
+        return null;
+    }
+
+    private static readonly (string Pattern, string Text)[] KnownPhrases =
+    [
+        (CgroupLimitPattern, "cgroup controller not available"),
+        (@"permission denied", "permission denied"),
+        (@"operation not permitted", "operation not permitted"),
+        (@"read-only file system", "read-only file system"),
+        (@"no space left on device", "no space left on device"),
+        (@"certificate verification failed|certificate verify failed", "certificate verification failed"),
+    ];
+
+    public static string SafeReason(string output) => KnownPhrase(output) ?? "unknown engine error, details not shown";
+
     public const long SandboxMemoryBytes = 4L * 1024 * 1024 * 1024;
 
     /// The same checks as Problem, then on native Windows what only the engine can tell: the podman machine (a VM) is running, the runner image is in it,
     /// and the VM has the memory the sandbox asks for. Each answer is a fix to paste. Nothing from the engine's own output is repeated (it can hold paths or names).
     public static async Task<SandboxProblem?> ProblemAsync(IReadOnlyList<string> sandboxes, bool localFallbackOk, bool isWindows, Func<string, bool> onPath,
-        string engine, EngineRun run, string image, CancellationToken ct)
+        string engine, EngineRun run, string image, CancellationToken ct, Action<string>? limitsStatus = null)
     {
         if (Problem(sandboxes, localFallbackOk, isWindows, onPath, engine) is { } basic) return basic;
-        if (!isWindows || !sandboxes.Contains("docker") || localFallbackOk) return null;
+        if (!isWindows || !sandboxes.Contains("docker") || localFallbackOk)
+        {
+            limitsStatus?.Invoke("cgroup limits not verified (skipped: the probe runs only for the docker sandbox on native Windows)");
+            return null;
+        }
 
         var podman = engine == "podman";
         var (exit, memText) = await run(podman ? ["info", "--format", "{{.Host.MemTotal}}"] : ["info", "--format", "{{.MemTotal}}"], ct);
@@ -72,6 +97,8 @@ public static class SandboxPreflight
         var (limitExit, limitOut) = await run(["run", "--rm", .. limits, image, "true"], ct);
         if (limitExit != 0 && IsCgroupLimitError(limitOut))
             return new($"the {engine} machine cannot apply the sandbox's resource limits: {CgroupCause}", CgroupFixes);
+        // Only a probe that ran and succeeded proves the limits; any other failure is inconclusive and never stops a run.
+        limitsStatus?.Invoke(limitExit == 0 ? "cgroup limits verified" : $"cgroup limits not verified (inconclusive: {SafeReason(limitOut)})");
         return null;
     }
 

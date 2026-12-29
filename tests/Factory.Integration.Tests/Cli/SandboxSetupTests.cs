@@ -366,7 +366,8 @@ public class SandboxSetupTests : SetupTestBase
         var (exit, o) = await Section(Wired(), "", "--yes");
         Assert.Equal(0, exit);
         Assert.Contains("step failed as user 0:0: write and chmod inside the sandbox", o);
-        Assert.Contains("engine said: chmod: changing permissions of 'w.txt': Operation not permitted", o);
+        Assert.Contains("engine said: operation not permitted", o);
+        Assert.DoesNotContain("w.txt", o);
         Assert.Contains("--cap-drop ALL", o);
     }
 
@@ -380,6 +381,38 @@ public class SandboxSetupTests : SetupTestBase
         Assert.Contains("podman machine set --rootful", o);
         Assert.Contains("Delegate=cpu cpuset io memory pids", o);
         Assert.DoesNotContain("testing the sandbox", o);
+    }
+
+    [Fact]
+    public async Task A_probe_failure_never_prints_free_text_from_the_engine()
+    {
+        const string secret = "Authorization: Bearer abc123SECRET token=ghp_XYZ user=jdoe path=\"C:\\Users\\Jane Doe\\my project\\x\" /home/jdoe/my project";
+        _probe = u => u == "0:0"
+            ? [new("write and chmod inside the sandbox", false, TimeSpan.FromSeconds(1), secret)]
+            : [new("write", true, TimeSpan.FromSeconds(1), "")];
+        _engine = Healthy;
+        var (_, o) = await Section(Wired(), "", "--yes");
+        Assert.Contains("engine said: engine error (details not shown)", o);
+        foreach (var leak in new[] { "abc123SECRET", "ghp_XYZ", "jdoe", "Jane Doe", "my project", "Bearer" }) Assert.DoesNotContain(leak, o);
+    }
+
+    [Fact]
+    public void Certificate_failures_of_the_engine_itself_keep_the_machine_trust_advice()
+    {
+        var init = string.Join(' ', SandboxSetup.Diagnose("Error: x509: certificate signed by unknown authority", null, engineStage: true));
+        Assert.Contains("podman machine ssh", init);
+        Assert.DoesNotContain("build the image with", init);
+        var pull = string.Join(' ', SandboxSetup.Diagnose("STEP 1/9: FROM docker.io/library/node\nTrying to pull docker.io/library/node...\nError: initializing source: tls: failed to verify certificate: x509: certificate signed by unknown authority"));
+        Assert.Contains("podman machine ssh", pull);
+        Assert.DoesNotContain("build the image with", pull);
+    }
+
+    [Fact]
+    public void Certificate_failures_inside_a_RUN_step_point_at_the_certs_folder()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("STEP 4/9: RUN npm ci\nnpm ERR! code SELF_SIGNED_CERT_IN_CHAIN"));
+        Assert.Contains("docker/runner/certs", d);
+        Assert.DoesNotContain("podman machine ssh", d);
     }
 
     [Fact]
