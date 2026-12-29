@@ -43,6 +43,8 @@ public sealed record SandboxSetupEnv
             foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 var rel = Path.GetRelativePath(dir, f).Replace('\\', '/');
+                // docker/runner/.dockerignore lets only certs/*.crt into the image, so only those count as inputs.
+                if (rel.StartsWith("certs/", StringComparison.Ordinal) && !rel.EndsWith(".crt", StringComparison.Ordinal)) continue;
                 if (rel.Split('/').Any(p => p is "node_modules" or "__pycache__" or ".venv" or ".git" or "bin" or "obj" or ".pytest_cache")) continue;
                 var bytes = File.ReadAllBytes(f).Where(b => b != (byte)'\r').ToArray();
                 var head = Encoding.UTF8.GetBytes(rel + "\0");

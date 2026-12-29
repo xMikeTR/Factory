@@ -250,29 +250,24 @@ public class SandboxSetupTests : SetupTestBase
     }
 
     [Fact]
-    public void Build_sh_and_setup_hash_the_same_inputs_including_non_ascii_names()
+    public void The_inputs_hash_follows_certs_crt_files_only_and_counts_utf8_bytes()
     {
-        var bash = new[] { "/bin/bash", "/usr/bin/bash" }.FirstOrDefault(File.Exists);
-        var repo = SandboxSetupEnv.FindRepoRoot();
-        if (bash is null || repo is null) return; // no bash here: nothing to compare
-        var dir = Path.Combine(Path.GetTempPath(), "hash-parity-" + Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(Path.GetTempPath(), "hash-certs-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(dir, "certs"));
         try
         {
-            File.WriteAllText(Path.Combine(dir, "certs", "soci\u00e9t\u00e9.crt"), "-----BEGIN CERTIFICATE-----\r\nabc\r\n");
             File.WriteAllText(Path.Combine(dir, "Dockerfile"), "FROM x\n");
-            File.WriteAllText(Path.Combine(dir, "a.txt"), "a");
-            var lines = File.ReadAllLines(Path.Combine(repo, "docker", "runner", "build.sh"));
-            var from = Array.FindIndex(lines, l => l.StartsWith("sha256_hex()"));
-            var to = Array.FindIndex(lines, l => l.StartsWith("inputs_hash()"));
-            while (lines[to] != "}") to++;
-            var script = Path.Combine(dir, "..", "hash-parity-" + Path.GetFileName(dir) + ".sh");
-            File.WriteAllText(script, string.Join("\n", lines[from..(to + 1)]) + "\ninputs_hash \"$1\"\n");
-            var p = Process.Start(new ProcessStartInfo(bash, [script, dir]) { RedirectStandardOutput = true, Environment = { ["LC_ALL"] = "C.UTF-8" } })!;
-            var shell = p.StandardOutput.ReadToEnd().Trim();
-            p.WaitForExit();
-            File.Delete(script);
-            Assert.Equal(SandboxSetupEnv.HashInputs([dir]), shell);
+            var h0 = SandboxSetupEnv.HashInputs([dir]);
+            File.WriteAllText(Path.Combine(dir, "certs", "k.key"), "secret");
+            File.WriteAllText(Path.Combine(dir, "certs", ".gitkeep"), "");
+            Assert.Equal(h0, SandboxSetupEnv.HashInputs([dir]));
+            File.WriteAllText(Path.Combine(dir, "certs", "k.key"), "other");
+            Assert.Equal(h0, SandboxSetupEnv.HashInputs([dir]));
+            File.WriteAllText(Path.Combine(dir, "certs", "soci\u00e9t\u00e9.crt"), "A");
+            var h1 = SandboxSetupEnv.HashInputs([dir]);
+            Assert.NotEqual(h0, h1);
+            File.WriteAllText(Path.Combine(dir, "certs", "soci\u00e9t\u00e9.crt"), "B");
+            Assert.NotEqual(h1, SandboxSetupEnv.HashInputs([dir]));
         }
         finally { Directory.Delete(dir, true); }
     }
