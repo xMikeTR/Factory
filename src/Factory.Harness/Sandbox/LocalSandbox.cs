@@ -73,7 +73,9 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
     private static bool HasCredentials(string value)
     {
         if (Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0) return true;
-        var authority = value[(value.IndexOf("://", StringComparison.Ordinal) is var i and >= 0 ? i + 3 : 0)..];
+        // The authority starts after "scheme://", or after a leading "//" (scheme-relative), else at the start.
+        var i = value.IndexOf("://", StringComparison.Ordinal);
+        var authority = i >= 0 ? value[(i + 3)..] : value.TrimStart('/');
         var end = authority.IndexOfAny(['/', '?', '#']);
         return (end >= 0 ? authority[..end] : authority).Contains('@');
     }

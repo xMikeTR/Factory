@@ -94,6 +94,26 @@ public class LocalSandboxEnvTests
         Assert.True(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(2), "/no/such/dir/bash"));
         Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(5), "bash"));
         Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(267), "bash"));
+        Assert.False(ProcessRunner.IsShellNotFound(new System.ComponentModel.Win32Exception(2), "bash", "/no/such/workdir"));
+    }
+
+    [Fact]
+    public async Task A_missing_working_directory_keeps_its_own_error_not_the_Git_Bash_hint()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "factory-no-such-dir-" + Guid.NewGuid().ToString("N"));
+        var e = await Record.ExceptionAsync(() => ProcessRunner.ShellAsync("true", missing, TimeSpan.FromSeconds(10)));
+        Assert.NotNull(e);
+        Assert.DoesNotContain("Git for Windows", e!.Message);
+    }
+
+    [Theory]
+    [InlineData("//u:pw@proxy:8080")]
+    [InlineData("u:pw@proxy:8080")]
+    [InlineData("http://u:pw@proxy:8080")]
+    public void Every_form_of_a_proxy_with_credentials_is_dropped(string value)
+    {
+        var env = LocalSandbox.ScrubbedEnv(new Dictionary<string, string>(), n => n == "HTTPS_PROXY" ? value : null, false);
+        Assert.False(env.ContainsKey("HTTPS_PROXY"));
     }
 
     [Fact]

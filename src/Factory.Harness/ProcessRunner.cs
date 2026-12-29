@@ -18,8 +18,10 @@ public static class ProcessRunner
     public static string Shell { get; set; } = Environment.GetEnvironmentVariable("FACTORY_SHELL") ?? "bash";
 
     /// Only "the shell is not there" earns the Git Bash hint; a bad working directory or access denied keeps its own error.
-    public static bool IsShellNotFound(System.ComponentModel.Win32Exception e, string shell) =>
-        e.NativeErrorCode is 2 or 3 && (!shell.Contains('/') && !shell.Contains('\\') || !File.Exists(shell));
+    /// On Unix a missing working directory is also ENOENT (2), so a directory that is not there rules the hint out.
+    public static bool IsShellNotFound(System.ComponentModel.Win32Exception e, string shell, string? workDir = null) =>
+        e.NativeErrorCode is 2 or 3 && (workDir is null || Directory.Exists(workDir))
+        && (!shell.Contains('/') && !shell.Contains('\\') || !File.Exists(shell));
 
     /// What the person sees when the shell itself cannot be started (on Windows: Git Bash is not installed or not on the PATH).
     public static string ShellMissingMessage(string shell) =>
@@ -68,7 +70,7 @@ public static class ProcessRunner
         }
         ct.ThrowIfCancellationRequested();
         try { proc.Start(); }
-        catch (System.ComponentModel.Win32Exception e) when (file == Shell && IsShellNotFound(e, file))
+        catch (System.ComponentModel.Win32Exception e) when (file == Shell && IsShellNotFound(e, file, workDir))
         {
             throw new InvalidOperationException(ShellMissingMessage(file), e);
         }
