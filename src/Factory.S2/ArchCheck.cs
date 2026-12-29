@@ -161,7 +161,8 @@ public static class ArchCheck
                 {
                     await using var sandbox = new LocalSandbox();
                     now.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.Import, Core.ToList(await TsImportEdges.ReadStrictAsync(sandbox, repoPath, ct))));
-                    if (checkout is not null)
+                    // A baseline with no TS/JS files has no import debt: skip its scan rather than let the strict read fail on an empty tree.
+                    if (checkout is not null && HasTsFiles(checkout.Path))
                         before.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.Import, Core.ToList(await TsImportEdges.ReadStrictAsync(sandbox, checkout.Path, ct))));
                 }
             }

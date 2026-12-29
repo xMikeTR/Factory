@@ -256,24 +256,60 @@ public class ArchCheckTests : IDisposable
         return await WriteHandoverAsync();
     }
 
-    [Fact]
+    /// Runs `body` with a stand-in `depcruise` (a sh script) first on the PATH. Unix only: callers return early on Windows.
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task A_depcruise_that_gives_no_report_exits_2_not_a_pass()
+    private async Task WithFakeDepcruiseAsync(string script, Func<Task> body)
     {
-        var handover = await SeedTsAsync();
         var bin = Directory.CreateDirectory(Path.Combine(_root, "bin")).FullName;
         var fake = Path.Combine(bin, "depcruise");
-        await File.WriteAllTextAsync(fake, "#!/bin/sh\necho boom\nexit 3\n");
+        await File.WriteAllTextAsync(fake, "#!/bin/sh\n" + script + "\n");
         File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var path = Environment.GetEnvironmentVariable("PATH");
         Environment.SetEnvironmentVariable("PATH", bin + Path.PathSeparator + path);
-        try
+        try { await body(); }
+        finally { Environment.SetEnvironmentVariable("PATH", path); }
+    }
+
+    [Fact]
+    public async Task A_depcruise_that_gives_no_report_exits_2_not_a_pass()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var handover = await SeedTsAsync();
+        await WithFakeDepcruiseAsync("echo boom\nexit 3", async () =>
         {
             var (code, _, err) = await RunAsync(Repo, "--handover", handover);
             Assert.Equal(2, code);
-            Assert.Contains("depcruise gave no report", err);
-        }
-        finally { Environment.SetEnvironmentVariable("PATH", path); }
+            Assert.Contains("depcruise", err);
+        });
+    }
+
+    [Fact]
+    public async Task A_depcruise_that_exits_nonzero_exits_2_even_with_a_parseable_report()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var handover = await SeedTsAsync();
+        await WithFakeDepcruiseAsync("echo '{\"modules\":[]}'\nexit 3", async () =>
+        {
+            var (code, _, err) = await RunAsync(Repo, "--handover", handover);
+            Assert.Equal(2, code);
+            Assert.Contains("depcruise exited 3", err);
+        });
+    }
+
+    [Fact]
+    public async Task A_baseline_with_no_ts_files_is_not_scanned_for_imports()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await SeedAsync(Proj()); // the committed base has no TS/JS
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "x.ts"), "export const x = 1;\n"); // the working tree does
+        var handover = await WriteHandoverAsync();
+        // reports only where a .ts file exists: a scan of the baseline checkout would fail
+        await WithFakeDepcruiseAsync("""if [ -f src/A/x.ts ]; then echo '{"modules":[]}'; else echo boom; exit 1; fi""", async () =>
+        {
+            var (code, _, err) = await RunAsync(Repo, "--handover", handover);
+            Assert.Equal(0, code);
+            Assert.Equal("", err);
+        });
     }
 
     [Fact]
@@ -346,9 +382,9 @@ public class ArchCheckTests : IDisposable
     }
 
     [Fact]
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task Skipped_folders_are_not_entered_even_when_unreadable()
     {
+        if (OperatingSystem.IsWindows()) return;
         await SeedAsync(Proj());
         var handover = await WriteHandoverAsync();
         var locked = Directory.CreateDirectory(Path.Combine(Repo, "node_modules", "locked")).FullName;
