@@ -142,4 +142,20 @@ public class NamespaceEdgesTests
         Assert.Single(NamespaceGate.JudgeAllowed(h, "Api", [], [Harness, CoreDll]).New);
         Assert.Empty(NamespaceGate.JudgeAllowed(h, "Ui", [], [Harness, CoreDll]).New);
     }
+
+    [Fact]
+    public void A_changed_non_code_file_under_a_project_folder_still_activates_the_assembly_use_check()
+    {
+        var root = Directory.CreateTempSubdirectory("touches-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "src/App"));
+            File.WriteAllText(Path.Combine(root, "src/App/App.csproj"), "<Project />");
+            Assert.True(NamespaceGate.Touches(["src/App/appsettings.json"], root));
+            Assert.True(NamespaceGate.Touches(["src/App/Program.cs"], root));
+            Assert.False(NamespaceGate.Touches(["docs/readme.md"], root));
+            Assert.False(NamespaceGate.Touches([], root));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

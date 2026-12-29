@@ -101,4 +101,35 @@ public class TouchedCleanTests
         Assert.Empty(model.Requests);
         Assert.Contains(h.Rows(LedgerKinds.Verify), e => e.Stage == "allow_list" && e.Outcome == "split_required");
     }
+
+    [Fact]
+    public async Task Debt_in_an_fsproj_the_task_edits_blocks_like_a_csproj()
+    {
+        const string fsproj = "src/Fares.Data/Fares.Data.fsproj";
+        var model = new ScriptedChatClient(
+            Say("Approach: add BookingStatus.cs"), Call("declare_done", new { summary = "tests" }), Say("done"),
+            Call("write_file", new { path = NewFile, content = "public enum BookingStatus { Draft }\n" }),
+            Call("write_file", new { path = fsproj, content = Refs(1).Replace("<ItemGroup>", "<!-- touched --><ItemGroup>") }), Call("declare_done", new { summary = "touched" }), Say("done"),
+            Call("write_file", new { path = fsproj, content = "<Project />\n" }), Call("declare_done", new { summary = "cleared" }), Say("done"));
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: Block, seedRepo: r => File.WriteAllText(Path.Combine(r, fsproj), Refs(1)));
+
+        var result = await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
+
+        Assert.Equal(TeamStatus.Passed, result.Status);
+        Assert.Contains(h.Rows(LedgerKinds.Verify), e => e.Stage == "allow_list" && e.Outcome == "blocked" && e.Payload!.Contains("existing_debt_in_touched_file"));
+    }
+
+    [Fact]
+    public async Task The_brief_does_not_ask_to_clear_debt_when_the_repos_allow_list_mode_is_off()
+    {
+        var policy = Block with { AllowList = new AllowListPolicy(QualityMode.Off, new Dictionary<string, QualityMode>()) };
+        var model = new ScriptedChatClient(
+            Say("Approach: add BookingStatus.cs"), Call("declare_done", new { summary = "tests" }), Say("done"),
+            Call("write_file", new { path = NewFile, content = "public enum BookingStatus { Draft }\n" }), Call("declare_done", new { summary = "added" }), Say("done"));
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: policy, seedRepo: r => SeedDebt(r, 2));
+
+        await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
+
+        Assert.DoesNotContain(model.Requests.SelectMany(r => r), m => m.Text.Contains("this task must clear them"));
+    }
 }

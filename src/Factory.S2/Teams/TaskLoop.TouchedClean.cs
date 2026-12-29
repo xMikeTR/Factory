@@ -36,7 +36,7 @@ internal sealed partial class TaskLoop
     {
         if (_plannedDebtRead) return;
         _plannedDebtRead = true;
-        if (Svc.Settings.QualityPolicy is not { Mode: not QualityMode.Off }) return;
+        if (Svc.Settings.QualityPolicy is not { } policy || (policy.AllowList?.ModeFor(Repo) ?? policy.Mode) == QualityMode.Off) return;
         var found = new List<DebtFinding<AllowViolation>>();
         var kindOf = QualityGate.FsOption(Repo);
         // A write glob must cover the project file itself: a project reference is judged by its exact file, so a glob over only the

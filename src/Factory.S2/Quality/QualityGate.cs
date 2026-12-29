@@ -116,7 +116,7 @@ public static class QualityGate
         GitWorkspace git, string worktree, string runId, Handover handover, string? repo, CancellationToken ct)
     {
         var projects = (await git.TaskPathsAsync(worktree, runId, ct))
-            .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(worktree, p))).ToList();
+            .Where(p => IsProjectFile(p) && File.Exists(Path.Combine(worktree, p))).ToList();
         var current = new List<CodeEdge>();
         var before = new List<CodeEdge>();
         foreach (var p in projects)
@@ -126,6 +126,10 @@ public static class QualityGate
         }
         return Judge(handover, FsOption(repo), EdgeKind.ProjectReference, before, current);
     }
+
+    /// A C# or F# project file: both carry project references.
+    private static bool IsProjectFile(string path) =>
+        path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase);
 
     /// Judge baseline and current edges against the design's allow list (shared by the project, assembly and import checks).
     public static (FSharpList<AllowViolation> Before, FSharpList<AllowViolation> Current) Judge(
@@ -156,7 +160,7 @@ public static class QualityGate
         var current = new List<CodeEdge>();
         var before = new List<CodeEdge>();
         foreach (var p in (await git.TaskPathsAsync(worktree, runId, ct))
-            .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(worktree, p))))
+            .Where(p => IsProjectFile(p) && File.Exists(Path.Combine(worktree, p))))
         {
             current.AddRange(CsprojEdges.Read(p, await File.ReadAllTextAsync(Path.Combine(worktree, p), ct)));
             if (await git.BaseFileAsync(worktree, runId, p, ct) is { } old) before.AddRange(CsprojEdges.Read(p, old));

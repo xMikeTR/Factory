@@ -409,9 +409,9 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     /// For `arch check --since`, where there is no task base to measure from.
     public async Task<List<string>> PathsSinceAsync(string rev, CancellationToken ct)
     {
-        var changed = await GitAsync(repoPath, ct, "diff", "--name-only", "--no-renames", rev, "--");
-        var untracked = await GitAsync(repoPath, ct, "ls-files", "--others", "--exclude-standard");
-        return [.. changed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Concat(untracked.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(p => p.Trim()).Distinct()];
+        var changed = await GitAsync(repoPath, ct, "diff", "--name-only", "--no-renames", "-z", rev, "--");
+        var untracked = await GitAsync(repoPath, ct, "ls-files", "--others", "--exclude-standard", "-z");
+        return [.. changed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Concat(untracked.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)).Distinct()];
     }
 
     /// A file as it was where the task was cut (the base `TaskDiffAsync` and `TaskChangesAsync` measure from, not the integration tip a sibling

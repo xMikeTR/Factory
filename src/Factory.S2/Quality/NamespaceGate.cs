@@ -29,6 +29,20 @@ public static class NamespaceGate
 
     private static readonly string[] CodeFiles = [".cs", ".fs", ".csproj", ".fsproj"];
 
+    /// Whether the task changed .NET code, or any file under a project's folder (the folder rule makes that project's assembly-use
+    /// debt blocking, so it must be judged even when no source or project file changed).
+    public static bool Touches(IEnumerable<string> paths, string worktree)
+    {
+        var touched = paths.ToList();
+        if (touched.Any(p => CodeFiles.Any(e => p.EndsWith(e, StringComparison.OrdinalIgnoreCase)))) return true;
+        if (touched.Count == 0) return false;
+        return Directory.EnumerateFiles(worktree, "*.*", SearchOption.AllDirectories)
+            .Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
+            .Select(f => System.IO.Path.GetRelativePath(worktree, f).Replace('\\', '/'))
+            .Select(f => f.Contains('/') ? f[..(f.LastIndexOf('/') + 1)] : "")
+            .Any(dir => touched.Any(t => t.StartsWith(dir, StringComparison.Ordinal)));
+    }
+
     /// The design's allow list over cross-assembly type use, in the task's repo: the project of each type's assembly is the edge end, so
     /// A -> B -> C with A using C's types is caught. Runs only when the task touched .NET code and the repo has two or more elements
     /// (otherwise there is no cross-element edge, and the two builds are not worth it). Element boundaries inside one assembly are out of scope.
@@ -37,7 +51,7 @@ public static class NamespaceGate
     {
         var inRepo = handover.Elements.Count(e => repo is null || (e.Repo is { } r && r.Value == repo));
         if (inRepo < 2) return AllowJudgement.Empty;
-        if (!(await git.TaskPathsAsync(worktree, runId, ct)).Any(p => CodeFiles.Any(e => p.EndsWith(e, StringComparison.OrdinalIgnoreCase)))) return AllowJudgement.Empty;
+        if (!Touches(await git.TaskPathsAsync(worktree, runId, ct), worktree)) return AllowJudgement.Empty;
         var current = await reads.BuiltCurrent();
         if (current.Count == 0) return AllowJudgement.Empty;
         return JudgeAllowed(handover, repo, await reads.BuiltBaseline(), current);
