@@ -28,6 +28,8 @@
     <!-- Floor for the transitive System.Text.Json (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89: fixed in 10.0.16). Drop when the Agents/Extensions.AI packages resolve it themselves. -->
     <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <!-- Analyzer only (unobserved tasks, fire-and-forget); referenced from Directory.Build.props. -->
+    <PackageVersion Include="Microsoft.VisualStudio.Threading.Analyzers" Version="17.12.19" />
     <PackageVersion Include="xunit" Version="2.9.2" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>

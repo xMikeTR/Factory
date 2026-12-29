@@ -11,7 +11,7 @@
 #
 #   scripts/selfcheck.sh                 check HEAD in the container
 #   scripts/selfcheck.sh --commit <sha>  check another commit
-#   scripts/selfcheck.sh --stage <name>  one stage (build | tests-core | tests-integration | sabotage | contracts | docs)
+#   scripts/selfcheck.sh --stage <name>  one stage (build | tests-core | tests-integration | sabotage | warnings | contracts | docs)
 #   scripts/selfcheck.sh --designc <dir> where designc is checked out (else FACTORY_DESIGNC_DIR, else ../designc)
 #   scripts/selfcheck.sh --strict-contracts  a fixture behind designc HEAD fails instead of warning
 #   scripts/selfcheck.sh --local         on the host, no container
@@ -143,10 +143,11 @@ command -v python3 >/dev/null || { echo "selfcheck: python3 is needed to write t
 # SELFCHECK_CMD_<NAME> (name upper-cased, - as _) replaces a command. It exists so tests/selfcheck can drive the
 # script without a real build; nothing else sets it.
 stages=(
-  "build|dotnet build Factory.sln -warnaserror{NR}|900"
+  "build|dotnet build Factory.sln -warnaserror -p:FactoryAnalyzers=false{NR}|900"
   "tests-core|dotnet run --project tests/Factory.Core.Tests{NR}|900"
   "tests-integration|dotnet test tests/Factory.Integration.Tests{NR}|1800"
   "sabotage|bash scripts/selfcheck/sabotage.sh{NR}|900"
+  "warnings|if [ ! -f scripts/warnings-ratchet.sh ]; then exit 2; fi; bash scripts/warnings-ratchet.sh{NR}|900"
   "contracts|bash scripts/selfcheck/contracts.sh|120"
   "docs|bash scripts/selfcheck/docs.sh|60"
 )
@@ -182,6 +183,11 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 git -C "$repo" worktree add -q --detach "$tree" "$sha" || { echo "selfcheck: could not create a worktree for ${sha:0:12}" >&2; exit 2; }
+
+# A commit from before the ratchet has neither scripts/warnings-ratchet.sh nor its baseline: do not ask for a stage it cannot have.
+if [ -z "$only" ] && [ ! -f "$tree/scripts/warnings-ratchet.sh" ] && [ ! -f "$tree/scripts/warnings-baseline.json" ] && [ -z "${SELFCHECK_CMD_WARNINGS+x}" ]; then
+  keep=(); for s in "${stages[@]}"; do [ "${s%%|*}" = warnings ] || keep+=("$s"); done; stages=("${keep[@]}")
+fi
 
 records="$work/records.jsonl"; : > "$records"
 build_failed=0; any_fail=0; restore_failed=0; cnr=0; core_ok=0; int_ok=0
@@ -239,7 +245,7 @@ for s in "${stages[@]}"; do
   if [ "$restore_failed" = 1 ]; then
     echo "selfcheck: $name not run (restore failed)" >&2; : > "$out"; record "$name" not_run 0 "$out"; continue
   fi
-  if [ "$build_failed" = 1 ] && { [ "${name#tests-}" != "$name" ] || [ "$name" = sabotage ]; }; then
+  if [ "$build_failed" = 1 ] && { [ "${name#tests-}" != "$name" ] || [ "$name" = sabotage ] || [ "$name" = warnings ]; }; then
     echo "selfcheck: $name not run (build failed)" >&2; : > "$out"; record "$name" not_run 0 "$out"; continue
   fi
   echo "selfcheck: $name: $cmd" >&2
@@ -270,7 +276,9 @@ PY
   # Background + wait: bash runs a trap only between commands, so a TERM mid-stage would otherwise wait for the stage to end.
   run_in stage "$secs" "$cmd" > "$out" 2>&1 & wait $!; rc=$?
   ms=$(( $(date +%s%3N) - t0 ))
-  if [ $rc -eq 0 ]; then outcome=pass; else
+  if [ $rc -eq 0 ]; then outcome=pass
+  elif [ $rc -eq 2 ] && [ "$name" = warnings ]; then outcome=could_not_run; cnr=1 # the ratchet could not run: not a rise
+  else
     outcome=fail; any_fail=1; [ "$name" = build ] && build_failed=1
     [ $rc -eq 124 ] && echo "selfcheck: $name timed out after ${secs}s" >> "$out"
   fi
