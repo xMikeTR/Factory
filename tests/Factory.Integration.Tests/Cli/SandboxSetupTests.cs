@@ -18,6 +18,9 @@ public class SandboxSetupTests : SetupTestBase
     private bool _hasCerts;
     private readonly HashSet<string> _dirs = ["/dc/python"];
 
+    /// The fake file system compares full paths with either separator, so a path built with Path.Combine matches on Windows and Linux alike.
+    public static bool SamePath(string a, string b) => Path.GetFullPath(a.Replace('\\', '/')) == Path.GetFullPath(b.Replace('\\', '/'));
+
     private static ProcessResult Ok(string output) => new(0, output, TimeSpan.FromSeconds(1), false);
     private static ProcessResult Bad(string output, int code = 1) => new(code, output, TimeSpan.FromSeconds(1), false);
 
@@ -35,7 +38,7 @@ public class SandboxSetupTests : SetupTestBase
             },
             RepoRoot = () => _repo,
             InputsHash = _ => "H1",
-            DirExists = _dirs.Contains,
+            DirExists = p => _dirs.Any(d => SamePath(d, p)),
             HasCerts = _ => _hasCerts,
             Probe = (_, _, user, _) => Task.FromResult(_probe(user ?? "default")),
             NpmProbe = (_, _, user, _) => { _npmUsers.Add(user ?? "default"); return Task.FromResult(_npm(user ?? "default")); },
@@ -105,6 +108,43 @@ public class SandboxSetupTests : SetupTestBase
         (exit, o) = await SectionAsync(Wired(), "y\n\n");
         Assert.Equal(0, exit);
         Assert.Contains(_calls, c => c.Contains("machine start"));
+    }
+
+    [Theory]
+    [InlineData("a/b", "a/b")]
+    [InlineData("a\\b", "a/b")]
+    [InlineData("C:\\dc\\python", "C:/dc/python")]
+    [InlineData("C:\\dc", "C:/dc")]
+    public void The_fake_file_system_ignores_which_separator_a_path_was_built_with(string a, string b) => Assert.True(SamePath(a, b));
+
+    [Fact]
+    public async Task A_designc_folder_given_with_a_drive_letter_and_backslashes_finds_its_python_folder()
+    {
+        _dirs.Clear();
+        _dirs.Add("C:/dc/python");
+        _engine = Healthy;
+        var o = new StringWriter();
+        var exit = await SetupCommands.RunAsync("setup", ["--section", "sandbox", "--sandbox", "docker", "--designc-dir", "C:\\dc"], Wired(), new StringReader("y\n"), o, new StringWriter(), CancellationToken.None);
+        Assert.True(exit == 0, o.ToString());
+        Assert.DoesNotContain("python folder was not found", o.ToString());
+    }
+
+    [Fact]
+    public async Task A_machine_that_starts_prints_none_of_podmans_start_output_and_one_that_does_not_prints_its_tail()
+    {
+        var started = false;
+        ProcessResult Started() { started = true; return Ok("Starting machine\nWSL noise line\nMachine started"); }
+        _engine = c => c.Contains("machine list") ? Ok("m\n") : c.Contains("machine start") ? Started()
+            : c.Contains("info") ? (started ? Ok("8589934592") : Bad("x")) : Healthy(c);
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("WSL noise line", o);
+
+        _engine = c => c.Contains("machine list") ? Ok("m\n") : c.Contains("machine start") ? Bad("Starting machine\nWSL noise line\nError: boom") : c.Contains("info") ? Bad("x") : Healthy(c);
+        (exit, o) = await SectionAsync(Wired(), "", "--yes");
+        Assert.Equal(1, exit);
+        Assert.Contains("WSL noise line", o);
+        Assert.Contains("the podman machine did not start", o);
     }
 
     [Fact]

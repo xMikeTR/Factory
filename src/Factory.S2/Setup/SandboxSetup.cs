@@ -128,10 +128,16 @@ public static class SandboxSetup
             else if (!confirm("The podman machine is not running. Start it now (podman machine start)?", true))
                 return Stop("the podman machine was not started", "run: podman machine start   then this setup again");
             o.WriteLine("      starting the machine (podman machine start)");
-            var start = await Engine(["machine", "start"], TimeSpan.FromMinutes(10), Stream());
+            // podman prints a page of progress and WSL noise while it starts: it is captured and shown only when the machine does not come up.
+            var start = await Engine(["machine", "start"], TimeSpan.FromMinutes(10));
             // podman says so when it is already started; the info call below is what decides.
             info = await Engine(["info", "--format", Info()], TimeSpan.FromSeconds(60));
-            if (!info.Succeeded) return Fail("the podman machine did not start", sw.Elapsed, Diagnose(start.Output, null, engineStage: true).ToArray());
+            if (!info.Succeeded)
+            {
+                foreach (var l in start.Output.Split('\n').Select(l => new string(l.Where(c => c >= ' ' && c < 127).ToArray()).Trim()).Where(l => l.Length > 0).TakeLast(15))
+                    await o.WriteLineAsync("      " + (l.Length > 110 ? l[..110] + "..." : l));
+                return Fail("the podman machine did not start", sw.Elapsed, Diagnose(start.Output, null, engineStage: true).ToArray());
+            }
         }
         Ok($"{engine} is running", sw.Elapsed);
 
