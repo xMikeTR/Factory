@@ -397,6 +397,15 @@ public class SandboxSetupTests : SetupTestBase
     }
 
     [Fact]
+    public void A_certificate_failure_during_machine_init_gets_host_side_advice_not_machine_ssh()
+    {
+        var d = string.Join(' ', SandboxSetup.Diagnose("Error: x509: certificate signed by unknown authority", null, engineStage: true, machineInit: true));
+        Assert.DoesNotContain("podman machine ssh, then", d);
+        Assert.Contains("operating system trust store", d);
+        Assert.Contains("certs.d", d);
+    }
+
+    [Fact]
     public void Certificate_failures_of_the_engine_itself_keep_the_machine_trust_advice()
     {
         var init = string.Join(' ', SandboxSetup.Diagnose("Error: x509: certificate signed by unknown authority", null, engineStage: true));

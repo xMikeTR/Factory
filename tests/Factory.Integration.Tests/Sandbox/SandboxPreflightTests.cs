@@ -69,6 +69,8 @@ public class SandboxPreflightTests
         Assert.Contains("--cpus 2", probe);
         Assert.Contains("--pids-limit 1024", probe);
         Assert.Contains("--cap-drop ALL", probe);
+        Assert.Contains("--network none", probe);
+        Assert.Contains("--entrypoint sh", probe);
     }
 
     [Fact]
@@ -78,13 +80,32 @@ public class SandboxPreflightTests
         Assert.Null(await OnWindows(run));
     }
 
-    [Fact]
-    public async Task Limits_are_called_verified_only_after_a_probe_that_succeeded()
+    private static async Task<string?> Status(int exit, string output)
     {
         string? status = null;
-        var p = await SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, "podman", Engine(), "img", CancellationToken.None, s => status = s);
-        Assert.Null(p);
-        Assert.Equal("cgroup limits verified", status);
+        SandboxPreflight.EngineRun run = (args, _) => Task.FromResult(args[0] == "info" ? (0, "8589934592") : args[0] == "run" ? (exit, output) : (0, ""));
+        Assert.Null(await SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, "podman", run, "img", CancellationToken.None, s => status = s));
+        return status;
+    }
+
+    [Fact]
+    public async Task Limits_are_called_verified_only_when_the_container_reads_back_the_requested_values()
+    {
+        Assert.Equal("cgroup limits verified", await Status(0, "mem=4294967296\ncpu=200000 100000\npids=1024\n"));
+    }
+
+    [Fact]
+    public async Task A_probe_that_started_but_shows_a_dropped_or_different_limit_is_not_verified()
+    {
+        foreach (var o in new[] { "mem=max\ncpu=200000 100000\npids=1024", "mem=4294967296\ncpu=max 100000\npids=1024", "mem=4294967296\ncpu=200000 100000\npids=max", "", "mem=4294967296\ncpu=100000 100000\npids=1024" })
+            Assert.StartsWith("cgroup limits not verified (inconclusive:", await Status(0, o));
+    }
+
+    [Fact]
+    public async Task An_engine_warning_that_a_limit_is_unsupported_is_not_verified_even_with_exit_zero()
+    {
+        var s = await Status(0, "WARN[0000] Your kernel does not support memory limit capabilities or the cgroup is not mounted. Limitation discarded.\nmem=4294967296\ncpu=200000 100000\npids=1024");
+        Assert.StartsWith("cgroup limits not verified (inconclusive:", s);
     }
 
     [Fact]

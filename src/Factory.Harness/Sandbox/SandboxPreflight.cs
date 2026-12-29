@@ -92,14 +92,50 @@ public static class SandboxPreflight
                         "a Hyper-V machine only: podman machine stop, then podman machine set --memory 6144, then podman machine start"]
                     : ["raise the memory limit in Docker Desktop (Settings, Resources) to at least 6 GB"]);
 
-        // The same limit flags a run uses, on a container that does nothing: the memory above says what the VM has, this says whether cgroups can apply it.
-        var limits = DockerSandbox.ResourceLimitArgs(new DockerSandboxOptions(Image: image));
-        var (limitExit, limitOut) = await run(["run", "--rm", .. limits, image, "true"], ct);
+        // The same limit flags a run uses, on a container that does nothing but read its own cgroup limits: no network, and the image's
+        // entrypoint replaced so nothing of the image runs. The memory above says what the VM has, this says whether cgroups applied the limits.
+        var opts = new DockerSandboxOptions(Image: image);
+        var limits = DockerSandbox.ResourceLimitArgs(opts);
+        var (limitExit, limitOut) = await run(["run", "--rm", "--network", "none", .. limits, "--entrypoint", "sh", image, "-c", ReadLimitsScript], ct);
         if (limitExit != 0 && IsCgroupLimitError(limitOut))
             return new($"the {engine} machine cannot apply the sandbox's resource limits: {CgroupCause}", CgroupFixes);
-        // Only a probe that ran and succeeded proves the limits; any other failure is inconclusive and never stops a run.
-        limitsStatus?.Invoke(limitExit == 0 ? "cgroup limits verified" : $"cgroup limits not verified (inconclusive: {SafeReason(limitOut)})");
+        // Only a probe that ran and read back the requested values proves the limits; any other result is inconclusive and never stops a run.
+        limitsStatus?.Invoke(limitExit == 0 ? JudgeLimits(limitOut, opts) : $"cgroup limits not verified (inconclusive: {SafeReason(limitOut)})");
         return null;
+    }
+
+    /// Prints the effective limits, cgroup v2 first, then v1. cpu is "quota period" in both.
+    public const string ReadLimitsScript =
+        "echo mem=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null); " +
+        "echo cpu=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo $(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null) $(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null)); " +
+        "echo pids=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || cat /sys/fs/cgroup/pids/pids.max 2>/dev/null)";
+
+    /// "verified" only when the container reads back exactly the requested memory, cpus and pids. A warning that a controller is unsupported,
+    /// or a value that is missing, "max" or different, is inconclusive. Fixed text only: nothing from the output is repeated.
+    public static string JudgeLimits(string output, DockerSandboxOptions o)
+    {
+        if (System.Text.RegularExpressions.Regex.IsMatch(output, @"not supported|unsupported|no (swap|cpu|memory|pids|cgroup)|discarding|ignoring|ignored|does not support", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            return "cgroup limits not verified (inconclusive: the engine warned that a limit is unsupported and may have dropped it)";
+        string? Get(string key) => System.Text.RegularExpressions.Regex.Match(output, $@"^{key}=(.*)$", System.Text.RegularExpressions.RegexOptions.Multiline) is { Success: true } m ? m.Groups[1].Value.Trim() : null;
+        var bad = new List<string>();
+        var wantMem = ParseBytes(o.Memory);
+        if (!(long.TryParse(Get("mem"), out var mem) && wantMem is { } wm && mem == wm)) bad.Add("memory");
+        var cpu = (Get("cpu") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (!(cpu.Length == 2 && long.TryParse(cpu[0], out var quota) && long.TryParse(cpu[1], out var period) && period > 0 && Math.Abs(quota / (double)period - o.Cpus) < 0.01)) bad.Add("cpus");
+        if (!(int.TryParse(Get("pids"), out var pids) && pids == o.Pids)) bad.Add("pids");
+        return bad.Count == 0
+            ? "cgroup limits verified"
+            : $"cgroup limits not verified (inconclusive: could not read back the requested {string.Join(", ", bad)} limit from inside the container; it may not be applied)";
+    }
+
+    private static long? ParseBytes(string s)
+    {
+        var t = s.Trim().ToLowerInvariant().TrimEnd('b');
+        long mult = 1;
+        if (t.EndsWith('k')) { mult = 1024L; t = t[..^1]; }
+        else if (t.EndsWith('m')) { mult = 1024L * 1024; t = t[..^1]; }
+        else if (t.EndsWith('g')) { mult = 1024L * 1024 * 1024; t = t[..^1]; }
+        return long.TryParse(t, out var n) ? n * mult : null;
     }
 
     /// The environment variables an image must declare for commands run in it to find what the image carries (today the browser: CHROME_PATH).
