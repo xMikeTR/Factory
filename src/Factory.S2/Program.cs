@@ -475,6 +475,9 @@ try
         case "stop":
             return await StopCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
 
+        case "arch":
+            return await ArchCheck.RunAsync(args.Skip(1).ToArray(), opts, repoMap, Console.Out, Console.Error, CancellationToken.None);
+
         case "explain":
             return await ExplainCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
 

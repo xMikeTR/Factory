@@ -304,6 +304,34 @@ Renders the scenario's screen in the runner image against `parity/har/<id>-legac
 
 ## Debug
 
+### `arch`
+
+Judge the working tree against the design's allowed edges (project references, TS imports) with the run's own rules. No run, no model, no container.
+
+```
+factory-s2 arch check [--handover <dir | handover.json>] [--repo [<alias>=]<dir>] [--baseline <file>] [--base <branch>] [--json]
+```
+
+- `--handover <path>`: the frozen handover (default: the newest in `<registry>/handovers`)
+- `--repo <dir>`: the code repo (default .); `--repo Ui=<dir>` judges only the elements of repo Ui
+- `--baseline <file>`: element pairs to treat as debt (a saved `--json` output, or `[{"from","to"}]`) instead of the base branch
+- `--base <branch>`: the branch whose crossed pairs are debt (default main)
+- `--json`: print `{ok, new, debt, handover:{path, hash}, notes}`
+
+Example:
+
+```bash
+factory-s2 arch check --handover ../registry/handovers/fares-v3
+```
+
+Exit codes: 0 clean or debt only, 1 a new violation, 2 usage error or no handover.
+
+It is the same judge and ratchet a run uses (`AllowedEdges`): a pair of elements the base branch already crossed is debt (printed, never failing); a new pair is a violation, printed as `[EDGE from->to]` with Why, Fix and Model lines. TS imports are read with `depcruise` when it is on the PATH (otherwise a note says they were skipped). Type use across assemblies needs a build, so only a run judges it. In CI or a pre-commit hook, one line:
+
+```bash
+factory-s2 arch check --handover ../registry/handovers/fares-v3 || exit 1
+```
+
 ### `explain`
 
 Why a run ended the way it did, and what to do next. Read-only.

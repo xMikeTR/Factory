@@ -629,6 +629,10 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     public Task FetchAsync(string branch, CancellationToken ct) =>
         GitAsync(repoPath, ct, "fetch", "origin", branch);
 
+    /// Whether `rev` (a branch, remote branch or tag) names a commit in this repo.
+    public async Task<bool> BaseHasRefAsync(string rev, CancellationToken ct) =>
+        (await GitAsync(repoPath, ct, check: false, "rev-parse", "--verify", "--quiet", $"{rev}^{{commit}}")).ExitCode == 0;
+
     private async Task<bool> BranchExistsAsync(string branch, CancellationToken ct) =>
         (await GitAsync(repoPath, ct, check: false, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}")).ExitCode == 0;
 

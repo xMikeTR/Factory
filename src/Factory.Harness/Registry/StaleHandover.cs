@@ -33,6 +33,22 @@ public static class StaleHandover
         return newest;
     }
 
+    /// The newest frozen handover directory under `<registry>/handovers/` (by `created`, else the id's day), or null when there is none.
+    public static string? Newest(string registryPath)
+    {
+        var root = Path.Combine(Path.GetFullPath(registryPath), "handovers");
+        if (!Directory.Exists(root)) return null;
+        string? newest = null;
+        Info? best = null;
+        foreach (var dir in Directory.EnumerateDirectories(root).Order(StringComparer.Ordinal))
+        {
+            var info = Read(dir);
+            if (info is null) continue;
+            if (best is null || IsNewer(info, best)) { best = info; newest = dir; }
+        }
+        return newest;
+    }
+
     public static string Message(string newerId, string item) =>
         $"a newer handover {newerId} exists for {item}; run that one, or pass --{Flag}";
 
