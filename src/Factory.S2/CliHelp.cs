@@ -81,7 +81,7 @@ public static class CliHelp
         C("kit", "Set up", "Add or update the UI preview kit in an app (ui-contract/preview/), or say whether it is current. Writes nothing else.",
             "factory-s2 kit add --app <dir> [--update] [--json]\n       factory-s2 kit status --app <dir> --json",
             ["--app <dir>   the app folder", "--update   overwrite files that differ from the kit (add refuses without it)", "--json   machine-readable output (state: missing | current | behind | edited)"],
-            "factory-s2 kit status --app . --json", "0 ok, 1 add refused (a file differs, no --update), 2 usage error"),
+            "factory-s2 kit status --app . --json", "0 ok, 1 add refused (a file differs and no --update, or a link under the preview folder), 2 usage error (or status found a link)"),
 
         // ---- Debug
         C("explain", "Debug", "Why a run ended the way it did, and what to do next. Read-only.",

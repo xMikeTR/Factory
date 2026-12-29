@@ -107,7 +107,7 @@ Example:
 factory-s2 kit status --app . --json
 ```
 
-Exit codes: 0 ok, 1 add refused (a file differs, no --update), 2 usage error.
+Exit codes: 0 ok, 1 add refused (a file differs and no --update, or a link under the preview folder), 2 usage error (or status found a link).
 
 The kit ships with Factory (`kit/`, `kit/VERSION`). See [ui-contract-verify.md](ui-contract-verify.md#preview-kit).
 

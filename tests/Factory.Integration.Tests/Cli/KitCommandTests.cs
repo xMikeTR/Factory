@@ -122,6 +122,33 @@ public class KitCommandTests : IDisposable
     }
 
     [Fact]
+    public void A_link_under_the_preview_folder_is_refused_and_nothing_is_written_through_it()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var kit = FakeKit(); var app = App();
+        var outside = Directory.CreateDirectory(Path.Combine(_tmp, "outside")).FullName;
+        File.WriteAllText(Path.Combine(outside, "victim.txt"), "keep");
+        // a linked folder in the path
+        Directory.CreateDirectory(Path.Combine(app, "ui-contract"));
+        Directory.CreateSymbolicLink(PreviewDir(app), outside);
+        var folder = Run(kit, "add", "--app", app);
+        Assert.Equal(1, folder.Exit);
+        Assert.Contains("symbolic link", folder.Err);
+        Assert.Equal(new[] { "victim.txt" }, Directory.GetFileSystemEntries(outside).Select(Path.GetFileName));
+        Assert.Equal(2, Run(kit, "status", "--app", app, "--json").Exit);
+        Directory.Delete(PreviewDir(app));
+        // a linked file, and a dangling one
+        Directory.CreateDirectory(PreviewDir(app));
+        File.CreateSymbolicLink(PreviewFile(app, "a.ts"), Path.Combine(outside, "victim.txt"));
+        File.CreateSymbolicLink(PreviewFile(app, "KIT_VERSION"), Path.Combine(outside, "not-yet.txt"));
+        Assert.Equal(1, Run(kit, "add", "--app", app, "--update").Exit);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(outside, "victim.txt")));
+        Assert.False(File.Exists(Path.Combine(outside, "not-yet.txt")));
+    }
+
+    private static string PreviewDir(string app) => Path.Combine(app, "ui-contract", "preview");
+
+    [Fact]
     public void Status_edited_when_same_version_and_a_file_differs()
     {
         var kit = FakeKit(); var app = App();

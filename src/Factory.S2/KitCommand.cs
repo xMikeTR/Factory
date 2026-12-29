@@ -32,7 +32,34 @@ public static class KitCommand
             return Usage($"the shipped kit was not found at {kitRoot}", stderr);
 
         var shipped = Shipped(kitRoot);
+        // A link anywhere under <app>/ui-contract/preview would send a read or a write outside that folder.
+        if (LinkedPath(app, shipped.Keys.Append(VersionFile)) is { } linked)
+        {
+            stderr.WriteLine($"refusing: {linked} is a symbolic link or junction; the kit is only written under {PreviewDir} itself");
+            return sub == "add" ? 1 : 2;
+        }
         return sub == "status" ? Status(app, factoryVersion, shipped, json, stdout) : Add(app, factoryVersion, shipped, opts.ContainsKey("update"), json, stdout);
+    }
+
+    /// The first existing path, from `<app>/ui-contract` down to a kit file, that is a link (symlink, junction); null when none is.
+    public static string? LinkedPath(string app, IEnumerable<string> relatives)
+    {
+        static bool IsLink(string path)
+        {
+            var info = new FileInfo(path);
+            return info.LinkTarget is not null || (info.Exists || Directory.Exists(path)) && info.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        }
+        foreach (var rel in relatives)
+        {
+            var path = app;
+            foreach (var part in (PreviewDir + "/" + rel).Split('/'))
+            {
+                path = Path.Combine(path, part);
+                if (IsLink(path)) return Path.GetRelativePath(app, path).Replace('\\', '/');
+                if (!File.Exists(path) && !Directory.Exists(path)) break;
+            }
+        }
+        return null;
     }
 
     /// Relative path (under the preview folder) to the shipped file's full path, in a stable order.
