@@ -78,6 +78,11 @@ public static class CliHelp
             "factory-s2 replay --registry <dir> --scenario <id> [--repo <dir>]", ["--scenario <id>", "--registry <dir>", "--repo <dir>   (default .)"],
             "factory-s2 replay --registry ../registry --scenario S-1", "0 served from the HAR, 1 the page asked for a request the HAR lacks, 3 could not run, 2 error"),
 
+        C("kit", "Set up", "Add or update the UI preview kit in an app (ui-contract/preview/), or say whether it is current. Writes nothing else.",
+            "factory-s2 kit add --app <dir> [--update] [--json]\n       factory-s2 kit status --app <dir> --json",
+            ["--app <dir>   the app folder", "--update   overwrite files that differ from the kit (add refuses without it)", "--json   machine-readable output (state: missing | current | behind | edited)"],
+            "factory-s2 kit status --app . --json", "0 ok, 1 add refused (a file differs, no --update), 2 usage error"),
+
         // ---- Debug
         C("explain", "Debug", "Why a run ended the way it did, and what to do next. Read-only.",
             "factory-s2 explain [run-id] [--repo <dir>] [--json] [--save]",

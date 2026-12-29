@@ -527,6 +527,9 @@ try
         case "doctor":
             return await SetupCommands.RunAsync(cmd, args.Skip(1).ToArray(), SetupContext.FromProcess(), Console.In, Console.Out, Console.Error, CancellationToken.None);
 
+        case "kit":
+            return KitCommand.Run(args.Skip(1).ToArray(), KitCommand.ShippedRoot, Console.Out, Console.Error);
+
         case "features":
         {
             // --profile <name>: the saved run profile (factory-s2 setup profile <name>) fills in every option not given here

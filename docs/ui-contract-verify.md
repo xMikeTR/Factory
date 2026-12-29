@@ -21,6 +21,14 @@ Both name screenshots `ui__<screen>__<state>`. `resolveScreenshotPath` maps that
 
 Pin the Vitest version. `toMatchScreenshot` is marked experimental in the API docs, ARIA snapshots are experimental (since 4.1.4), and trace view is 5.0+. The kit runs on 5.1.0.
 
+## Preview kit
+
+Factory ships the kit helper: `kit/ui-contract/preview/` (`SpecPreview.tsx`, `fixtures.ts`, `vitest-ui.tsx`, `mockup.html`, `mockup-page.tsx`, `mockup-logic.ts`, `mockup-logic.test.ts`), `kit/VERSION` (an integer) and `kit/MANIFEST.sha256` (sha256 per file). App files (`registry.ts`, manifests) are not part of it. The test fixture's copy is checked byte for byte against `kit/`, and the manifest against the files, so there is one source.
+
+`factory-s2 kit add --app <dir> [--update] [--json]` copies the files into `<app>/ui-contract/preview/` and writes `ui-contract/preview/KIT_VERSION`. It writes nothing outside that folder. If a file already there differs, it refuses (exit 1, the files named) unless `--update`. On success it prints `{"ok":true,"state":"current","factory_version":N,"app_version":N,"edited":[]}`; refused, `{"ok":false,"state":"edited|behind","factory_version":N,"app_version":N|null,"edited":[...]}` with the differing files. A human runs it: the folder is in the frozen hash list of a run.
+
+`factory-s2 kit status --app <dir> --json` prints `{"state":"missing|current|behind|edited","factory_version":N,"app_version":N|null,"edited":["SpecPreview.tsx"]}` (paths relative to `ui-contract/preview/`). Rule: `missing` = none of the kit's files and no `KIT_VERSION`; `current` = all files identical and `KIT_VERSION` = Factory's; `edited` = `KIT_VERSION` = Factory's but a file differs; `behind` = anything else (older or unreadable version, or a file absent). `edited` always lists the app's existing files that differ from the shipped ones, so a `behind` app shows which of its files an update would overwrite. Extra files in the folder are ignored.
+
 ## 1. Preview run
 
 Status: **built (F1)**. The app provides `ui-contract/preview/` (the kit's helper) and a `ui-preview` Vitest project, and either its own `ui-contract/registry.ts` (`components` by manifest name, `layouts` by template name) or nothing: with no `ui-contract/registry.{ts,tsx,js,jsx}` the Factory generates `registry.generated.tsx` (see "Generated registry, setup and default exports" below); the Factory writes the spec, manifests and generated test into a scratch worktree of HEAD, never into your checkout. Only the runner image renders (`LocalSandbox` exits 2). Vitest 5 writes its JSON report to `.vitest/json/output.json`; the run reads it from there.

@@ -88,6 +88,29 @@ Exit codes: 0 all fine, 1 problems found.
 
 Never makes a model call. When the newest frozen handover lists acceptance specs, it also checks that they can start in the repo (the spec files are beside the handover, and the runner, its config and the packages the specs import are declared on the base branch) and names each thing missing with its install command; it installs nothing. With tracing off it prints one note on how to turn it on. With Langfuse or another OTLP endpoint configured it tests the connection (a short, read-only request; no trace is sent) and reports ok, wrong keys or unreachable with the fix. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
 
+### `kit`
+
+Add or update the UI preview kit in an app (ui-contract/preview/), or say whether it is current. Writes nothing else.
+
+```
+factory-s2 kit add --app <dir> [--update] [--json]
+factory-s2 kit status --app <dir> --json
+```
+
+- `--app <dir>`: the app folder
+- `--update`: overwrite files that differ from the kit (add refuses without it)
+- `--json`: machine-readable output (state: missing | current | behind | edited)
+
+Example:
+
+```bash
+factory-s2 kit status --app . --json
+```
+
+Exit codes: 0 ok, 1 add refused (a file differs, no --update), 2 usage error.
+
+The kit ships with Factory (`kit/`, `kit/VERSION`). See [ui-contract-verify.md](ui-contract-verify.md#preview-kit).
+
 ### `check`
 
 Everything `run` would refuse a handover for, before any run. No model call.
