@@ -61,7 +61,8 @@ public static class CSharpDepth
         foreach (var t in root.DescendantTokens().Where(t => !t.IsKind(SyntaxKind.EndOfFileToken) && t.FullSpan.Length > 0 && t.Span.Length > 0 && t.Parent?.AncestorsAndSelf().OfType<UsingDirectiveSyntax>().Any() != true))
         {
             var span = t.GetLocation().GetLineSpan();
-            var into = t.Parent?.AncestorsAndSelf().Any(a => a is InterfaceDeclarationSyntax or RecordDeclarationSyntax) == true ? contract : code;
+            // the nearest enclosing type decides: a class nested in a record is code (its members count on the surface side too)
+            var into = t.Parent?.AncestorsAndSelf().FirstOrDefault(a => a is TypeDeclarationSyntax) is InterfaceDeclarationSyntax or RecordDeclarationSyntax ? contract : code;
             for (var l = span.StartLinePosition.Line; l <= span.EndLinePosition.Line; l++) into.Add(l);
         }
         contract.ExceptWith(code);

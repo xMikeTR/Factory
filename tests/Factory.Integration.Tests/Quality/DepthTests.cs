@@ -185,6 +185,15 @@ public class DepthTests
     }
 
     [Fact]
+    public void A_class_nested_in_a_record_keeps_its_lines_in_the_ratio()
+    {
+        var members = string.Join("\n", Enumerable.Range(1, 6).Select(i => $"        public int P{i} {{ get; set; }}"));
+        var body = string.Join("\n", Enumerable.Range(1, 80).Select(i => $"        public int G{i}(int a) {{\n            var x = a;\n            return x;\n        }}"));
+        var m = CSharpDepth.Measure("R.cs", "public record R(int A)\n{\n    public class Impl\n    {\n" + members + "\n" + body + "\n    }\n}\n");
+        Assert.True(m.BodyLines - m.ContractBodyLines >= 300);
+    }
+
+    [Fact]
     public void One_pass_through_flags_a_file_only_when_it_is_also_shallow_and_two_always_do()
     {
         Assert.Empty(Depth.reasons(T, M("Deep.cs", 6, 100, functions: 10, passes: 1)));
