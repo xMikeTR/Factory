@@ -34,7 +34,7 @@ public static class SandboxPreflight
     /// Two ways out, both the owner's choice: neither is done by this tool.
     public static readonly IReadOnlyList<string> CgroupFixes =
     [
-        "option (a), you choose: podman machine set --rootful (restarts the machine). Rootful has SEPARATE storage: images and containers made rootless (for example a Langfuse stack) are not visible until you switch back with podman machine set --rootful=false, and the runner image must be rebuilt (factory-s2 setup --section sandbox)",
+        "option (a), you choose: podman machine stop, then podman machine set --rootful, then podman machine start. Rootful has SEPARATE storage: images and containers made rootless (for example a Langfuse stack) are not visible until you switch back with podman machine set --rootful=false, and the runner image must be rebuilt (factory-s2 setup --section sandbox)",
         "option (b), you choose: inside the machine (podman machine ssh) delegate the controllers: a drop-in for user@.service with Delegate=cpu cpuset io memory pids (systemctl edit user@.service), then restart the machine. See docs/sandbox.md, cgroup limits on rootless podman",
     ];
 
@@ -100,11 +100,15 @@ public static class SandboxPreflight
         if (limitExit != 0 && IsCgroupLimitError(limitOut))
             return new($"the {engine} machine cannot apply the sandbox's resource limits: {CgroupCause}", CgroupFixes);
         // Only a probe that ran and read back the requested values proves the limits; any other result is inconclusive and never stops a run.
-        limitsStatus?.Invoke(limitExit == 0 ? JudgeLimits(limitOut, opts) : $"cgroup limits not verified (inconclusive: {SafeReason(limitOut)})");
+        var status = limitExit == 0 ? JudgeLimits(limitOut, opts) : $"cgroup limits not verified (inconclusive: {SafeReason(limitOut)})";
+        limitsStatus?.Invoke(status);
         return null;
     }
 
     /// Prints the effective limits, cgroup v2 first, then v1. cpu is "quota period" in both.
+    /// True for a limits status the user should see: a probe that ran and could not confirm the limits (a skipped probe is not a warning).
+    public static bool IsLimitsWarning(string status) => status.StartsWith("cgroup limits not verified (inconclusive");
+
     public const string ReadLimitsScript =
         "echo mem=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null); " +
         "echo cpu=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo $(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null) $(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null)); " +

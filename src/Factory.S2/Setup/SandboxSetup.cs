@@ -230,8 +230,13 @@ public static class SandboxSetup
         const string EngineCertFix = "fix: add your company's root certificate to the podman machine (podman machine ssh, then update the CA store), or ask IT how the proxy is meant to be trusted. This is the engine's own download (machine image or base image), which uses the machine's trust, not the docker/runner/certs folder";
         const string InitCertFix = "fix: the podman machine does not exist yet, so the machine image was downloaded by this computer, which uses the host's trust: install your company's root certificate in the operating system trust store (Windows: Trusted Root Certification Authorities), or point podman at it with a host CA config (a .crt in %USERPROFILE%\\.config\\containers\\certs.d\\<registry>), or ask IT how the proxy is meant to be trusted. podman machine ssh will not work until the machine exists";
         // Where the failure happened: the engine itself (machine init/start, or pulling a base image) or a RUN step inside the build.
-        var inRunStep = Regex.IsMatch(tail, @"step \d+/\d+\s*:\s*run\b|\[\d+/\d+\]\s*run\b|#\d+ \[[^\]]*\] run\b|^run\b", RegexOptions.Multiline);
-        var engineSide = engineStage || (!inRunStep && Regex.IsMatch(tail, @"pulling|trying to pull|getting image source|copying blob|manifest|registry|^from\b|step \d+/\d+\s*:\s*from\b|\[\d+/\d+\]\s*from\b", RegexOptions.Multiline));
+        // The failing stage is the one named by the LAST FROM/RUN header before the error: a RUN that succeeded earlier does not make a later FROM pull a RUN failure.
+        var header = new Regex(@"^(?:step \d+/\d+\s*:\s*|\[\d+/\d+\]\s*|#\d+ \[[^\]]*\]\s*)?(from|run)\b");
+        string? lastStage = null;
+        foreach (var line in tail.Split('\n'))
+            if (header.Match(line) is { Success: true } hm) lastStage = hm.Groups[1].Value;
+        var inRunStep = lastStage == "run";
+        var engineSide = engineStage || lastStage == "from" || (!inRunStep && Regex.IsMatch(tail, @"pulling|trying to pull|getting image source|copying blob|manifest|registry|load metadata"));
         if (Regex.IsMatch(tail, @"server certificate verification failed|certificate verification failed") && !engineSide)
             return ["cause: git inside the build does not trust the certificate it was given. This is usually a company proxy that re-signs TLS traffic", CertFix];
         if (Regex.IsMatch(tail, @"x509:|certificate verify failed|certificate verification failed|unable to get local issuer certificate|unable to verify the first certificate|self.signed certificate|self_signed_cert_in_chain|cert_untrusted|unknown authority|ssl certificate problem|tls: failed to verify|tls: bad certificate"))

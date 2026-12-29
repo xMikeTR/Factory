@@ -62,7 +62,7 @@ public class SandboxPreflightTests
         };
         var p = await OnWindows(run);
         Assert.Contains("cannot apply the sandbox's resource limits", p!.What);
-        Assert.Contains("podman machine set --rootful", p.ToString());
+        Assert.Contains("podman machine stop, then podman machine set --rootful, then podman machine start", p.ToString());
         Assert.Contains("Delegate=cpu cpuset io memory pids", p.ToString());
         var probe = asked.Single(a => a.StartsWith("run "));
         Assert.Contains("--memory 4g", probe);

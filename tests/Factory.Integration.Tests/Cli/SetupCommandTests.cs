@@ -687,6 +687,16 @@ public class DockerSandboxPreflightTests : SetupTestBase
     private static SandboxPreflight.EngineRun Healthy => (a, _) => Task.FromResult((0, a[0] == "info" ? "8589934592" : ""));
 
     [Fact]
+    public async Task Doctor_warns_when_the_limit_probe_shows_a_dropped_limit_and_stays_quiet_when_they_match()
+    {
+        SandboxPreflight.EngineRun Engine(string limits) => (a, _) => Task.FromResult((0, a[0] == "info" ? "8589934592" : a[0] == "run" ? limits : ""));
+        var (_, dropped) = await DoctorOnWindows(Engine("mem=max\ncpu=max 100000\npids=max"));
+        Assert.Contains("WARNING  cgroup limits not verified (inconclusive", dropped);
+        var (_, fine) = await DoctorOnWindows(Engine("mem=4294967296\ncpu=200000 100000\npids=1024"));
+        Assert.DoesNotContain("cgroup limits not verified", fine);
+    }
+
+    [Fact]
     public async Task Doctor_on_native_Windows_no_longer_says_it_needs_WSL_and_names_a_stopped_machine()
     {
         var (exit, o) = await DoctorOnWindows(Stopped);
