@@ -26,3 +26,10 @@ public interface ISandboxFactory
 {
     Task<ICommandSandbox> ForTeamAsync(string teamId, string worktree, CancellationToken ct);
 }
+
+/// A dedicated sandbox can own one foreground process for its entire lifetime.
+public interface IDevelopmentSandbox : ICommandSandbox
+{
+    Task<ProcessResult> RunForegroundAsync(string command,
+        IReadOnlyDictionary<string, string> env, Action<string> onLine, CancellationToken ct);
+}
