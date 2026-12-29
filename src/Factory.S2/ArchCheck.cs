@@ -7,6 +7,7 @@ using Factory.Harness.Registry;
 using Factory.Harness.Sandbox;
 using Factory.S2.Git;
 using Factory.S2.Quality;
+using Microsoft.FSharp.Collections;
 
 namespace Factory.S2;
 
@@ -15,7 +16,7 @@ using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.C
 /// `factory-s2 arch check [--handover <dir>] [--repo <alias>=<path>] [--baseline <file>] [--json]`: the run's allow-list judge and ratchet
 /// (`AllowedEdges`) over the current working tree, against the last frozen handover. No run, no model, no container.
 /// Judged: project references (always) and TS/JS imports (when `depcruise` is on the PATH). Type use across assemblies needs a build,
-/// so only a run judges it. Exit 0 clean or debt only, 1 a new violation, 2 usage error or no handover.
+/// so only a run judges it. `--since <ref>` (IC7) also fails on debt in a file changed in the working tree since that ref: touched files leave clean. Exit 0 clean or debt only, 1 a new violation, 2 usage error or no handover.
 public static class ArchCheck
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
@@ -24,10 +25,10 @@ public static class ArchCheck
 
     public static async Task<int> RunAsync(string[] args, IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct, string? scratchRoot = null)
     {
-        const string Usage = "usage: factory-s2 arch check [--handover <dir>] [--repo [<alias>=]<path>] [--baseline <file>] [--base <branch>] [--json]";
+        const string Usage = "usage: factory-s2 arch check [--handover <dir>] [--repo [<alias>=]<path>] [--baseline <file>] [--base <branch>] [--since <ref>] [--json]";
         if (args.FirstOrDefault() != "check") { await error.WriteLineAsync(Usage); return 2; }
         // A value flag given without its value is a usage error, never a silent default.
-        foreach (var flag in new[] { "handover", "baseline", "base", "registry" })
+        foreach (var flag in new[] { "handover", "baseline", "base", "registry", "since" })
             if (opts.TryGetValue(flag, out var v) && (v is "true" or ""))
             { await error.WriteLineAsync($"--{flag} needs a value\n{Usage}"); return 2; }
         try { return await CheckAsync(opts, repos, output, error, scratchRoot, ct); }
@@ -88,6 +89,7 @@ public static class ArchCheck
         var notes = new List<string>();
         var before = new List<AllowViolation>();
         var now = new List<AllowViolation>();
+        var legacy = new List<AllowViolation>(); // IC7: debt in a file changed since --since, no longer excused
         // The baseline checkout lives in a scratch folder, so the check leaves nothing under <repo>/.factory.
         var scratch = (scratchRoot is null ? Directory.CreateTempSubdirectory("arch-check-") : Directory.CreateDirectory(Path.Combine(scratchRoot, "arch-check-" + Guid.NewGuid().ToString("N")))).FullName;
         try
@@ -97,6 +99,11 @@ public static class ArchCheck
                 var (b, n) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.BaseBranch, explicitBase, baselinePairs, notes, ct);
                 before.AddRange(b);
                 now.AddRange(n);
+                if (opts.GetValueOrDefault("since") is { } since)
+                {
+                    var touched = await new GitWorkspace(path, scratch, alias).PathsSinceAsync(since, ct);
+                    legacy.AddRange(TouchedClean.blockingEdges(SetModule.OfSeq(touched), AllowedEdges.debtViolations(Core.ToList(b), Core.ToList(n))));
+                }
             }
         }
         finally { try { Directory.Delete(scratch, true); } catch (IOException) { } }
@@ -104,8 +111,8 @@ public static class ArchCheck
         var fresh = AllowedEdges.newSince(bl, cl).ToList();
         var debt = AllowedEdges.debt(bl, cl).Select(p => (p.Item1, p.Item2)).ToList();
 
-        await output.WriteAsync(json ? ToJson(handover, fresh, debt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, notes));
-        return fresh.Count == 0 ? 0 : 1;
+        await output.WriteAsync(json ? ToJson(handover, fresh, debt, source, hash, notes, legacy) + "\n" : ToText(handover, fresh, debt, notes, legacy));
+        return fresh.Count == 0 && legacy.Count == 0 ? 0 : 1;
     }
 
     /// The same handover the run would start from: the newest frozen one in the registry, else the newest already frozen into the state folder.
@@ -203,20 +210,27 @@ public static class ArchCheck
 
     private static string KindName(EdgeKind k) => k.IsProjectReference ? "project" : k.IsAssemblyUse ? "assembly" : "import";
 
-    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<string> notes)
+    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<string> notes, List<AllowViolation> legacy)
     {
         var sb = new StringBuilder();
         foreach (var v in fresh) sb.Append(AllowedEdges.explain(h, v)).Append("\n\n");
+        foreach (var v in legacy) sb.Append(TouchedClean.explain(v.Edge.Source, AllowedEdges.explain(h, v))).Append("\n\n");
         foreach (var (from, to) in debt) sb.Append(CultureInfo.InvariantCulture, $"debt: {from.Value} -> {to.Value} (already crossed on the baseline)\n");
         foreach (var n in notes) sb.Append(CultureInfo.InvariantCulture, $"note: {n}\n");
-        sb.Append(fresh.Count == 0 ? $"arch check: ok ({debt.Count} debt)\n" : $"arch check: {fresh.Count} new violation{(fresh.Count == 1 ? "" : "s")}, {debt.Count} debt\n");
+        var legacyNote = legacy.Count == 0 ? "" : $", {legacy.Count} existing in touched files";
+        sb.Append(fresh.Count == 0 && legacy.Count == 0 ? $"arch check: ok ({debt.Count} debt)\n" : $"arch check: {fresh.Count} new violation{(fresh.Count == 1 ? "" : "s")}{legacyNote}, {debt.Count} debt\n");
         return sb.ToString();
     }
 
-    private static string ToJson(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, string source, string hash, List<string> notes) =>
+    private static string ToJson(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, string source, string hash, List<string> notes, List<AllowViolation> legacy) =>
         JsonSerializer.Serialize(new
         {
-            ok = fresh.Count == 0,
+            ok = fresh.Count == 0 && legacy.Count == 0,
+            touchedDebt = legacy.Select(v => new
+            {
+                from = v.FromElement.Value, to = v.ToElement.Value, kind = KindName(v.Kind), source = v.Edge.Source, target = v.Edge.Target,
+                text = TouchedClean.explain(v.Edge.Source, AllowedEdges.explain(h, v)),
+            }),
             @new = fresh.Select(v => new
             {
                 from = v.FromElement.Value, to = v.ToElement.Value, kind = KindName(v.Kind), source = v.Edge.Source, target = v.Edge.Target,

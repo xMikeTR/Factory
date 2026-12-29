@@ -29,6 +29,31 @@ public static class NamespaceGate
 
     private static readonly string[] CodeFiles = [".cs", ".fs", ".csproj", ".fsproj"];
 
+    private static bool IsProjectFile(string f) =>
+        f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase);
+
+    /// Whether the task changed .NET code, or any file under a project's folder (the folder rule makes that project's assembly-use
+    /// debt blocking, so it must be judged even when no source or project file changed).
+    public static bool Touches(IEnumerable<string> paths, string worktree)
+    {
+        var touched = paths.ToList();
+        if (touched.Any(p => CodeFiles.Any(e => p.EndsWith(e, StringComparison.OrdinalIgnoreCase)))) return true;
+        if (touched.Count == 0) return false;
+        // Only the touched paths' ancestor folders (and the root) can hold the project that owns them: look there, not the whole tree.
+        var dirs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var t in touched)
+            for (var d = t.Contains('/') ? t[..t.LastIndexOf('/')] : ""; dirs.Add(d) && d.Length > 0; d = d.Contains('/') ? d[..d.LastIndexOf('/')] : "") { }
+        return dirs.Any(d =>
+        {
+            var full = d.Length == 0 ? worktree : System.IO.Path.Combine(worktree, d);
+            if (!Directory.Exists(full)) return false;
+            // Match the extension case-insensitively (App.CSPROJ counts on case-sensitive disks). A folder that cannot be listed may
+            // hold a project: judge it rather than let a read error skip the gate.
+            try { return Directory.EnumerateFiles(full).Any(IsProjectFile); }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return true; }
+        });
+    }
+
     /// The design's allow list over cross-assembly type use, in the task's repo: the project of each type's assembly is the edge end, so
     /// A -> B -> C with A using C's types is caught. Runs only when the task touched .NET code and the repo has two or more elements
     /// (otherwise there is no cross-element edge, and the two builds are not worth it). Element boundaries inside one assembly are out of scope.
@@ -37,7 +62,7 @@ public static class NamespaceGate
     {
         var inRepo = handover.Elements.Count(e => repo is null || (e.Repo is { } r && r.Value == repo));
         if (inRepo < 2) return AllowJudgement.Empty;
-        if (!(await git.TaskPathsAsync(worktree, runId, ct)).Any(p => CodeFiles.Any(e => p.EndsWith(e, StringComparison.OrdinalIgnoreCase)))) return AllowJudgement.Empty;
+        if (!Touches(await git.TaskPathsAsync(worktree, runId, ct), worktree)) return AllowJudgement.Empty;
         var current = await reads.BuiltCurrent();
         if (current.Count == 0) return AllowJudgement.Empty;
         return JudgeAllowed(handover, repo, await reads.BuiltBaseline(), current);

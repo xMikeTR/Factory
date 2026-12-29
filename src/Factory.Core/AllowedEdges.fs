@@ -67,6 +67,12 @@ module AllowedEdges =
         let known = pairs baseline |> Set.ofList
         pairs current |> List.filter known.Contains |> List.distinct
 
+    /// The current violations whose element pair the baseline already crossed: debt, edge by edge (with the file of each), where
+    /// `debt` is by pair. The ratchet excuses these; IC7 (`TouchedClean`) stops excusing them in a file the task changed.
+    let debtViolations (baseline: AllowViolation list) (current: AllowViolation list) : AllowViolation list =
+        let known = pairs baseline |> Set.ofList
+        current |> List.filter (fun v -> known.Contains(v.FromElement, v.ToElement))
+
     let private verb (kind: EdgeKind) =
         match kind with ProjectReference -> "project reference to" | AssemblyUse -> "uses types from" | Import -> "imports"
 
