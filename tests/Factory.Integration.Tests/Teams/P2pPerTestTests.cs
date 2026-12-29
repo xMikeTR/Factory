@@ -48,7 +48,7 @@ public sealed class P2pPerTestTests
         var dir = Directory.CreateTempSubdirectory("fake-vitest-").FullName;
         var path = Path.Combine(dir, "vitest");
         File.WriteAllText(path, FakeVitest.Replace("\r\n", "\n"));
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Environment.SetEnvironmentVariable("PATH", dir + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
     }
 

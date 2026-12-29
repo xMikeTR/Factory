@@ -128,7 +128,7 @@ try
 
             // result.json in the run folder says how this attempt ended and why, whatever the exit path.
             // An attempt that ended without reaching Finalize (crash, Ctrl+C, workflow error) is ended in the registry too.
-            async Task Ended(RunOutcome o)
+            async Task EndedAsync(RunOutcome o)
             {
                 await Factory.Harness.Registry.RunAttempt.EndAsync(ProgressLedger(settings), runId, o.Status, o.Reason, CancellationToken.None);
                 if (RunOutcome.NeedsExplaining(o.Status)) Console.WriteLine(ExplainCommand.Hint(runId, Required(opts, "repo")));
@@ -150,7 +150,7 @@ try
                     new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), runId);
                 if (refusal is not null)
                 {
-                    Console.Error.WriteLine("refused: " + refusal);
+                    await Console.Error.WriteLineAsync("refused: " + refusal);
                     return new RunOutcome("refused", refusal.ToString(), 4);
                 }
                 if (approved is not null)
@@ -159,7 +159,7 @@ try
                     if (inCommit is null)
                     {
                         var missing = $"registry_handover_missing: {Path.GetFileName(Path.TrimEndingDirectorySeparator(handoverArg))} is not in the registry at {approved.Commit}; freeze and send the change again";
-                        Console.Error.WriteLine("refused: " + missing);
+                        await Console.Error.WriteLineAsync("refused: " + missing);
                         return new RunOutcome("refused", missing, 4);
                     }
                     Console.WriteLine($"registry PR {approved.Pr} is approved at {approved.Commit}; reading the handover from it");
@@ -206,23 +206,23 @@ try
             {
                 if (Core.UnprovenCriteriaRefusal(parsed) is { } unprovenText)
                 {
-                    Console.Error.WriteLine("refused: " + unprovenText);
+                    await Console.Error.WriteLineAsync("refused: " + unprovenText);
                     return new RunOutcome("refused", unprovenText, 4);
                 }
-                if (HandoverChecks.ChecksUnknown(parsed) is { } unknownChecks) Console.Error.WriteLine("note: " + unknownChecks.Message);
+                if (HandoverChecks.ChecksUnknown(parsed) is { } unknownChecks) await Console.Error.WriteLineAsync("note: " + unknownChecks.Message);
             }
             // A handover that binds UI pages needs the browser: start it once in the runner image, the way task checks do, before any model call.
             if (!parsed.Ui.IsEmpty && staleImageProblem is { } uiStale)
             {
-                Console.Error.WriteLine(uiStale);
+                await Console.Error.WriteLineAsync(uiStale.ToString());
                 return new RunOutcome("refused", uiStale.ToString(), 2);
             }
-            if (staleImageProblem is { } otherStale) Console.Error.WriteLine("warning: " + otherStale + " (this handover binds no UI pages, so the run goes on)");
+            if (staleImageProblem is { } otherStale) await Console.Error.WriteLineAsync("warning: " + otherStale + " (this handover binds no UI pages, so the run goes on)");
             if (!parsed.Ui.IsEmpty && FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")) is var uiSandboxes && uiSandboxes.Contains("docker") && !uiSandboxes.Contains("local")
                 && await SandboxProbe.BrowserProblemAsync(ContainerEngine.Name, ContainerEngine.Image(Environment.GetEnvironmentVariable),
                     Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER") is { Length: > 0 } cu ? cu : null, cts.Token) is { } noBrowser)
             {
-                Console.Error.WriteLine(noBrowser);
+                await Console.Error.WriteLineAsync(noBrowser.ToString());
                 return new RunOutcome("refused", noBrowser.ToString(), 2);
             }
 
@@ -242,7 +242,7 @@ try
                         Factory.Harness.Policy.CostBudgetPolicyFile.Load(settings.RepoPath), workItem, DateTimeOffset.UtcNow, cts.Token);
                     if (refusal is not null)
                     {
-                        Console.Error.WriteLine("refused: " + refusal);
+                        await Console.Error.WriteLineAsync("refused: " + refusal);
                         return new RunOutcome("refused", refusal, 4);
                     }
                 }
@@ -253,14 +253,14 @@ try
                 var maxRounds = int.TryParse(Environment.GetEnvironmentVariable("FACTORY_MAX_FIX_ROUNDS"), out var mr) && mr > 0 ? mr : 2;
                 if (Repair.RoundsRefusal(settings, repairOf, maxRounds) is { } tooMany)
                 {
-                    Console.Error.WriteLine("refused: " + tooMany);
+                    await Console.Error.WriteLineAsync("refused: " + tooMany);
                     return new RunOutcome("refused", tooMany, 1);
                 }
                 var repair = await Repair.FromFailedRunAsync(services, repairOf, cts.Token);
                 if (repair is null)
                 {
                     var nothing = $"run {repairOf} recorded no acceptance, token-lint or CI failure that names a task: nothing to repair";
-                    Console.Error.WriteLine(nothing);
+                    await Console.Error.WriteLineAsync(nothing);
                     return new RunOutcome("refused", nothing, 1);
                 }
                 if (opts.ContainsKey("diagnose"))
@@ -302,7 +302,7 @@ try
             return result is null
                 ? new RunOutcome("no_result", "run ended without a result", 1)
                 : new RunOutcome(result.Status, result.Detail, RunOutcome.ExitCodeOf(result.Status));
-            }, Ended, resets => UsageLimitStop.LogAsync(ServiceWiring.ProgressLedger(settings), runId, resets, CancellationToken.None)); }
+            }, EndedAsync, resets => UsageLimitStop.LogAsync(ServiceWiring.ProgressLedger(settings), runId, resets, CancellationToken.None)); }
             catch (OperationCanceledException) { Console.WriteLine($"run {runId} cancelled"); return 1; } // already recorded as `cancelled` by RecordAsync
         }
 
@@ -310,7 +310,7 @@ try
         {
             var (digest, problems) = await Factory.Harness.Registry.WorkDigestReport.BuildAsync(
                 Required(opts, "registry"), opts.GetValueOrDefault("repo"), opts.GetValueOrDefault("base") ?? "main",
-                long.Parse(opts.GetValueOrDefault("last-look") ?? "0"), int.Parse(opts.GetValueOrDefault("wip") ?? "3"), CancellationToken.None);
+                long.Parse(opts.GetValueOrDefault("last-look") ?? "0", System.Globalization.CultureInfo.InvariantCulture), int.Parse(opts.GetValueOrDefault("wip") ?? "3", System.Globalization.CultureInfo.InvariantCulture), CancellationToken.None);
             Console.Write(Factory.Harness.Registry.WorkDigestReport.Render(digest, problems));
             if (opts.GetValueOrDefault("notify-state") is { } statePath)
             {
@@ -397,7 +397,7 @@ try
         {
             var plan = await Factory.Harness.Registry.WorkDigestReport.PullPlanAsync(
                 Required(opts, "registry"), opts.GetValueOrDefault("repo"), opts.GetValueOrDefault("base") ?? "main",
-                int.Parse(opts.GetValueOrDefault("wip") ?? "3"), CancellationToken.None);
+                int.Parse(opts.GetValueOrDefault("wip") ?? "3", System.Globalization.CultureInfo.InvariantCulture), CancellationToken.None);
             Console.Write(Factory.Harness.Registry.WorkDigestReport.RenderPullPlan(plan));
             return 0;
         }
@@ -606,7 +606,7 @@ try
             var settings = FactorySettings.FromEnvironment(opts.GetValueOrDefault("repo") ?? ".", null, null);
             var gate = new JiraTransitionGate(AcsToolPolicy.Load(Environment.GetEnvironmentVariable("FACTORY_POLICY_DIR") ?? AcsToolPolicy.DefaultDirectory),
                 new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), enforce: false);
-            var rows = await GateShadow.RunAsync(gate, "gate-shadow-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), await File.ReadAllTextAsync(Required(opts, "cases")));
+            var rows = await GateShadow.RunAsync(gate, "gate-shadow-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture), await File.ReadAllTextAsync(Required(opts, "cases")));
             Console.Write(GateShadow.Render(rows));
             return rows.All(r => r.Agrees) ? 0 : 2;
         }
@@ -689,12 +689,12 @@ try
             var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
             var branch = GitWorkspace.IntegrationBranch(runId);
             var split = services.IsSplit;
-            async Task<string?> MergedIn(string repoPath, CancellationToken ct) =>
+            async Task<string?> MergedInAsync(string repoPath, CancellationToken ct) =>
                 CodePrs.Host(opts, repoPath, closeLocal) is { } h
                     ? await h.MergedPullRequestAsync(branch, ct) is { } url ? $"pr {url}" : null
                     : await RunClose.BranchMergedAsync(repoPath, branch, settings.BaseBranch, ct);
             var splitMerged = new RunClose.SplitMerged([.. SplitMerge.Order(services.RepoGits.Keys)
-                .Select(n => new RunClose.RepoMerge(n, ct => MergedIn(services.RepoGits[n].RepoPath, ct)))]);
+                .Select(n => new RunClose.RepoMerge(n, ct => MergedInAsync(services.RepoGits[n].RepoPath, ct)))]);
             var why = await RunClose.RecordAsync(services.Ledger, runId,
                 async ct => split ? await splitMerged.AllAsync(ct)
                     : host is not null

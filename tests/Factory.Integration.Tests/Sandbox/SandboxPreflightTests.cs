@@ -64,7 +64,7 @@ public class SandboxPreflightTests
         Assert.Contains("cannot apply the sandbox's resource limits", p!.What);
         Assert.Contains("podman machine stop, then podman machine set --rootful, then podman machine start", p.ToString());
         Assert.Contains("Delegate=cpu cpuset io memory pids", p.ToString());
-        var probe = asked.Single(a => a.StartsWith("run "));
+        var probe = asked.Single(a => a.StartsWith("run ", StringComparison.Ordinal));
         Assert.Contains("--memory 4g", probe);
         Assert.Contains("--cpus 2", probe);
         Assert.Contains("--pids-limit 1024", probe);

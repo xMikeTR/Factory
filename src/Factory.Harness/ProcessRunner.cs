@@ -86,7 +86,10 @@ public static class ProcessRunner
             timedOut = !ct.IsCancellationRequested;
             try { proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
             if (foregroundExit is null) await proc.WaitForExitAsync(CancellationToken.None);
+            // VSTHRD003 is about a JoinableTaskFactory (UI thread) deadlock, and a console process has none; the task is this method's own TaskCompletionSource.
+#pragma warning disable VSTHRD003
             else await foregroundExit.Task;
+#pragma warning restore VSTHRD003
             if (foregroundExit is not null) await DrainAsync(pumps);
             if (!timedOut) throw;
         }

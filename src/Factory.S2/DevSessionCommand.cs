@@ -76,7 +76,7 @@ public static class DevSessionCommand
 
         async Task RecordMonitorFailureAsync(Exception cause, CancellationToken stop)
         {
-            error.WriteLine($"Live validation stopped: {cause.Message}");
+            await error.WriteLineAsync($"Live validation stopped: {cause.Message}");
             lock (publishLock)
             {
                 var last = current.Validation ?? profile!.Initial;
@@ -104,6 +104,7 @@ public static class DevSessionCommand
             current = current with { Worktree = checkout.Path, Commit = checkout.Commit };
             Publish("starting");
             var sandbox = await OpenSandboxAsync(mode, repo, state, id, checkout.Path, error, token);
+            var removalFailed = false;
             try
             {
                 using var monitorCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -127,7 +128,7 @@ public static class DevSessionCommand
                         try { await RecordMonitorFailureAsync(monitorCause, token); }
                         catch
                         {
-                            applicationStop.Cancel(); // the session is failing: do not leave the app running
+                            await applicationStop.CancelAsync(); // the session is failing: do not leave the app running
                             try { await application; } catch (Exception) { }
                             throw;
                         }
@@ -136,15 +137,21 @@ public static class DevSessionCommand
                 }
                 finally
                 {
-                    monitorCancellation.Cancel();
+                    await monitorCancellation.CancelAsync();
                     await SettleMonitorAsync(monitor);
                 }
             }
             finally
             {
                 await sandbox.DisposeAsync();
-                if (sandbox is DockerSandbox { RemovalFailed: true })
-                    throw new InvalidOperationException("The development container could not be removed.");
+                removalFailed = sandbox is DockerSandbox { RemovalFailed: true };
+                // Said here, never thrown from a finally (that would replace the session's own outcome); a session that otherwise ended cleanly fails below.
+                if (removalFailed) await error.WriteLineAsync("The development container could not be removed.");
+            }
+            if (removalFailed)
+            {
+                Publish("failed", "The development session failed. See the Factory terminal for details.");
+                return 1;
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -154,7 +161,7 @@ public static class DevSessionCommand
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            error.WriteLine(e.Message);
+            await error.WriteLineAsync(e.Message);
             Publish("failed", "The development session failed. See the Factory terminal for details.");
             return 1;
         }
@@ -168,7 +175,10 @@ public static class DevSessionCommand
     public static async Task SettleMonitorAsync(Task? monitor)
     {
         if (monitor is null) return;
+        // VSTHRD003 is about a JoinableTaskFactory (UI thread) deadlock; this CLI has none, and the task is the caller's own, already running, so waiting on it here is the point.
+#pragma warning disable VSTHRD003
         try { await monitor; }
+#pragma warning restore VSTHRD003
         catch (Exception) { }
     }
 
@@ -215,7 +225,7 @@ public static class DevSessionCommand
         {
             if (!process.IsCompleted)
             {
-                application.Cancel();
+                await application.CancelAsync();
                 try { await process; } catch (OperationCanceledException) when (application.IsCancellationRequested) { }
             }
         }
@@ -324,7 +334,7 @@ public static class DevSessionCommand
     {
         if (mode == "local")
         {
-            error.WriteLine("Local development runs trusted code on the host without filesystem or network isolation. Bind the app to 127.0.0.1.");
+            await error.WriteLineAsync("Local development runs trusted code on the host without filesystem or network isolation. Bind the app to 127.0.0.1.");
             return new LocalSandbox(worktree);
         }
 
@@ -351,7 +361,10 @@ public static class DevSessionCommand
             while (!exited.IsCompleted && !process.IsFaulted)
             {
                 if (await ProbeAsync(sandbox, worktree, address, http, startup.Token)) return true;
+                // VSTHRD003 is about a JoinableTaskFactory (UI thread) deadlock; this CLI has none, and the task is the caller's own, already running, so waiting on it here is the point.
+#pragma warning disable VSTHRD003
                 await Task.WhenAny(exited, process, Task.Delay(250, startup.Token));
+#pragma warning restore VSTHRD003
                 startup.Token.ThrowIfCancellationRequested();
             }
         }

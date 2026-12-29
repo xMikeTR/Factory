@@ -26,7 +26,7 @@ public static class KitCommand
         // `--update` is a bare switch. ParseOptions would read `--update true` as the bare form and keep only the last occurrence,
         // so every occurrence is checked in the raw arguments: a value (`--update x`, `--update=x`) is not consent to overwrite local edits.
         for (var i = 0; i < rest.Length; i++)
-            if (rest[i].StartsWith("--update=", StringComparison.Ordinal) || rest[i] == "--update" && i + 1 < rest.Length && !rest[i + 1].StartsWith("--"))
+            if (rest[i].StartsWith("--update=", StringComparison.Ordinal) || rest[i] == "--update" && i + 1 < rest.Length && !rest[i + 1].StartsWith("--", StringComparison.Ordinal))
                 return Usage("--update takes no value", stderr);
         var opts = CliOptions.ParseOptions(rest);
         var json = opts.ContainsKey("json");
@@ -82,7 +82,7 @@ public static class KitCommand
         {
             var parts = line.Split("  ", 2);
             var rel = parts.Length == 2 ? parts[1].Replace('\\', '/') : "";
-            if (parts.Length != 2 || !rel.StartsWith(prefix) || rel.Split('/').Any(p => p is "" or "." or ".."))
+            if (parts.Length != 2 || !rel.StartsWith(prefix, StringComparison.Ordinal) || rel.Split('/').Any(p => p is "" or "." or ".."))
                 throw new InvalidDataException($"MANIFEST.sha256 has an entry that is not under {PreviewDir}");
             var path = Path.Combine(kitRoot, rel);
             if (!File.Exists(path)) throw new InvalidDataException($"{rel} is listed in MANIFEST.sha256 but missing");
