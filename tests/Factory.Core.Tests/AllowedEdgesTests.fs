@@ -84,9 +84,22 @@ let tests: (string * (unit -> unit)) list =
           let h = handover [ el "a" "a/**" None; el "b" "b/**" None ] [ rel "a" "b" ] (Some [ allow "a" []; allow "b" [ "a" ] ])
           let v = AllowedEdges.violations h None Import [ edge "a/x.ts" "b/y.ts" ] |> List.head
           let l = AllowedEdges.explain h v
-          check (l.Contains "the allow list is missing a → b") l
-          check (l.Contains "check why Designc did not emit it") l
+          check (l.Contains "The model has relationship a → b but the allow list lacks it.") l
+          check (l.Contains "check why Designc did not emit it, then resolve it in Designc and generate a fresh handover, or take an allowed local route if one exists") l
           check (not (l.Contains "The design has no relationship")) l
+          check (not (l.Contains "add b to the allows")) "no advice to edit dependencies.json"
+      "allowed edges: a structural or person relationship left out of dependencies.json is not called a missing allow-list entry", fun () ->
+          let judge elements rels from target =
+              let h = handover elements rels (Some [ allow from []; allow target [] ])
+              let v = AllowedEdges.violations h None Import [ edge "f/x.ts" "t/y.ts" ] |> List.head
+              AllowedEdges.explain h v
+          let structural = judge [ el "S/Api" "f/**" None; el "S/Api/Ctl" "t/**" None ] [ rel "S/Api" "S/Api/Ctl" ] "S/Api" "S/Api/Ctl"
+          let person = judge [ { el "p" "f/**" None with Kind = Some "person" }; el "b" "t/**" None ] [ rel "p" "b" ] "p" "b"
+          for l in [ structural; person ] do
+              check (not (l.Contains "lacks it")) l
+              check (l.Contains "structural or involves a person") l
+              check (l.Contains "resolve it in Designc and generate a fresh handover, or take an allowed local route if one exists") l
+              check (not (l.Contains "The design has no relationship")) l
       "allowed edges: a fix only routes through intermediaries local to the task's repo", fun () ->
           let h = handover [ el "a" "a/**" (Some "Api"); el "m" "m/**" (Some "Ui"); el "b" "b/**" (Some "Api") ] []
                       (Some [ allow "a" [ "m" ]; allow "m" [ "b" ]; allow "b" [] ])
