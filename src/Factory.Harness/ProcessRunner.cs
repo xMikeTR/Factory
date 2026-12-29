@@ -25,7 +25,7 @@ public static class ProcessRunner
     public static async Task<ProcessResult> RunAsync(
         string file, IEnumerable<string> args, string workDir, TimeSpan timeout,
         IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true,
-        Action<string>? onLine = null)
+        Action<string>? onLine = null, bool captureOutput = true, Action? onExited = null, Action<int>? onStarted = null)
     {
         var (startFile, startArgs) = ExecutableLookup.ForProcess(file, args);
         var psi = new ProcessStartInfo(startFile)
@@ -42,30 +42,103 @@ public static class ProcessRunner
 
         var output = new StringBuilder();
         var sw = Stopwatch.StartNew();
-        using var proc = new Process { StartInfo = psi };
-        proc.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) output.AppendLine(e.Data); onLine?.Invoke(e.Data); } };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) output.AppendLine(e.Data); onLine?.Invoke(e.Data); } };
+        using var proc = new Process { StartInfo = psi, EnableRaisingEvents = !captureOutput };
+        // A foreground app can leave inherited pipes open after it exits. Follow the process lifetime even in that case.
+        var foregroundExit = captureOutput ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // onExited fires at real process exit, before the bounded output drain: the returned task stays incomplete for up to DrainTimeout longer.
+        if (foregroundExit is not null) proc.Exited += (_, _) => { foregroundExit.TrySetResult(); onExited?.Invoke(); };
+        void ReadLine(object? sender, DataReceivedEventArgs e)
+        {
+            if (e.Data is not { } line) return;
+            if (captureOutput) { lock (output) output.AppendLine(line); }
+            onLine?.Invoke(line);
+        }
+        if (captureOutput)
+        {
+            proc.OutputDataReceived += ReadLine;
+            proc.ErrorDataReceived += ReadLine;
+        }
+        ct.ThrowIfCancellationRequested();
         proc.Start();
-        proc.BeginOutputReadLine();
-        proc.BeginErrorReadLine();
+        onStarted?.Invoke(proc.Id);
+        Task[] pumps = [];
+        if (captureOutput)
+        {
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+        }
+        else
+        {
+            // Bounded chunks: a line with no terminator is flushed at MaxForwardedLine instead of buffering without limit.
+            pumps = [PumpAsync(proc.StandardOutput, onLine), PumpAsync(proc.StandardError, onLine)];
+        }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
         var timedOut = false;
         try
         {
-            await proc.WaitForExitAsync(timeoutCts.Token);
+            if (foregroundExit is null) await proc.WaitForExitAsync(timeoutCts.Token);
+            else await foregroundExit.Task.WaitAsync(timeoutCts.Token);
         }
         catch (OperationCanceledException)
         {
             timedOut = !ct.IsCancellationRequested;
             try { proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
-            await proc.WaitForExitAsync(CancellationToken.None);
+            if (foregroundExit is null) await proc.WaitForExitAsync(CancellationToken.None);
+            // VSTHRD003 is about a JoinableTaskFactory (UI thread) deadlock, and a console process has none; the task is this method's own TaskCompletionSource.
+#pragma warning disable VSTHRD003
+            else await foregroundExit.Task;
+#pragma warning restore VSTHRD003
+            if (foregroundExit is not null) await DrainAsync(pumps);
             if (!timedOut) throw;
         }
+        if (foregroundExit is not null) await DrainAsync(pumps);
 
         string text;
         lock (output) text = output.ToString();
         return new ProcessResult(timedOut ? 124 : proc.ExitCode, text, sw.Elapsed, timedOut);
+    }
+
+    /// Longest piece forwarded as one line when the child writes no newline.
+    internal const int MaxForwardedLine = 8192;
+
+    /// How long the final output may take to drain after the child exits; an inherited pipe held open must not hang shutdown.
+    internal static TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
+    private static async Task DrainAsync(Task[] pumps)
+    {
+        try { await Task.WhenAll(pumps).WaitAsync(DrainTimeout); }
+        catch { /* timed out, or the pipe broke: what arrived is what is kept */ }
+    }
+
+    private static async Task PumpAsync(StreamReader reader, Action<string>? onLine)
+    {
+        var buffer = new char[4096];
+        var line = new StringBuilder();
+        bool pendingCr = false;
+        try
+        {
+            int n;
+            while ((n = await reader.ReadAsync(buffer)) > 0)
+            {
+                for (var i = 0; i < n; i++)
+                {
+                    var c = buffer[i];
+                    if (pendingCr) { pendingCr = false; if (c == '\n') continue; }
+                    if (c == '\n' || c == '\r')
+                    {
+                        pendingCr = c == '\r';
+                        onLine?.Invoke(line.ToString());
+                        line.Clear();
+                        continue;
+                    }
+                    line.Append(c);
+                    if (line.Length >= MaxForwardedLine) { onLine?.Invoke(line.ToString()); line.Clear(); }
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { /* closed under us */ }
+        if (line.Length > 0) onLine?.Invoke(line.ToString());
     }
 }

@@ -20,7 +20,7 @@ public class UsageLimitProcessTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "err.txt"), stderr);
         var path = Path.Combine(_dir, "claude");
         File.WriteAllText(path, $"#!/bin/sh\ncat >/dev/null\ncat '{_dir}/out.txt'\ncat '{_dir}/err.txt' >&2\nexit {exit}\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
     }
 

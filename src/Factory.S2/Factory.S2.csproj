@@ -25,6 +25,8 @@
   <ItemGroup>
     <None Include="../../prompts/*.md" LinkBase="prompts" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../schemas/plan.schema.json" Link="prompts/plan.schema.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The UI preview kit (`factory-s2 kit`), shipped next to the host. -->
+    <None Include="../../kit/**" Link="kit/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

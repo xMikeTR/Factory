@@ -884,7 +884,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
     {
         var rows = new List<QualityRow>();
         await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
-            if (e is { Kind: LedgerKinds.Verify, Stage: "quality" or "mutation", TaskId: not null, Outcome: not null, Payload: not null })
+            if (e is { Kind: LedgerKinds.Verify, Stage: "quality" or "mutation" or "depth", TaskId: not null, Outcome: not null, Payload: not null })
                 rows.Add(new QualityRow(e.Stage, e.TaskId, e.Outcome, e.Payload));
         return QualityReport.Section(rows) is { } section ? "\n" + section : "";
     }

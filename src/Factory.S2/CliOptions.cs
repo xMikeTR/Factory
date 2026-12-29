@@ -118,9 +118,9 @@ public static class CliOptions
         var d = new Dictionary<string, string>();
         for (var i = 0; i < a.Length; i++)
         {
-            if (!a[i].StartsWith("--")) continue;
+            if (!a[i].StartsWith("--", StringComparison.Ordinal)) continue;
             var key = a[i][2..];
-            var hasValue = i + 1 < a.Length && !a[i + 1].StartsWith("--");
+            var hasValue = i + 1 < a.Length && !a[i + 1].StartsWith("--", StringComparison.Ordinal);
             d[key] = hasValue ? a[++i] : "true";
         }
         return d;

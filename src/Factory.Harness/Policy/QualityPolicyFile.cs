@@ -24,8 +24,14 @@ public sealed record AllowListPolicy(QualityMode Default, IReadOnlyDictionary<st
 public sealed record QualityPolicy(QualityMode Mode, QualityThresholds Thresholds, MutationPolicy? Mutation = null, bool Coverage = false,
     IReadOnlyList<ForbiddenDependency>? ForbidRules = null, IReadOnlyList<string>? FlakyCommands = null,
     IReadOnlyList<ForbiddenDependency>? ForbidNamespaceRules = null, UiPolicy? Ui = null, AllowListPolicy? AllowList = null,
-    QualityMode? FileSize = null, int? MaxFileLines = null)
+    QualityMode? FileSize = null, int? MaxFileLines = null, QualityMode? Depth = null, double? DepthRatio = null, int? DepthMinSurface = null)
 {
+    /// The depth report's mode: report unless the file turns it off. It never blocks.
+    public QualityMode DepthMode => Depth ?? QualityMode.Report;
+
+    /// The depth thresholds: body lines per public member under `Ratio`, with at least `MinSurface` public members.
+    public DepthThresholds DepthLimits => new(DepthRatio ?? Factory.Core.Depth.defaults.Ratio, DepthMinSurface ?? Factory.Core.Depth.defaults.MinSurface);
+
     /// Namespace dependencies this repo forbids, read from the compiled assemblies (ArchUnitNET). Patterns are namespace paths: Fares/Domain/**.
     public IReadOnlyList<ForbiddenDependency> ForbidNamespaces => ForbidNamespaceRules ?? [];
 
@@ -55,6 +61,9 @@ public sealed record QualityPolicy(QualityMode Mode, QualityThresholds Threshold
 ///     flaky: ["dotnet test --filter Slow"]  # commands (substrings) whose failure is re-run once alone
 ///     fileSize: off | report | block  # the file-size ratchet; unset takes FACTORY_FILE_SIZE_MODE, else block
 ///     maxFileLines: 1000              # the file-size limit; unset takes FACTORY_MAX_FILE_LINES, else 1000
+///     depth: off | report             # the module-depth report (pass-throughs, shallow files); default report; never blocks
+///     depthRatio: 8                   # a file is shallow under this many body lines per public member
+///     depthMinSurface: 5              # ... when it has at least this many public members
 ///     mutationMinScore: 0.8           # share of mutants on changed lines the tests must kill
 public static class QualityPolicyFile
 {
@@ -78,6 +87,9 @@ public static class QualityPolicyFile
         public object? AllowList { get; set; }
         public string? FileSize { get; set; }
         public int? MaxFileLines { get; set; }
+        public string? Depth { get; set; }
+        public double? DepthRatio { get; set; }
+        public int? DepthMinSurface { get; set; }
     }
 
     private sealed class UiSection { public List<string>? Globs { get; set; } public List<string>? TestGlobs { get; set; } }
@@ -101,6 +113,10 @@ public static class QualityPolicyFile
         if (q.MaxCrap is <= 0) errors.Add("quality.maxCrap: must be > 0");
         if (q.MaxLines is <= 0) errors.Add("quality.maxLines: must be > 0");
         var fileSize = q.FileSize is null ? null : Mode("fileSize", q.FileSize, QualityMode.Block, errors);
+        if (q.Depth?.Trim().ToLowerInvariant() == "block") errors.Add("quality.depth: depth is report-only (use off|report)");
+        var depth = q.Depth is null || string.Equals(q.Depth.Trim(), "block", StringComparison.OrdinalIgnoreCase) ? null : Mode("depth", q.Depth, QualityMode.Report, errors);
+        if (q.DepthRatio is <= 0) errors.Add("quality.depthRatio: must be > 0");
+        if (q.DepthMinSurface is <= 0) errors.Add("quality.depthMinSurface: must be > 0");
         if (q.MaxFileLines is <= 0) errors.Add("quality.maxFileLines: must be > 0");
         if (q.MutationMinScore is <= 0 or > 1) errors.Add("quality.mutationMinScore: must be in (0, 1]");
 
@@ -112,7 +128,7 @@ public static class QualityPolicyFile
         if (errors.Count > 0) throw new FactoryRejectedException($"{path} is invalid", errors.ToArray());
         var d = Default.Thresholds;
         return new QualityPolicy(mode!.Value, new QualityThresholds(q.MaxCyclomatic ?? d.MaxCyclomatic, q.MaxCrap ?? d.MaxCrap, q.MaxLines ?? d.MaxLines),
-            new MutationPolicy(mutation!.Value, new MutationThresholds(q.MutationMinScore ?? 0.8)), q.Coverage ?? false, forbid, (q.Flaky ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList(), forbidNamespaces, ui, allowList, fileSize, q.MaxFileLines);
+            new MutationPolicy(mutation!.Value, new MutationThresholds(q.MutationMinScore ?? 0.8)), q.Coverage ?? false, forbid, (q.Flaky ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList(), forbidNamespaces, ui, allowList, fileSize, q.MaxFileLines, depth, q.DepthRatio, q.DepthMinSurface);
     }
 
     /// `allowList`: absent inherits the global mode; a word applies to every repo; a map names repos (the others inherit). `off` is not offered.

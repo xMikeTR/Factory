@@ -1,0 +1,3 @@
+# Test names use underscores (Method_condition_result); CA1707 would flag every one of them.
+[*.cs]
+dotnet_diagnostic.CA1707.severity = none

@@ -15,6 +15,8 @@ using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.C
 /// needs. One line per problem and the exact fix. Never makes a model call. Exit 0 when all is fine, 1 when there are problems.
 public static class Doctor
 {
+    private static readonly string[] VertexProviderVars = ["FACTORY_PROVIDER", "FACTORY_REVIEWER_PROVIDER"];
+
     public static async Task<int> RunAsync(SetupContext ctx, TextWriter o, CancellationToken ct)
     {
         var problems = 0;
@@ -98,7 +100,7 @@ public static class Doctor
                 + $"Fix: factory-s2 config set {CommandList.Name} \"{CommandList.NodeSuggestion}\"   (or: factory-s2 setup --section commands)");
         else Ok($"commands the agent may run: {(commands.Length == 0 ? CommandList.DotnetDefault : commands)} ({CommandList.Name}, from {commandsSource})");
 
-        var vertex = !unconfigured && new[] { "FACTORY_PROVIDER", "FACTORY_REVIEWER_PROVIDER" }.Any(n => Get(n) == "vertex");
+        var vertex = !unconfigured && VertexProviderVars.Any(n => Get(n) == "vertex");
         if (vertex)
         {
             if (ctx.AdcFound()) Ok("Application Default Credentials found");
@@ -123,7 +125,8 @@ public static class Doctor
             var names = FallbackSandboxFactory.Parse(Get("FACTORY_SANDBOX") is { Length: > 0 } s ? s : null);
             var engine = Get("FACTORY_CONTAINER_ENGINE") is { Length: > 0 } e ? e : "podman";
             if (await SandboxPreflight.ProblemAsync(names, localFallbackOk: false, ctx.IsWindows, ctx.OnPath, engine, ctx.Engine(engine),
-                    ContainerEngine.Image(Get), ct) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
+                    ContainerEngine.Image(Get), ct,
+                    limitsStatus: v => { if (SandboxPreflight.IsLimitsWarning(v)) o.WriteLine($"WARNING  {v}"); }) is { } sandbox) Problem(sandbox.What, [.. sandbox.Fixes]);
             else if (await SandboxPreflight.StaleImageProblemAsync(names, engine, ctx.Engine(engine), ContainerEngine.Image(Get), ct) is { } stale)
                 Note(UiOnly(stale));
             else if (names.Contains("docker") && ctx.BrowserProbe is { } browser && await browser(engine, ContainerEngine.Image(Get), ct) is { } noBrowser)
@@ -243,7 +246,7 @@ public static class Doctor
         }
         string baseBranch0() => Get("FACTORY_BASE_BRANCH") is { Length: > 0 } b0 ? b0 : "main";
 
-        o.WriteLine(problems == 0 ? "all fine" : $"{problems} problem(s)");
+        await o.WriteLineAsync(problems == 0 ? "all fine" : $"{problems} problem(s)");
         return problems == 0 ? 0 : 1;
     }
 
@@ -251,11 +254,11 @@ public static class Doctor
 
     private static string[] FixesFor(string title, string[] errors)
     {
-        if (title.StartsWith("no Vertex project")) return ["factory-s2 config set FACTORY_VERTEX_PROJECT <project>"];
-        if (title.StartsWith("no gateway key"))
+        if (title.StartsWith("no Vertex project", StringComparison.Ordinal)) return ["factory-s2 config set FACTORY_VERTEX_PROJECT <project>"];
+        if (title.StartsWith("no gateway key", StringComparison.Ordinal))
             return [$"export {(errors.Any(e => e.Contains("ANTHROPIC_API_KEY")) ? "ANTHROPIC_API_KEY" : "FACTORY_GATEWAY_KEY")}=<key>   (in ~/.profile; keys are never stored in the config file)"];
-        if (title.StartsWith("FACTORY_PROVIDER is invalid")) return ["factory-s2 config set FACTORY_PROVIDER vertex   (or anthropic, claude-code, openai)"];
-        if (title.StartsWith("the reviewer is not independent"))
+        if (title.StartsWith("FACTORY_PROVIDER is invalid", StringComparison.Ordinal)) return ["factory-s2 config set FACTORY_PROVIDER vertex   (or anthropic, claude-code, openai)"];
+        if (title.StartsWith("the reviewer is not independent", StringComparison.Ordinal))
             return [.. errors, "factory-s2 setup   (picks a Gemini reviewer on Vertex, or same-family)"];
         return errors;
     }
