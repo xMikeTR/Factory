@@ -90,7 +90,7 @@ public sealed record GatewayOptions(ModelProvider Provider, Uri? Endpoint, strin
         ModelProvider.Vertex => VertexOpenAIClient(ModelFor(tier)),
         ModelProvider.OpenAICompatible => new OpenAIClient(new ApiKeyCredential(ApiKey), OpenAIOptions(ModelFor(tier)))
             .GetChatClient(ModelFor(tier)).AsIChatClient().AsBuilder().Use(inner => new OpenAIPromptCacheKeyChatClient(inner)).Build(),
-        _ => throw new ArgumentOutOfRangeException(nameof(Provider), Provider, null),
+        _ => throw new InvalidOperationException($"unsupported model provider: {Provider}"),
     };
 
     /// The client for a catalog row, by its protocol. Catalog routing calls Vertex directly with ADC (decision D1).

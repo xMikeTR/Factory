@@ -23,8 +23,11 @@ public static class RegistryProgress
 /// An ILedger that, after an attempt starts, a task changes state or the attempt ends, projects the run
 /// onto the registry so designc's Build view moves with it. The event is always logged first; projecting
 /// is best effort and never fails the run (no registry folder, or no handover copy yet, projects nothing).
-public sealed class RegistryProgressLedger(ILedger inner, string registryPath, Func<string, HandoverRef> handover, Factory.Core.Limits limits) : ILedger
+public sealed class RegistryProgressLedger(ILedger inner, string registryPath, Func<string, HandoverRef> handover, Factory.Core.Limits limits) : ILedger, IDisposable
 {
+    /// The ledger it wraps belongs to it: disposing this disposes that too.
+    public void Dispose() => (inner as IDisposable)?.Dispose();
+
     private static readonly HashSet<string> Progress = [LedgerKinds.RunStarted, LedgerKinds.RunStage, LedgerKinds.TaskEvent, LedgerKinds.Run, LedgerKinds.RunAborted];
 
     public async ValueTask AppendAsync(LedgerEvent e, CancellationToken ct = default)

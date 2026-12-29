@@ -137,7 +137,7 @@ public class MachineSlotTests : IDisposable
     public void Dispose() => Directory.Delete(Path.GetDirectoryName(_lock)!, recursive: true);
 
     // Each MachineSlot opens its own file handle on the same lock file, exactly as another process would.
-    private MachineSlot Slot(Action<string>? onWait = null) => new(_lock, onWait, TimeSpan.FromMilliseconds(10));
+    private MachineSlot Slot(Func<string, Task>? onWait = null) => new(_lock, onWait, TimeSpan.FromMilliseconds(10));
 
     [Fact]
     public async Task A_second_holder_waits_and_says_so_until_the_first_lets_go()
@@ -145,7 +145,7 @@ public class MachineSlotTests : IDisposable
         var waits = new List<string>();
         var first = await Slot().AcquireAsync(default);
 
-        var second = Slot(waits.Add).AcquireAsync(default);
+        var second = Slot(m => { waits.Add(m); return Task.CompletedTask; }).AcquireAsync(default);
         await Task.Delay(100);
         Assert.False(second.IsCompleted);
         Assert.Equal(["waiting for the test slot"], waits);

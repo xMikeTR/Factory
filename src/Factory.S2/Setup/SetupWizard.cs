@@ -62,7 +62,7 @@ public static class SetupWizard
                 if (adc) o.WriteLine("Application Default Credentials found.");
                 else o.WriteLine("No Application Default Credentials found. Run: gcloud auth application-default login");
                 var projectDefault = Cur("FACTORY_VERTEX_PROJECT") is { Length: > 0 } p ? p
-                    : Cur("GOOGLE_CLOUD_PROJECT") is { Length: > 0 } g ? g : ctx.GcloudProject() ?? "";
+                    : Cur("GOOGLE_CLOUD_PROJECT") is { Length: > 0 } g ? g : await ctx.GcloudProject(ct) ?? "";
                 want["FACTORY_VERTEX_PROJECT"] = Answer("project", "Vertex project", projectDefault, v => v.Length > 0 ? null : "a project is required");
                 want["FACTORY_VERTEX_REGION"] = Answer("region", "Vertex region", Cur("FACTORY_VERTEX_REGION") is { Length: > 0 } r ? r : "global");
             }

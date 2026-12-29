@@ -167,7 +167,7 @@ public class FeaturesCommandTests(ITestOutputHelper output) : IDisposable
         Assert.Empty(DesigncSchema.Validate(Assert.Single(Rows())));
         Assert.Contains("orders-export: pass (2 runs, 0 failed)", r.Out);
         Assert.True(File.Exists(Path.Combine(_root, "out", "effects", "orders-export--export-all.json")));
-        Assert.False(Factory.S2.AppLauncher.IsServing(new Uri($"http://127.0.0.1:{port}")));
+        Assert.False(await Factory.S2.AppLauncher.IsServingAsync(new Uri($"http://127.0.0.1:{port}")));
     }
 
     [Fact]

@@ -34,7 +34,7 @@ public static class LearningReader
 
     private static async Task<List<Tuple<StatsKey, bool, int, int, DateTime>>> AttemptsAsync(string stateDir, bool learnReviewer, string? registryPath, CancellationToken ct)
     {
-        var ledger = new JsonlLedger(Path.Combine(stateDir, "ledger.jsonl"));
+        using var ledger = new JsonlLedger(Path.Combine(stateDir, "ledger.jsonl"));
         if (!ledger.Exists) return [];
         var bytes = ledger.TotalBytes;
         var registryBytes = RegistryParity.Bytes(registryPath);

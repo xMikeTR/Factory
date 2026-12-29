@@ -37,7 +37,8 @@ public static class ExplainCommand
             return 1;
         }
         var rows = new List<LedgerEvent>();
-        await foreach (var e in new JsonlLedger(ledgerPath).ReadAsync(runId, ct)) rows.Add(e);
+        using var ledger = new JsonlLedger(ledgerPath);
+        await foreach (var e in ledger.ReadAsync(runId, ct)) rows.Add(e);
         if (rows.Count == 0)
         {
             error.WriteLine($"no ledger rows for run {runId} in {Path.Combine(settings.StateDir, "ledger.runs")}");
@@ -51,7 +52,7 @@ public static class ExplainCommand
             output.WriteLine(RunExplainer.ToJson(explanation));
             return 0;
         }
-        var raw = new RawPaths(new JsonlLedger(ledgerPath).RunFile(runId), settings.RunDir(runId), Path.Combine(settings.StateDir, "worktrees", runId));
+        var raw = new RawPaths(ledger.RunFile(runId), settings.RunDir(runId), Path.Combine(settings.StateDir, "worktrees", runId));
         if (opts.ContainsKey("save"))
         {
             Directory.CreateDirectory(settings.RunDir(runId));

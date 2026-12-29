@@ -20,7 +20,7 @@ using Core = Factory.Core.Core;
 public static class ServiceWiring
 {
     /// S2's own ledger, projecting each attempt start, task state change and end onto the registry as it happens.
-    public static ILedger ProgressLedger(FactorySettings settings) => new Factory.Harness.Registry.RegistryProgressLedger(
+    public static Factory.Harness.Registry.RegistryProgressLedger ProgressLedger(FactorySettings settings) => new Factory.Harness.Registry.RegistryProgressLedger(
         new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), settings.RegistryPath,
         id => Factory.Harness.Registry.HandoverRef.From(Factory.Core.Core.ParseHandover(File.ReadAllText(settings.HandoverCopyPath(id)))), settings.TaskLimits);
 
@@ -66,10 +66,10 @@ public static class ServiceWiring
         ISandboxFactory sandboxes = new GatedSandboxFactory(inner, new HeavyGate(
             int.TryParse(Environment.GetEnvironmentVariable("FACTORY_HEAVY_SLOTS"), out var slots) && slots > 0 ? slots : HeavyGate.DefaultSlots,
             // Across processes too: another Factory on this machine may be running its tests. Say so, in the console and the ledger.
-            new MachineSlot(MachineSlot.DefaultPath, message =>
+            new MachineSlot(MachineSlot.DefaultPath, async message =>
             {
-                Console.Error.WriteLine(message);
-                ledger.AppendAsync(new LedgerEvent(runId, "S2", "slot_wait", LedgerKinds.Verify, Outcome: message), default).AsTask().GetAwaiter().GetResult();
+                await Console.Error.WriteLineAsync(message);
+                await ledger.AppendAsync(new LedgerEvent(runId, "S2", "slot_wait", LedgerKinds.Verify, Outcome: message), default);
             })),
             isFlaky: command => flaky.Any(command.Contains),
             onFlakyRetry: command => ledger.AppendAsync(new LedgerEvent(runId, "S2", "flaky_retry", LedgerKinds.Verify, Outcome: "re-run alone", Payload: System.Text.Json.JsonSerializer.Serialize(new { command })), default).AsTask());

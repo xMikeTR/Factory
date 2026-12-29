@@ -28,7 +28,8 @@ public static class StopCommand
         var settings = FactorySettings.FromEnvironment(opts.GetValueOrDefault("repo") ?? ".", opts.GetValueOrDefault("registry"), opts.GetValueOrDefault("base"));
         var runDir = settings.RunDir(runId);
         var rows = new List<LedgerEvent>();
-        await foreach (var e in new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")).ReadAsync(runId, ct)) rows.Add(e);
+        using var ledger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+        await foreach (var e in ledger.ReadAsync(runId, ct)) rows.Add(e);
         if (!rows.Any(r => r.Kind == LedgerKinds.RunStarted))
         {
             error.WriteLine($"No run with id {runId} in {settings.StateDir} (is --repo the code repo the run used?).");
@@ -51,10 +52,10 @@ public static class StopCommand
                 return 0;
             case RunPresence.Gone:
                 var reason = "the run's process was gone (recorded by factory-s2 stop)";
-                try { await Factory.Harness.Registry.RunAttempt.EndAsync(ServiceWiring.ProgressLedger(settings), runId, "cancelled", reason, ct); }
+                try { using var progress = ServiceWiring.ProgressLedger(settings); await Factory.Harness.Registry.RunAttempt.EndAsync(progress, runId, "cancelled", reason, ct); }
                 catch (Exception e) when (e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
                 {   // the registry could not be told (no stored handover yet): the run's own ledger still gets the end
-                    await Factory.Harness.Registry.RunAttempt.EndAsync(new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), runId, "cancelled", reason, ct);
+                    await Factory.Harness.Registry.RunAttempt.EndAsync(ledger, runId, "cancelled", reason, ct);
                 }
                 RunOutcomeFile.Write(runDir, runId, "cancelled", reason, null);
                 output.WriteLine($"Run {runId} is not running any more. Recorded it as cancelled.");

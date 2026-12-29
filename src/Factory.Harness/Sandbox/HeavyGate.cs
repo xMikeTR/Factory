@@ -6,8 +6,11 @@ namespace Factory.Harness.Sandbox;
 ///
 /// With a `MachineSlot`, full checks and isolated re-runs of separate Factory processes on one machine take turns, one at a time;
 /// ordinary heavy commands only use this process's slots.
-public sealed class HeavyGate(int slots, MachineSlot? machine = null)
+public sealed class HeavyGate(int slots, MachineSlot? machine = null) : IDisposable
 {
+    /// Releases the semaphores. Dispose once no command is running or waiting.
+    public void Dispose() { _slots.Dispose(); _turnstile.Dispose(); }
+
     public static int DefaultSlots => Math.Max(1, Environment.ProcessorCount / 4);
 
     private readonly SemaphoreSlim _slots = new(slots, slots);
@@ -68,7 +71,7 @@ public sealed class HeavyGate(int slots, MachineSlot? machine = null)
 
 /// One heavy command at a time across every Factory process on this machine. It is an exclusively opened lock file,
 /// so the OS drops the lock when a process dies (a crash never leaves the slot taken). Works on Linux and Windows.
-public sealed class MachineSlot(string path, Action<string>? onWait = null, TimeSpan? poll = null)
+public sealed class MachineSlot(string path, Func<string, Task>? onWait = null, TimeSpan? poll = null)
 {
     public const string WaitMessage = "waiting for the test slot";
 
@@ -91,7 +94,7 @@ public sealed class MachineSlot(string path, Action<string>? onWait = null, Time
             try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException)
             {
-                if (!told) { told = true; onWait?.Invoke(WaitMessage); }
+                if (!told) { told = true; if (onWait is not null) await onWait(WaitMessage); }
                 await Task.Delay(poll ?? TimeSpan.FromMilliseconds(200), ct);
             }
         }
@@ -108,9 +111,12 @@ public interface IRunsAlone
 /// never taken as evidence: it is re-run once with the machine to itself, and only a second
 /// timeout is reported (as one, exit 124). A command the repo's policy marks flaky (`quality.flaky`) gets the same single
 /// isolated re-run after a plain failure; the second answer stands, and `onFlakyRetry` is told so the retry is never hidden.
-public sealed class GatedSandboxFactory(ISandboxFactory inner, HeavyGate gate, Func<string, bool>? isFlaky = null, Func<string, Task>? onFlakyRetry = null) : ISandboxFactory
+public sealed class GatedSandboxFactory(ISandboxFactory inner, HeavyGate gate, Func<string, bool>? isFlaky = null, Func<string, Task>? onFlakyRetry = null) : ISandboxFactory, IDisposable
 {
     public HeavyGate Gate => gate;
+
+    /// The gate belongs to this factory (it is built for it and only used through it), so disposing the factory disposes the gate.
+    public void Dispose() => gate.Dispose();
 
     public async Task<ICommandSandbox> ForTeamAsync(string teamId, string worktree, CancellationToken ct) =>
         new GatedSandbox(await inner.ForTeamAsync(teamId, worktree, ct), gate, isFlaky, onFlakyRetry);

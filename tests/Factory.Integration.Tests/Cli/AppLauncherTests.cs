@@ -45,11 +45,11 @@ public class AppLauncherTests : IDisposable
         {
             var r = await launcher.StartAsync(CancellationToken.None);
             Assert.True(r.Up, r.Reason);
-            Assert.True(AppLauncher.IsServing(new Uri($"http://127.0.0.1:{port}")));
+            Assert.True(await AppLauncher.IsServingAsync(new Uri($"http://127.0.0.1:{port}")));
         }
         finally { await launcher.StopAsync(); }
 
-        Assert.False(AppLauncher.IsServing(new Uri($"http://127.0.0.1:{port}")));
+        Assert.False(await AppLauncher.IsServingAsync(new Uri($"http://127.0.0.1:{port}")));
         Assert.True(File.Exists(Path.Combine(_logs, "app-1.log")));
     }
 
@@ -64,7 +64,7 @@ public class AppLauncherTests : IDisposable
         await launcher.StopAsync();
         await launcher.StopAsync();
 
-        Assert.False(AppLauncher.IsServing(new Uri($"http://127.0.0.1:{port}")));
+        Assert.False(await AppLauncher.IsServingAsync(new Uri($"http://127.0.0.1:{port}")));
     }
 
     [Fact]

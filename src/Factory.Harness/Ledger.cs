@@ -96,7 +96,7 @@ public interface ILedger
 /// One file per run: `ledger.jsonl` -> `ledger.runs/<runId>.jsonl`, so a read scans only its own run and two processes
 /// on the same repo never append to one file (finding 18). A `ledger.jsonl` left by an older version is still read:
 /// it is never written to again.
-public sealed class JsonlLedger(string path) : ILedger
+public sealed class JsonlLedger(string path) : ILedger, IDisposable
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -126,6 +126,9 @@ public sealed class JsonlLedger(string path) : ILedger
     }
 
     public IAsyncEnumerable<LedgerEvent> ReadAsync(string runId, CancellationToken ct = default) => ReadRowsAsync(runId, ct);
+
+    /// Releases the append gate. Dispose once no append is in flight.
+    public void Dispose() => _gate.Dispose();
 
     /// Every run's rows (learning reads the whole ledger): an old shared file first, then each run's file by name.
     public IAsyncEnumerable<LedgerEvent> ReadAllAsync(CancellationToken ct = default) => ReadRowsAsync(null, ct);

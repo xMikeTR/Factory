@@ -166,13 +166,14 @@ public static class FactoryTelemetry
     public static TracerProvider? CreateTracerProvider(IReadOnlyDictionary<string, string> envIn)
     {
         var env = WithLangfuseDefaults(envIn);
+        Scores?.Dispose();
         Scores = null;
         if (!env.TryGetValue("OTEL_EXPORTER_OTLP_ENDPOINT", out var endpoint) || string.IsNullOrWhiteSpace(endpoint)) return null;
         ExportFailureWarning.Watch();
         if (LangfuseTarget.From(env) is { } langfuse)
         {
             Scores = new LangfuseScores(langfuse);
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => Scores?.Drain(TimeSpan.FromSeconds(3));
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => { Scores?.Drain(TimeSpan.FromSeconds(3)); Scores?.Dispose(); };
         }
         var http = env.TryGetValue("OTEL_EXPORTER_OTLP_PROTOCOL", out var protocol) && protocol == "http/protobuf";
         return Sdk.CreateTracerProviderBuilder()
