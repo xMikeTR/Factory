@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectedCss, placementOf, readMessage, replyFor, transitionFor, type Spec } from "./mockup-logic";
+import { acceptsMessage, renderedReply, selectedCss, placementOf, readMessage, replyFor, transitionFor, type Spec } from "./mockup-logic";
 
 const spec: Spec = {
   screen: "demo", template: "list-detail", data: {},
@@ -50,5 +50,27 @@ describe("replies", () => {
     expect(replyFor(m, "export")).toEqual({ type: "mockup-state", to: "empty" });
     expect(replyFor({ ...m, mode: "select" }, "export")).toMatchObject({ type: "mockup-select", id: "export" });
     expect(replyFor(m, null)).toBeNull();
+  });
+});
+
+describe("revisioned preview", () => {
+  it("accepts positive safe integer revisions and rejects malformed ones", () => {
+    expect(readMessage(msg({ revision: 3 }), parent)?.revision).toBe(3);
+    for (const revision of [0, -1, 1.5, Infinity, "3", null])
+      expect(readMessage(msg({ revision }), parent)).toBeNull();
+  });
+  it("stamps both kinds of click with the rendered revision", () => {
+    const m = readMessage(msg({ revision: 3 }), parent)!;
+    expect(replyFor(m, "export")).toEqual({ type: "mockup-state", to: "empty", revision: 3 });
+    expect(replyFor({ ...m, mode: "select" }, "export")).toMatchObject({ type: "mockup-select", revision: 3 });
+    expect(renderedReply(m)).toEqual({ type: "mockup-rendered", revision: 3, state: "ready" });
+    expect(renderedReply(readMessage(msg(), parent)!)).toBeNull();
+  });
+  it("does not regress a revision, including to a legacy message", () => {
+    const m = readMessage(msg({ revision: 3 }), parent)!;
+    expect(acceptsMessage(m, readMessage(msg({ revision: 2 }), parent)!)).toBe(false);
+    expect(acceptsMessage(m, readMessage(msg(), parent)!)).toBe(false);
+    expect(acceptsMessage(m, { ...m, mode: "select" })).toBe(true);
+    expect(acceptsMessage(m, { ...m, revision: 4 })).toBe(true);
   });
 });

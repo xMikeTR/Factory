@@ -232,6 +232,9 @@ graph TD
   Sandbox -. docker .-> Runner["docker/runner (+ pobserve-check)"]
   CoreTests["Factory.Core.Tests"] --> Core
   IntTests["Factory.Integration.Tests"] --> S2
+  DesigncRelay["designc mockup relay"] <-->|draft and committed revision| PreviewPage["UI preview kit / mockup-page.tsx"]
+  PreviewPage --> PreviewRules["mockup-logic.ts"]
+  PreviewPage --> SpecPreview["SpecPreview and app registry"]
 ```
 
 ## High-Centrality Modules
