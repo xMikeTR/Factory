@@ -314,6 +314,8 @@ public class SandboxSetupTests : SetupTestBase
         static long ParseMem(string s) { var t = s.ToLowerInvariant().TrimEnd('b'); return t[^1] switch { 'g' => long.Parse(t[..^1]) << 30, 'm' => long.Parse(t[..^1]) << 20, 'k' => long.Parse(t[..^1]) << 10, _ => long.Parse(t) }; }
         Assert.Equal("cgroup limits verified", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap.\n"), o));
         Assert.Contains("inconclusive", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support cgroup cpu limit.\n"), o));
+        // A combined warning names a requested limit too, so matching readback must not hide it.
+        Assert.Contains("inconclusive", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: memory and swap limits are not supported\n"), o));
     }
 
     [Fact]

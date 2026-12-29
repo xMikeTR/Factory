@@ -119,7 +119,7 @@ public static class SandboxPreflight
     public static string JudgeLimits(string output, DockerSandboxOptions o)
     {
         // A swap-only warning (Docker without swap-limit support) is not about the three limits requested: those are judged by what reads back.
-        var warnings = string.Join('\n', output.Split('\n').Where(l => !l.Contains("swap", StringComparison.OrdinalIgnoreCase)));
+        var warnings = string.Join('\n', output.Split('\n').Where(l => !IsSwapOnlyWarning(l)));
         if (System.Text.RegularExpressions.Regex.IsMatch(warnings, @"not supported|unsupported|no (swap|cpu|memory|pids|cgroup)|discarding|ignoring|ignored|does not support", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             return "cgroup limits not verified (inconclusive: the engine warned that a limit is unsupported and may have dropped it)";
         string? Get(string key) => System.Text.RegularExpressions.Regex.Match(output, $@"^{key}=(.*)$", System.Text.RegularExpressions.RegexOptions.Multiline) is { Success: true } m ? m.Groups[1].Value.Trim() : null;
@@ -133,6 +133,12 @@ public static class SandboxPreflight
             ? "cgroup limits verified"
             : $"cgroup limits not verified (inconclusive: could not read back the requested {string.Join(", ", bad)} limit from inside the container; it may not be applied)";
     }
+
+    /// The known Docker diagnostic for a kernel without swap accounting, and nothing broader: a line that also names memory, cpu, pids or another limit stays a warning.
+    private static bool IsSwapOnlyWarning(string line) =>
+        System.Text.RegularExpressions.Regex.IsMatch(line.Trim(),
+            @"^(WARNING:\s*)?(Your kernel does not support swap limit capabilities(,| or the cgroup is not mounted)?\.?( Memory limited without swap\.)?|No swap limit support\.?)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private static long? ParseBytes(string s)
     {
