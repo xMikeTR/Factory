@@ -45,7 +45,8 @@ public sealed record SandboxSetupEnv
                 var rel = Path.GetRelativePath(dir, f).Replace('\\', '/');
                 if (rel.Split('/').Any(p => p is "node_modules" or "__pycache__" or ".venv" or ".git" or "bin" or "obj" or ".pytest_cache")) continue;
                 var bytes = File.ReadAllBytes(f).Where(b => b != (byte)'\r').ToArray();
-                sha.TransformBlock(Encoding.UTF8.GetBytes(rel + "\0"), 0, rel.Length + 1, null, 0);
+                var head = Encoding.UTF8.GetBytes(rel + "\0");
+                sha.TransformBlock(head, 0, head.Length, null, 0);
                 sha.TransformBlock(bytes, 0, bytes.Length, null, 0);
             }
         sha.TransformFinalBlock([], 0, 0);

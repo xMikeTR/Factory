@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Factory.Harness;
 using Factory.S2.Setup;
 using Xunit;
@@ -246,6 +247,34 @@ public class SandboxSetupTests : SetupTestBase
         Assert.Contains("disk is full", string.Join(' ', SandboxSetup.Diagnose("no space left on device")));
         Assert.Contains("not recognised", string.Join(' ', SandboxSetup.Diagnose("C:\\secret\\thing exploded")));
         Assert.DoesNotContain("secret", string.Join(' ', SandboxSetup.Diagnose("C:\\secret\\thing exploded")));
+    }
+
+    [Fact]
+    public void Build_sh_and_setup_hash_the_same_inputs_including_non_ascii_names()
+    {
+        var bash = new[] { "/bin/bash", "/usr/bin/bash" }.FirstOrDefault(File.Exists);
+        var repo = SandboxSetupEnv.FindRepoRoot();
+        if (bash is null || repo is null) return; // no bash here: nothing to compare
+        var dir = Path.Combine(Path.GetTempPath(), "hash-parity-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "certs"));
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "certs", "soci\u00e9t\u00e9.crt"), "-----BEGIN CERTIFICATE-----\r\nabc\r\n");
+            File.WriteAllText(Path.Combine(dir, "Dockerfile"), "FROM x\n");
+            File.WriteAllText(Path.Combine(dir, "a.txt"), "a");
+            var lines = File.ReadAllLines(Path.Combine(repo, "docker", "runner", "build.sh"));
+            var from = Array.FindIndex(lines, l => l.StartsWith("sha256_hex()"));
+            var to = Array.FindIndex(lines, l => l.StartsWith("inputs_hash()"));
+            while (lines[to] != "}") to++;
+            var script = Path.Combine(dir, "..", "hash-parity-" + Path.GetFileName(dir) + ".sh");
+            File.WriteAllText(script, string.Join("\n", lines[from..(to + 1)]) + "\ninputs_hash \"$1\"\n");
+            var p = Process.Start(new ProcessStartInfo(bash, [script, dir]) { RedirectStandardOutput = true, Environment = { ["LC_ALL"] = "C.UTF-8" } })!;
+            var shell = p.StandardOutput.ReadToEnd().Trim();
+            p.WaitForExit();
+            File.Delete(script);
+            Assert.Equal(SandboxSetupEnv.HashInputs([dir]), shell);
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     [Fact]
