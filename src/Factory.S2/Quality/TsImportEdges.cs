@@ -22,6 +22,19 @@ public static class TsImportEdges
         catch (JsonException) { return []; }
     }
 
+    /// Like ReadAsync, but a timeout, a missing report or a report that does not parse throws InvalidOperationException instead of
+    /// reading as "no edges": a gate that passes because the tool broke is worse than one that stops.
+    public static async Task<IReadOnlyList<CodeEdge>> ReadStrictAsync(ICommandSandbox sandbox, string worktree, CancellationToken ct)
+    {
+        var r = await sandbox.RunAsync(Command, worktree, TimeSpan.FromMinutes(3), new Dictionary<string, string>(), ct);
+        if (r.TimedOut) throw new InvalidOperationException($"depcruise timed out in {worktree}");
+        var start = Report.Match(r.Output);
+        if (!start.Success) throw new InvalidOperationException($"depcruise gave no report in {worktree} (exit {r.ExitCode}): {r.Tail(300)}");
+        try { return Parse(r.Output[start.Index..]); }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or NullReferenceException)
+        { throw new InvalidOperationException($"depcruise report in {worktree} is not readable: {e.Message}"); }
+    }
+
     public static IReadOnlyList<CodeEdge> Parse(string json)
     {
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true });

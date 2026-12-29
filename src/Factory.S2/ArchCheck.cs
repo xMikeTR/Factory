@@ -20,7 +20,7 @@ public static class ArchCheck
     private const string Snapshot = "arch-check";
     private static readonly string[] TsExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
-    public static async Task<int> RunAsync(string[] args, IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct)
+    public static async Task<int> RunAsync(string[] args, IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct, string? scratchRoot = null)
     {
         const string Usage = "usage: factory-s2 arch check [--handover <dir>] [--repo [<alias>=]<path>] [--baseline <file>] [--base <branch>] [--json]";
         if (args.FirstOrDefault() != "check") { error.WriteLine(Usage); return 2; }
@@ -28,14 +28,14 @@ public static class ArchCheck
         foreach (var flag in new[] { "handover", "baseline", "base", "registry" })
             if (opts.TryGetValue(flag, out var v) && (v is "true" or ""))
             { error.WriteLine($"--{flag} needs a value\n{Usage}"); return 2; }
-        try { return await CheckAsync(opts, repos, output, error, ct); }
+        try { return await CheckAsync(opts, repos, output, error, ct, scratchRoot); }
         catch (OperationCanceledException) { throw; }
         // Anything unexpected (git failed, a file vanished) is not "a new violation": exit 2, so a CI gate cannot mistake it for exit 1.
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or FactoryRejectedException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or FactoryRejectedException or System.ComponentModel.Win32Exception or System.Xml.XmlException)
         { error.WriteLine($"arch check failed: {e.Message}"); return 2; }
     }
 
-    private static async Task<int> CheckAsync(IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct)
+    private static async Task<int> CheckAsync(IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct, string? scratchRoot)
     {
         var json = opts.ContainsKey("json");
         // `--repo Api=.. --repo Ui=..`: every named repo is judged with its own elements; one plain path (or none) judges all elements.
@@ -73,16 +73,26 @@ public static class ArchCheck
             catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { error.WriteLine($"baseline file {baselineFile} is not readable: {e.Message}"); return 2; }
         }
 
+        // A repo alias that names no element would judge nothing and pass: stop, and say what the handover knows.
+        var known = handover.Elements.Select(e => e.Repo?.Value).Where(r => r is not null).Distinct().OrderBy(r => r, StringComparer.Ordinal).ToList();
+        foreach (var (alias, _) in targets)
+            if (alias is not null && !known.Contains(alias))
+            {
+                error.WriteLine($"repo alias '{alias}' matches no element of the handover; known aliases: {(known.Count == 0 ? "(none: the handover's elements name no repo)" : string.Join(", ", known))}");
+                return 2;
+            }
+        var explicitBase = opts.ContainsKey("base");
+
         var notes = new List<string>();
         var before = new List<AllowViolation>();
         var now = new List<AllowViolation>();
         // The baseline checkout lives in a scratch folder, so the check leaves nothing under <repo>/.factory.
-        var scratch = Directory.CreateTempSubdirectory("arch-check-").FullName;
+        var scratch = (scratchRoot is null ? Directory.CreateTempSubdirectory("arch-check-") : Directory.CreateDirectory(Path.Combine(scratchRoot, "arch-check-" + Guid.NewGuid().ToString("N")))).FullName;
         try
         {
             foreach (var (alias, path) in targets)
             {
-                var (b, n) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.BaseBranch, baselinePairs, notes, ct);
+                var (b, n) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.BaseBranch, explicitBase, baselinePairs, notes, ct);
                 before.AddRange(b);
                 now.AddRange(n);
             }
@@ -121,7 +131,7 @@ public static class ArchCheck
     }
 
     private static async Task<(IReadOnlyList<AllowViolation> Before, IReadOnlyList<AllowViolation> Now)> JudgeAsync(
-        Handover handover, string? alias, string repoPath, GitWorkspace git, string baseBranch, IReadOnlyList<(string From, string To)>? pairs, List<string> notes, CancellationToken ct)
+        Handover handover, string? alias, string repoPath, GitWorkspace git, string baseBranch, bool explicitBase, IReadOnlyList<(string From, string To)>? pairs, List<string> notes, CancellationToken ct)
     {
         BaselineCheckout? checkout = null;
         try
@@ -131,6 +141,7 @@ public static class ArchCheck
                 // CI clones often have only origin/<base>, no local branch.
                 var rev = await git.BaseHasRefAsync(baseBranch, ct) ? baseBranch : await git.BaseHasRefAsync($"origin/{baseBranch}", ct) ? $"origin/{baseBranch}" : null;
                 if (rev is not null) checkout = await git.BaselineCheckoutAsync(Snapshot, ct, rev);
+                else if (explicitBase) throw new InvalidOperationException($"--base '{baseBranch}' does not resolve to a commit in {repoPath} (tried '{baseBranch}' and 'origin/{baseBranch}')");
                 else notes.Add($"base branch '{baseBranch}' not found: nothing is treated as debt");
             }
             var before = new List<AllowViolation>();
@@ -147,29 +158,46 @@ public static class ArchCheck
                 else
                 {
                     await using var sandbox = new LocalSandbox();
-                    now.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.Import, Core.ToList(await TsImportEdges.ReadAsync(sandbox, repoPath, ct))));
+                    now.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.Import, Core.ToList(await TsImportEdges.ReadStrictAsync(sandbox, repoPath, ct))));
                     if (checkout is not null)
-                        before.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.Import, Core.ToList(await TsImportEdges.ReadAsync(sandbox, checkout.Path, ct))));
+                        before.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.Import, Core.ToList(await TsImportEdges.ReadStrictAsync(sandbox, checkout.Path, ct))));
                 }
             }
             if (pairs is not null)
-                before.AddRange(pairs.Select(p => new AllowViolation(EdgeKind.ProjectReference, new CodeEdge("", ""), ElementId.NewElementId(p.From), ElementId.NewElementId(p.To))));
+                before.AddRange(pairs.Select(p => new AllowViolation(EdgeKind.ProjectReference, new CodeEdge("", ""), ElementId.NewElementId(p.From), ElementId.NewElementId(p.To), kindOf)));
             return (before, now);
         }
         finally { if (checkout is not null) await checkout.DisposeAsync(); }
     }
 
-    private static bool Skipped(string rel) => rel.Split('/', '\\').Any(s => s is "bin" or "obj" or "node_modules" or ".git" or ".factory");
+    private static readonly HashSet<string> SkippedDirs = [".git", ".factory", "node_modules", "bin", "obj"];
+
+    /// Every file under root, never entering .git, .factory, node_modules, bin or obj (so an unreadable folder inside them is never touched).
+    private static IEnumerable<string> Files(string root)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+                if (!SkippedDirs.Contains(Path.GetFileName(sub))) pending.Push(sub);
+            foreach (var file in Directory.EnumerateFiles(dir)) yield return file;
+        }
+    }
 
     private static bool HasTsFiles(string root) =>
-        Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
-            .Any(f => TsExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase) && !Skipped(Path.GetRelativePath(root, f)));
+        Files(root).Any(f => TsExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
 
     private static List<CodeEdge> ProjectEdges(string root) =>
-        Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
+        Files(root)
+            .Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
             .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
-            .Where(rel => (rel.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)) && !Skipped(rel))
-            .SelectMany(rel => CsprojEdges.Read(rel, File.ReadAllText(Path.Combine(root, rel))))
+            .SelectMany(rel =>
+            {
+                try { return CsprojEdges.Read(rel, File.ReadAllText(Path.Combine(root, rel))); }
+                catch (System.Xml.XmlException e) { throw new InvalidOperationException($"cannot read project {Path.Combine(root, rel)}: {e.Message}"); }
+            })
             .ToList();
 
     private static string KindName(EdgeKind k) => k.IsProjectReference ? "project" : k.IsAssemblyUse ? "assembly" : "import";

@@ -10,6 +10,7 @@ using FsCore = Factory.Core.Core;
 namespace Factory.Integration.Tests.Cli;
 
 /// `factory-s2 arch check`: the run's allow-list judge and ratchet on the working tree, against a frozen handover, with no run and no container.
+[Collection(Support.ProcessEnvCollection.Name)] // one test puts a stand-in depcruise on the PATH
 public class ArchCheckTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("arch-check").FullName;
@@ -17,9 +18,9 @@ public class ArchCheckTests : IDisposable
 
     public void Dispose() { try { Directory.Delete(_root, true); } catch (IOException) { } }
 
-    private static ElementSpec El(string id, string area) =>
+    private static ElementSpec El(string id, string area, string? repo = null) =>
         new(ElementId.NewElementId(id), id, FsCore.ToList([PathPatternModule.createOrFail(area)]), RiskLevel.Low, true,
-            Microsoft.FSharp.Core.FSharpOption<string>.None, Microsoft.FSharp.Core.FSharpOption<string>.Some("Thin: the api owns the data"),
+            repo is null ? Microsoft.FSharp.Core.FSharpOption<string>.None : Microsoft.FSharp.Core.FSharpOption<string>.Some(repo), Microsoft.FSharp.Core.FSharpOption<string>.Some("Thin: the api owns the data"),
             Microsoft.FSharp.Collections.FSharpList<ElementGap>.Empty, Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     private async Task<string> WriteHandoverAsync()
@@ -48,13 +49,17 @@ public class ArchCheckTests : IDisposable
         }
     }
 
-    private static async Task<(int Code, string Out, string Err)> RunAsync(string repo, params string[] flags)
+    private string? _scratch;
+
+    private async Task<(int Code, string Out, string Err)> RunAsync(string repo, params string[] flags) => await RunWithAsync(RepoMap.Parse([repo]), flags);
+
+    private static async Task<(int Code, string Out, string Err)> RunWithAsync(RepoMap repos, string[] flags, string? scratch = null)
     {
         var opts = new Dictionary<string, string>();
         for (var i = 0; i < flags.Length; i++)
             if (flags[i].StartsWith("--")) opts[flags[i][2..]] = i + 1 < flags.Length && !flags[i + 1].StartsWith("--") ? flags[++i] : "true";
         var (o, e) = (new StringWriter(), new StringWriter());
-        var code = await ArchCheck.RunAsync(["check"], opts, RepoMap.Parse([repo]), o, e, default);
+        var code = await ArchCheck.RunAsync(["check"], opts, repos, o, e, default, scratch);
         return (code, o.ToString(), e.ToString());
     }
 
@@ -194,7 +199,18 @@ public class ArchCheckTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Repo, ".factory")), "nothing is written under the repo");
         var worktrees = await ProcessRunner.RunAsync("git", ["worktree", "list", "--porcelain"], Repo, TimeSpan.FromSeconds(30));
         Assert.Equal(1, worktrees.Output.Split('\n').Count(l => l.StartsWith("worktree ")));
-        Assert.Empty(Directory.EnumerateDirectories(Path.GetTempPath(), "arch-check-*").Where(d => Directory.GetCreationTimeUtc(d) > DateTime.UtcNow.AddMinutes(-1) && Directory.GetFileSystemEntries(d).Length > 0));
+    }
+
+    [Fact]
+    public async Task The_baseline_scratch_folder_is_removed_when_the_check_ends()
+    {
+        await SeedAsync(Proj());
+        _scratch = Path.Combine(_root, "scratch"); // this test's own scratch root: nothing else writes here
+        var (code, _, _) = await RunWithAsync(RepoMap.Parse([Repo]), ["--handover", await WriteHandoverAsync()], _scratch);
+
+        Assert.Equal(0, code);
+        Assert.True(Directory.Exists(_scratch));
+        Assert.Empty(Directory.GetFileSystemEntries(_scratch));
     }
 
     [Fact]
@@ -229,5 +245,118 @@ public class ArchCheckTests : IDisposable
         var tie = Freeze("20261002-dddd", "2026-10-02T10:00:00Z");
         Assert.Equal(tie, StaleHandover.Newest(Path.Combine(_root, "reg")));
         Assert.Null(StaleHandover.Newest(Path.Combine(_root, "empty")));
+    }
+
+    private async Task<string> SeedTsAsync()
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "x.ts"), "export const x = 1;\n");
+        return await WriteHandoverAsync();
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task A_depcruise_that_gives_no_report_exits_2_not_a_pass()
+    {
+        var handover = await SeedTsAsync();
+        var bin = Directory.CreateDirectory(Path.Combine(_root, "bin")).FullName;
+        var fake = Path.Combine(bin, "depcruise");
+        await File.WriteAllTextAsync(fake, "#!/bin/sh\necho boom\nexit 3\n");
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var path = Environment.GetEnvironmentVariable("PATH");
+        Environment.SetEnvironmentVariable("PATH", bin + Path.PathSeparator + path);
+        try
+        {
+            var (code, _, err) = await RunAsync(Repo, "--handover", handover);
+            Assert.Equal(2, code);
+            Assert.Contains("depcruise gave no report", err);
+        }
+        finally { Environment.SetEnvironmentVariable("PATH", path); }
+    }
+
+    [Fact]
+    public async Task A_repo_alias_that_matches_no_element_exits_2_and_lists_the_known_aliases()
+    {
+        await SeedAsync(Proj());
+        var b = await new DesigncHandoverReader().LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "handover"), S2Config.Default, CancellationToken.None);
+        var withRepo = b.WithElements(El("a", "src/A/**", "Api"), El("b", "src/B/**")).WithDependencies(("a", []), ("b", []));
+        var handover = Path.Combine(_root, "h2.json");
+        await File.WriteAllTextAsync(handover, FsCore.HandoverJson(withRepo));
+
+        var (code, _, err) = await RunWithAsync(RepoMap.Parse([$"Typo={Repo}"]), ["--handover", handover]);
+
+        Assert.Equal(2, code);
+        Assert.Contains("repo alias 'Typo' matches no element", err);
+        Assert.Contains("known aliases: Api", err);
+        Assert.Equal(0, (await RunWithAsync(RepoMap.Parse([$"Api={Repo}"]), ["--handover", handover])).Code);
+    }
+
+    [Theory]
+    [InlineData("run", "--repo")]
+    [InlineData("arch", "check", "--repo")]
+    [InlineData("arch", "check", "--repo", "--json")]
+    public void A_repo_flag_without_a_value_is_an_error(params string[] args)
+    {
+        var map = RepoMap.FromArgs(args);
+        Assert.Contains(map.Errors, e => e.Contains("--repo needs a value"));
+    }
+
+    [Fact]
+    public async Task An_explicit_base_that_does_not_resolve_exits_2_but_the_default_base_missing_is_only_a_note()
+    {
+        await SeedAsync(Proj("../B/B.csproj"));
+        var handover = await WriteHandoverAsync();
+
+        var (code, _, err) = await RunAsync(Repo, "--handover", handover, "--base", "nope");
+        Assert.Equal(2, code);
+        Assert.Contains("--base 'nope' does not resolve", err);
+
+        // the default base is main: rename it away and the check still runs, with no baseline
+        Assert.Equal(0, (await ProcessRunner.RunAsync("git", ["branch", "-m", "work"], Repo, TimeSpan.FromSeconds(30))).ExitCode);
+        var (code2, output, _) = await RunAsync(Repo, "--handover", handover);
+        Assert.Equal(1, code2);
+        Assert.Contains("nothing is treated as debt", output);
+    }
+
+    [Fact]
+    public async Task A_git_failure_while_resolving_the_base_exits_2()
+    {
+        await SeedAsync(Proj());
+        var handover = await WriteHandoverAsync();
+        Directory.Delete(Path.Combine(Repo, ".git"), true); // not a repo any more: rev-parse fails with 128, which is not "no such ref"
+
+        var (code, _, err) = await RunAsync(Repo, "--handover", handover);
+
+        Assert.Equal(2, code);
+        Assert.Contains("arch check failed", err);
+    }
+
+    [Fact]
+    public async Task A_malformed_project_file_exits_2_and_names_it()
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "B", "B.csproj"), "<Project><oops");
+
+        var (code, _, err) = await RunAsync(Repo, "--handover", await WriteHandoverAsync());
+
+        Assert.Equal(2, code);
+        Assert.Contains(Path.Combine("src", "B", "B.csproj"), err);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Skipped_folders_are_not_entered_even_when_unreadable()
+    {
+        await SeedAsync(Proj());
+        var handover = await WriteHandoverAsync();
+        var locked = Directory.CreateDirectory(Path.Combine(Repo, "node_modules", "locked")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(Repo, "node_modules", "locked", "P.csproj"), "<Project><oops");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            var (code, _, _) = await RunAsync(Repo, "--handover", handover);
+            Assert.Equal(0, code);
+        }
+        finally { File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
     }
 }
