@@ -119,9 +119,11 @@ module AllowedEdges =
             | vias when listedElsewhere ->
                 // dependencies.json is frozen and hashed with the handover: editing it breaks the next read, so the fix is upstream.
                 let names = vias |> List.map (fun e -> e.Value) |> String.concat ", "
-                let local = if vias.IsEmpty then "" else $" Local route: go through {names}."
-                let lead = if grantsCode then "check why Designc did not emit it, then" else "if the dependency is intended,"
-                $"{lead} resolve it in Designc and generate a fresh handover, or take an allowed local route if one exists (do not edit dependencies.json: it is checked against its frozen hash).{local}"
+                let route = if vias.IsEmpty then "" else $"go through {names}: {f} allows it and it allows {t}. Otherwise "
+                let rest =
+                    if grantsCode then "remove the dependency or move the code; for an intentional design change, check why Designc did not emit it and generate a fresh handover (do not edit dependencies.json: it is checked against its frozen hash)."
+                    else "remove the dependency or move the code. Freezing again will not authorize the edge: Designc leaves structural and person relationships out of dependencies.json."
+                route + rest
             | [] -> "add the relationship in designc if it is intended (a new handover), or move the code."
             | vias ->
                 let names = vias |> List.map (fun e -> e.Value) |> String.concat ", "
