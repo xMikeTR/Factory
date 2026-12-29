@@ -36,11 +36,16 @@ public static class NamespaceGate
         var touched = paths.ToList();
         if (touched.Any(p => CodeFiles.Any(e => p.EndsWith(e, StringComparison.OrdinalIgnoreCase)))) return true;
         if (touched.Count == 0) return false;
-        return Directory.EnumerateFiles(worktree, "*.*", SearchOption.AllDirectories)
-            .Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
-            .Select(f => System.IO.Path.GetRelativePath(worktree, f).Replace('\\', '/'))
-            .Select(f => f.Contains('/') ? f[..(f.LastIndexOf('/') + 1)] : "")
-            .Any(dir => touched.Any(t => t.StartsWith(dir, StringComparison.Ordinal)));
+        // Only the touched paths' ancestor folders (and the root) can hold the project that owns them: look there, not the whole tree.
+        var dirs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var t in touched)
+            for (var d = t.Contains('/') ? t[..t.LastIndexOf('/')] : ""; dirs.Add(d) && d.Length > 0; d = d.Contains('/') ? d[..d.LastIndexOf('/')] : "") { }
+        return dirs.Any(d =>
+        {
+            var full = d.Length == 0 ? worktree : System.IO.Path.Combine(worktree, d);
+            try { return Directory.Exists(full) && (Directory.EnumerateFiles(full, "*.csproj").Any() || Directory.EnumerateFiles(full, "*.fsproj").Any()); }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return false; }
+        });
     }
 
     /// The design's allow list over cross-assembly type use, in the task's repo: the project of each type's assembly is the edge end, so

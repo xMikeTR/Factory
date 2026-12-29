@@ -132,4 +132,18 @@ public class TouchedCleanTests
 
         Assert.DoesNotContain(model.Requests.SelectMany(r => r), m => m.Text.Contains("this task must clear them"));
     }
+
+    [Fact]
+    public async Task The_brief_does_not_ask_to_clear_debt_when_quality_is_off_even_if_the_allow_list_blocks()
+    {
+        var policy = Block with { Mode = QualityMode.Off, AllowList = new AllowListPolicy(QualityMode.Block, new Dictionary<string, QualityMode>()) };
+        var model = new ScriptedChatClient(
+            Say("Approach: add BookingStatus.cs"), Call("declare_done", new { summary = "tests" }), Say("done"),
+            Call("write_file", new { path = NewFile, content = "public enum BookingStatus { Draft }\n" }), Call("declare_done", new { summary = "added" }), Say("done"));
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: policy, seedRepo: r => SeedDebt(r, 2));
+
+        await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
+
+        Assert.DoesNotContain(model.Requests.SelectMany(r => r), m => m.Text.Contains("this task must clear them"));
+    }
 }
