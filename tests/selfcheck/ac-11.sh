@@ -39,14 +39,17 @@ cp scripts/warnings-baseline.json before.json
 [ "$(run --from failed.log)" = 2 ] || fail "a --from log with a build error must exit 2"
 [ "$(run --update --allow-raise --from failed.log)" = 2 ] || fail "--update must refuse a failed-build log"
 cmp -s before.json scripts/warnings-baseline.json || fail "a failed-build log changed the baseline"
-echo "Build FAILED." > failed2.log
+{ w a.cs 1 ""; echo "Build FAILED."; } > failed2.log
 [ "$(run --from failed2.log)" = 2 ] || fail "a log with only 'Build FAILED.' must exit 2"
 
 # a warning whose text quotes an error diagnostic is still a warning, not a build error
 { w a.cs 1 ""; w b.cs 2 ""; echo "/r/src/c.cs(3,5): warning CS8632: text quotes error CS1002: ; expected [/r/src/App.csproj]"; } > quote.log
 [ "$(run --from quote.log)" = 1 ] || fail "a warning quoting 'error CS1002:' must count as a warning (exit 1), not a build error: $(cat err.txt)"
-echo "/r/src/c.cs(3,5): error CS1002: ; expected [/r/src/App.csproj]" > realerr.log
+{ w a.cs 1 ""; echo "/r/src/c.cs(3,5): error CS1002: ; expected [/r/src/App.csproj]"; } > realerr.log
 [ "$(run --from realerr.log)" = 2 ] || fail "a real error diagnostic must exit 2"
+# the originless form (no file(l,c)), with leading whitespace, is an error too
+{ w a.cs 1 ""; echo "  error MSB1009: Project file does not exist."; } > noorigin.log
+[ "$(run --from noorigin.log)" = 2 ] || fail "an originless error diagnostic must exit 2: $(cat err.txt)"
 
 # A relative --from is relative to the caller's directory, not the repository root.
 mkdir -p sub; w a.cs 1 "" > sub/rel.log; { w a.cs 1 ""; w b.cs 2 ""; } > rel.log # the root has a different log of the same name

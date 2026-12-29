@@ -18,10 +18,7 @@ while [ $# -gt 0 ]; do
     *) echo "warnings-ratchet: unknown argument: $1" >&2; exit 2 ;;
   esac; shift
 done
-# An error is a diagnostic whose severity is error: "loc: error CS1234: text". A warning whose text quotes
-# "error CS1002:" has ": warning" before it, so no ": warning " / ": error " may come ahead of the severity.
-err_rx='^(?:(?!: (?:warning|error) ).)*: error [A-Za-z]+\d+:'
-log="$from"; made=""
+log="$from"; made=""; build_rc=""
 case "$log" in ""|/*) ;; *) log="$orig/$log" ;; esac # a relative --from is relative to where the caller stood
 if [ -z "$log" ]; then
   log=$(mktemp "${TMPDIR:-/tmp}/warnings.XXXXXX.log"); made="$log"
@@ -30,17 +27,27 @@ if [ -z "$log" ]; then
   # FactoryAnalyzers=true is explicit so a caller's FactoryAnalyzers=false cannot turn the analyzers off here.
   dotnet build Factory.sln $nr -p:FactoryAnalyzers=true --no-incremental -v:q -nologo -clp:NoSummary > "$log" 2>&1
   rc=$?
-  # A build that failed without an "error ID:" line (a crash, a killed process) must not read as "no warnings".
-  if [ "$rc" -ne 0 ] && ! grep -qP "$err_rx" "$log"; then tail -5 "$log" >&2; echo "warnings-ratchet: dotnet build exited $rc" >&2; exit 2; fi
+  build_rc=$rc
 fi
 [ -r "$log" ] || { echo "warnings-ratchet: cannot read the build log: $log" >&2; exit 2; }
-# A log from a failed build is incomplete, whether we built it or it came in through --from.
-if grep -qP "$err_rx" "$log" || grep -q '^Build FAILED\.' "$log"; then
-  grep -P "$err_rx" "$log" | head -5 >&2; echo "warnings-ratchet: the build has errors" >&2; exit 2
-fi
-python3 - "$log" "$update" "$allow" <<'PY'
+python3 - "$log" "$update" "$allow" "$build_rc" <<'PY'
 import json, os, re, sys, collections
-log, update, allow = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1"
+log, update, allow, build_rc = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1", sys.argv[4]
+# Build errors first. A diagnostic is "origin: SEVERITY ID: text" (origin = "file(l,c)" or a project) or originless,
+# "  error MSB1234: text". The severity field decides, so a warning whose text quotes "error CS1002:" stays a warning.
+# A log from a failed build is incomplete (also via --from); a build that failed without any error line must not read as "no warnings".
+sev_rx = re.compile(r"^(?:\s*|(?P<origin>\S.*?): )(?P<sev>warning|error) [A-Za-z]+\d+: ")
+errors, failed = [], False
+for line in open(log, encoding="utf-8", errors="replace"):
+    line = line.rstrip("\n")
+    if line.startswith("Build FAILED."): failed = True
+    m = sev_rx.match(line)
+    if m and m["sev"] == "error": errors.append(line)
+if errors or failed:
+    print("\n".join(errors[:5]), file=sys.stderr); print("warnings-ratchet: the build has errors", file=sys.stderr); sys.exit(2)
+if build_rc not in ("", "0"):
+    print("".join(open(log, encoding="utf-8", errors="replace").readlines()[-5:]), file=sys.stderr)
+    print(f"warnings-ratchet: dotnet build exited {build_rc}", file=sys.stderr); sys.exit(2)
 base_path = "scripts/warnings-baseline.json"
 # "path(line,col): warning ID: text [/abs/Project.csproj]" (project-level ones have no (line,col); multi-target
 # projects end "[/abs/Project.csproj::TargetFramework=net9.0]"). The same warning repeats per target framework and per
