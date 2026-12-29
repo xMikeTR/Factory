@@ -54,7 +54,10 @@ public class DepthTests
     {
         Assert.Equal(3, CSharpDepth.Measure("R.cs", "public record Customer(int Id, string Name, int Age);").Surface);
         Assert.Equal(3, CSharpDepth.Measure("R.cs", "public record Customer(int Id, string Name, int Age) { public string Name { get; init; } = Name; }").Surface);
-        Assert.Equal(0, CSharpDepth.Measure("R.cs", "public class C(int a, int b);").Surface);
+        Assert.Equal(1, CSharpDepth.Measure("R.cs", "public class C(int a, int b);").Surface); // a public primary constructor, not two properties
+        Assert.Equal(1, CSharpDepth.Measure("R.cs", "public struct S(int a);").Surface);
+        Assert.Equal(0, CSharpDepth.Measure("R.cs", "internal class C(int a);").Surface);
+        Assert.Equal(2, CSharpDepth.Measure("R.cs", "public class C(int a) { public C() : this(1) {} }").Surface); // primary plus explicit
     }
 
     [Fact]
@@ -70,6 +73,13 @@ public class DepthTests
     [InlineData("public int F(int a) => G((a));")]
     [InlineData("public int F(int a) { return ((G((a)))); }")]
     public void Parentheses_do_not_hide_a_pass_through(string method) => Assert.Equal(["F"], Passes(method));
+
+    [Fact]
+    public void A_verbatim_identifier_matches_its_plain_use()
+    {
+        Assert.Equal(["F"], Passes("public int F(int @value) => G(value);"));
+        Assert.Equal(["F"], Passes("public int F(int value) => G(@value);"));
+    }
 
     [Fact]
     public void Conversion_operators_are_public_surface()

@@ -17,12 +17,16 @@ public static class CSharpDepth
         var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m.Body is not null || m.ExpressionBody is not null).ToList();
         var passes = methods.OfType<MethodDeclarationSyntax>().Where(IsPassThrough)
             .Select(m => new PassThrough(m.Identifier.Text, m.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
-        return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties),
+        return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers) + root.DescendantNodes().OfType<TypeDeclarationSyntax>().Count(HasPublicPrimaryConstructor) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties),
             root.DescendantNodes().Where(IsContractMember).Sum(PublicMembers) + root.DescendantNodes().OfType<RecordDeclarationSyntax>().Sum(RecordProperties), BodyLines(root), methods.OfType<MethodDeclarationSyntax>().Count(), ListModule.OfSeq(passes));
     }
 
     /// Members declared directly in an interface or a record (including a record struct): contracts and data shapes.
     private static bool IsContractMember(SyntaxNode n) => n.Parent is InterfaceDeclarationSyntax or RecordDeclarationSyntax;
+
+    /// `public class Service(IDependency d)`: one public constructor. A record's positional parameters are properties instead (RecordProperties).
+    private static bool HasPublicPrimaryConstructor(TypeDeclarationSyntax t) =>
+        t is ClassDeclarationSyntax or StructDeclarationSyntax && t.ParameterList is not null && t.Modifiers.Any(SyntaxKind.PublicKeyword);
 
     /// A positional record's parameters are public properties; one the record also declares explicitly is already counted as that property.
     private static int RecordProperties(RecordDeclarationSyntax r) => r.ParameterList is null ? 0
@@ -61,7 +65,7 @@ public static class CSharpDepth
 
     private static bool IsPassThrough(MethodDeclarationSyntax m)
     {
-        var names = m.ParameterList.Parameters.Select(p => p.Identifier.Text).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        var names = m.ParameterList.Parameters.Select(p => p.Identifier.ValueText).OrderBy(x => x, StringComparer.Ordinal).ToList();
         if (names.Count == 0) return false; // a call with no arguments forwards nothing
         var expr = m.ExpressionBody?.Expression ?? SingleExpression(m.Body);
         expr = Unwrap(expr);
@@ -71,7 +75,7 @@ public static class CSharpDepth
         foreach (var arg in call.ArgumentList.Arguments)
         {
             if (Unwrap(arg.Expression) is not IdentifierNameSyntax id) return false; // a literal, a member access or a computed value adds logic
-            args.Add(id.Identifier.Text);
+            args.Add(id.Identifier.ValueText);
         }
         return args.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(names);
     }
