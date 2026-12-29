@@ -84,7 +84,7 @@ public static class CliHelp
             ["--handover <path>   the frozen handover (default: the newest in <registry>/handovers)", "--repo <dir>   the code repo (default .); `--repo Ui=<dir>` judges only the elements of repo Ui",
              "--baseline <file>   element pairs to treat as debt (a saved --json output, or [{from,to}]) instead of the base branch",
              "--base <branch>   the branch whose crossed pairs are debt (default main)", "--json   print {ok, new, debt, handover:{path, hash}}"],
-            "factory-s2 arch check --handover ../registry/handovers/fares-v3", "0 clean or debt only, 1 a new violation, 2 usage error or no handover"),
+            "factory-s2 arch check --handover ../registry/handovers/fares-v3", "0 clean or debt only, 1 a new violation, 2 usage error, no or unreadable handover or baseline"),
         C("explain", "Debug", "Why a run ended the way it did, and what to do next. Read-only.",
             "factory-s2 explain [run-id] [--repo <dir>] [--json] [--save]",
             ["run-id   the run (default: the latest run in the repo)", "--repo <dir>   (default .)", "--json   machine-readable output", "--save   write explain.md into the run folder"],

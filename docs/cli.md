@@ -313,7 +313,7 @@ factory-s2 arch check [--handover <dir | handover.json>] [--repo [<alias>=]<dir>
 ```
 
 - `--handover <path>`: the frozen handover (default: the newest in `<registry>/handovers`)
-- `--repo <dir>`: the code repo (default .); `--repo Ui=<dir>` judges only the elements of repo Ui
+- `--repo <dir>`: the code repo (default .); `--repo Ui=<dir>` judges only the elements of repo Ui; with several named repos each is judged with its own elements
 - `--baseline <file>`: element pairs to treat as debt (a saved `--json` output, or `[{"from","to"}]`) instead of the base branch
 - `--base <branch>`: the branch whose crossed pairs are debt (default main)
 - `--json`: print `{ok, new, debt, handover:{path, hash}, notes}`
@@ -324,7 +324,9 @@ Example:
 factory-s2 arch check --handover ../registry/handovers/fares-v3
 ```
 
-Exit codes: 0 clean or debt only, 1 a new violation, 2 usage error or no handover.
+Exit codes: 0 clean or debt only, 1 a new violation, 2 usage error, no handover, an unreadable handover or baseline, or a failure to read the code (never 1, so a CI gate cannot mistake it for a violation).
+
+It is read-only: the handover directory is read in memory (not frozen into `.factory/handovers/` as `run` does), and the base-branch checkout is made in a scratch folder and removed afterwards.
 
 It is the same judge and ratchet a run uses (`AllowedEdges`): a pair of elements the base branch already crossed is debt (printed, never failing); a new pair is a violation, printed as `[EDGE from->to]` with Why, Fix and Model lines. TS imports are read with `depcruise` when it is on the PATH (otherwise a note says they were skipped). Type use across assemblies needs a build, so only a run judges it. In CI or a pre-commit hook, one line:
 

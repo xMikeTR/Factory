@@ -44,7 +44,7 @@ public static class StaleHandover
         {
             var info = Read(dir);
             if (info is null) continue;
-            if (best is null || IsNewer(info, best)) { best = info; newest = dir; }
+            if (best is null || !IsNewer(best, info)) { best = info; newest = dir; } // a tie goes to the later name
         }
         return newest;
     }

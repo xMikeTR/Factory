@@ -22,13 +22,30 @@ public static class ArchCheck
 
     public static async Task<int> RunAsync(string[] args, IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct)
     {
-        if (args.FirstOrDefault() != "check") { error.WriteLine("usage: factory-s2 arch check [--handover <dir>] [--repo <alias>=<path>] [--baseline <file>] [--json]"); return 2; }
+        const string Usage = "usage: factory-s2 arch check [--handover <dir>] [--repo [<alias>=]<path>] [--baseline <file>] [--base <branch>] [--json]";
+        if (args.FirstOrDefault() != "check") { error.WriteLine(Usage); return 2; }
+        // A value flag given without its value is a usage error, never a silent default.
+        foreach (var flag in new[] { "handover", "baseline", "base", "registry" })
+            if (opts.TryGetValue(flag, out var v) && (v is "true" or ""))
+            { error.WriteLine($"--{flag} needs a value\n{Usage}"); return 2; }
+        try { return await CheckAsync(opts, repos, output, error, ct); }
+        catch (OperationCanceledException) { throw; }
+        // Anything unexpected (git failed, a file vanished) is not "a new violation": exit 2, so a CI gate cannot mistake it for exit 1.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or FactoryRejectedException or System.ComponentModel.Win32Exception)
+        { error.WriteLine($"arch check failed: {e.Message}"); return 2; }
+    }
+
+    private static async Task<int> CheckAsync(IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct)
+    {
         var json = opts.ContainsKey("json");
-        var repoPath = Path.GetFullPath(repos.Primary ?? ".");
-        var alias = repos.Named.Count > 0 ? repos.Named.Keys.First() : null;
+        // `--repo Api=.. --repo Ui=..`: every named repo is judged with its own elements; one plain path (or none) judges all elements.
+        var targets = repos.Named.Count > 0
+            ? repos.Named.Select(r => ((string?)r.Key, Path.GetFullPath(r.Value))).ToList()
+            : [((string?)null, Path.GetFullPath(repos.Primary ?? "."))];
+        var repoPath = targets[0].Item2;
         var settings = FactorySettings.FromEnvironment(repoPath, opts.GetValueOrDefault("registry"), opts.GetValueOrDefault("base"));
 
-        var source = opts.GetValueOrDefault("handover") is { Length: > 0 } given && given != "true" ? given : LastFrozen(settings);
+        var source = opts.GetValueOrDefault("handover") ?? LastFrozen(settings);
         if (source is null || !(Directory.Exists(source) || File.Exists(source)))
         {
             error.WriteLine(source is null
@@ -37,30 +54,43 @@ public static class ArchCheck
             return 2;
         }
 
+        // Read-only: a handover directory is read in memory, not frozen into <repo>/.factory/handovers/ as `run` does.
         Handover handover;
-        string handoverJson;
         try
         {
-            handoverJson = Path.GetFullPath(await HandoverInput.ResolveAsync(source, settings.StateDir, ct));
-            handover = Core.ParseHandover(await File.ReadAllTextAsync(handoverJson, ct));
+            handover = Directory.Exists(source)
+                ? await new DesigncHandoverReader().LoadAsync(source, S2Config.Default, ct)
+                : Core.ParseHandover(await File.ReadAllTextAsync(source, ct));
         }
         catch (FactoryRejectedException e) { error.WriteLine($"handover {source} is not usable: {e.Message}"); return 2; }
-        var hash = HashOf(source, handoverJson);
+        var hash = HashOf(source);
 
         IReadOnlyList<(string From, string To)>? baselinePairs = null;
-        if (opts.GetValueOrDefault("baseline") is { Length: > 0 } baselineFile && baselineFile != "true")
+        if (opts.GetValueOrDefault("baseline") is { } baselineFile)
         {
             if (!File.Exists(baselineFile)) { error.WriteLine($"baseline file not found: {baselineFile}"); return 2; }
             try { baselinePairs = ReadBaseline(await File.ReadAllTextAsync(baselineFile, ct)); }
-            catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException) { error.WriteLine($"baseline file {baselineFile} is not readable: {e.Message}"); return 2; }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { error.WriteLine($"baseline file {baselineFile} is not readable: {e.Message}"); return 2; }
         }
 
         var notes = new List<string>();
-        var git = new GitWorkspace(repoPath, settings.StateDir);
-        var (before, now) = await JudgeAsync(handover, alias, repoPath, git, settings.BaseBranch, baselinePairs, notes, ct);
-        var (b, c) = (Core.ToList(before), Core.ToList(now));
-        var fresh = AllowedEdges.newSince(b, c).ToList();
-        var debt = AllowedEdges.debt(b, c).Select(p => (p.Item1, p.Item2)).ToList();
+        var before = new List<AllowViolation>();
+        var now = new List<AllowViolation>();
+        // The baseline checkout lives in a scratch folder, so the check leaves nothing under <repo>/.factory.
+        var scratch = Directory.CreateTempSubdirectory("arch-check-").FullName;
+        try
+        {
+            foreach (var (alias, path) in targets)
+            {
+                var (b, n) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.BaseBranch, baselinePairs, notes, ct);
+                before.AddRange(b);
+                now.AddRange(n);
+            }
+        }
+        finally { try { Directory.Delete(scratch, true); } catch (IOException) { } }
+        var (bl, cl) = (Core.ToList(before), Core.ToList(now));
+        var fresh = AllowedEdges.newSince(bl, cl).ToList();
+        var debt = AllowedEdges.debt(bl, cl).Select(p => (p.Item1, p.Item2)).ToList();
 
         output.Write(json ? ToJson(handover, fresh, debt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, notes));
         return fresh.Count == 0 ? 0 : 1;
@@ -76,15 +106,18 @@ public static class ArchCheck
             : null;
     }
 
-    private static string HashOf(string source, string handoverJson) =>
-        DesigncHandoverReader.Hash16(File.ReadAllText(Directory.Exists(source) && File.Exists(Path.Combine(source, "handover.yaml")) ? Path.Combine(source, "handover.yaml") : handoverJson));
+    private static string HashOf(string source) =>
+        DesigncHandoverReader.Hash16(File.ReadAllText(Directory.Exists(source) ? Path.Combine(source, "handover.yaml") : source));
 
     /// A baseline file lists the element pairs to treat as debt: `{"debt":[{"from","to"}]}` (a saved `--json` output) or a bare array of the same.
     public static IReadOnlyList<(string From, string To)> ReadBaseline(string text)
     {
         using var doc = JsonDocument.Parse(text);
         var list = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement : doc.RootElement.GetProperty("debt");
-        return list.EnumerateArray().Select(p => (p.GetProperty("from").GetString()!, p.GetProperty("to").GetString()!)).ToList();
+        string Id(JsonElement p, string name) =>
+            p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } id
+                ? id : throw new FormatException($"every entry needs a non-empty string \"{name}\"");
+        return list.EnumerateArray().Select(p => (Id(p, "from"), Id(p, "to"))).ToList();
     }
 
     private static async Task<(IReadOnlyList<AllowViolation> Before, IReadOnlyList<AllowViolation> Now)> JudgeAsync(
@@ -95,7 +128,9 @@ public static class ArchCheck
         {
             if (pairs is null)
             {
-                if (await git.BaseHasRefAsync(baseBranch, ct)) checkout = await git.BaselineCheckoutAsync(Snapshot, ct, baseBranch);
+                // CI clones often have only origin/<base>, no local branch.
+                var rev = await git.BaseHasRefAsync(baseBranch, ct) ? baseBranch : await git.BaseHasRefAsync($"origin/{baseBranch}", ct) ? $"origin/{baseBranch}" : null;
+                if (rev is not null) checkout = await git.BaselineCheckoutAsync(Snapshot, ct, rev);
                 else notes.Add($"base branch '{baseBranch}' not found: nothing is treated as debt");
             }
             var before = new List<AllowViolation>();
