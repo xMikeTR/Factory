@@ -117,7 +117,7 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
     public async Task Settling_a_cancelled_monitor_does_not_throw()
     {
         using var other = new CancellationTokenSource();
-        other.Cancel();
+        await other.CancelAsync();
         await Factory.S2.DevSessionCommand.SettleMonitorAsync(Task.FromCanceled(other.Token));
         await Factory.S2.DevSessionCommand.SettleMonitorAsync(Task.FromException(new IOException("x")));
         await Factory.S2.DevSessionCommand.SettleMonitorAsync(null);

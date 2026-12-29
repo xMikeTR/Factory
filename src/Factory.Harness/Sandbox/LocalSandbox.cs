@@ -21,7 +21,7 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
         IReadOnlyDictionary<string, string> env, CancellationToken ct) =>
         ProcessRunner.ShellAsync(command, workdir, timeout, ScrubbedEnv(env), ct, inheritEnvironment: false);
 
-    public Task<ProcessResult> RunQuietAsync(string command, string workdir, TimeSpan timeout,
+    public static Task<ProcessResult> RunQuietAsync(string command, string workdir, TimeSpan timeout,
         IReadOnlyDictionary<string, string> env, CancellationToken ct) =>
         ProcessRunner.RunAsync(ProcessRunner.Shell, ["-c", "exec >/dev/null 2>&1\n" + command], workdir, timeout, ScrubbedEnv(env), ct,
             inheritEnvironment: false, captureOutput: false);

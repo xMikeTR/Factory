@@ -191,7 +191,7 @@ public static class CliHelp
     public static string? Closest(string name)
     {
         var best = All.Select(c => (c.Name, D: Distance(name, c.Name))).OrderBy(x => x.D).First();
-        return best.D <= Math.Max(2, name.Length / 3) || All.Any(c => c.Name.StartsWith(name) || name.StartsWith(c.Name)) && best.D <= 6 ? best.Name : null;
+        return best.D <= Math.Max(2, name.Length / 3) || All.Any(c => c.Name.StartsWith(name, StringComparison.Ordinal) || name.StartsWith(c.Name, StringComparison.Ordinal)) && best.D <= 6 ? best.Name : null;
     }
 
     private static int Distance(string a, string b)

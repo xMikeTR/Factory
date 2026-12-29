@@ -44,7 +44,7 @@ public class SandboxSetupTests : SetupTestBase
         return new SetupContext(c.Env, c.ConfigPath, c.Home, c.GcloudProject, c.OnPath, c.TestConnection) { IsWindows = windows, SandboxSetup = env };
     }
 
-    private async Task<(int Exit, string Out)> Section(SetupContext ctx, string stdin = "", params string[] extra)
+    private async Task<(int Exit, string Out)> SectionAsync(SetupContext ctx, string stdin = "", params string[] extra)
     {
         var o = new StringWriter();
         var err = new StringWriter();
@@ -64,22 +64,22 @@ public class SandboxSetupTests : SetupTestBase
     {
         _engine = c => c.Contains("factory.inputs") ? Ok("<no value>") : Healthy(c);
         _hasCerts = true;
-        var (_, o) = await Section(Wired());
+        var (_, o) = await SectionAsync(Wired());
         Assert.Contains("no inputs label", o);
-        Assert.Contains(_calls, c => c.StartsWith("podman build"));
+        Assert.Contains(_calls, c => c.StartsWith("podman build", StringComparison.Ordinal));
 
         _calls.Clear();
         _hasCerts = false;
-        (_, o) = await Section(Wired());
+        (_, o) = await SectionAsync(Wired());
         Assert.Contains("built outside this setup", o);
-        Assert.DoesNotContain(_calls, c => c.StartsWith("podman build"));
+        Assert.DoesNotContain(_calls, c => c.StartsWith("podman build", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task A_healthy_machine_with_a_current_image_runs_the_probe_without_starting_or_building()
     {
         _engine = Healthy;
-        var (exit, o) = await Section(Wired());
+        var (exit, o) = await SectionAsync(Wired());
         Assert.True(exit == 0, o);
         Assert.Contains("ok    podman is running", o);
         Assert.Contains("is current", o);
@@ -96,13 +96,13 @@ public class SandboxSetupTests : SetupTestBase
         ProcessResult Started() { started = true; return Ok(""); }
         _engine = c => c.Contains("machine list") ? Ok("podman-machine-default*\n") : c.Contains("machine start") ? Started()
             : c.Contains("info") ? (started ? Ok("8589934592") : Bad("cannot connect")) : Healthy(c);
-        var (exit, o) = await Section(Wired(), "n\n");
+        var (exit, o) = await SectionAsync(Wired(), "n\n");
         Assert.Equal(1, exit);
         Assert.Contains("the podman machine was not started", o);
         Assert.DoesNotContain(_calls, c => c.Contains("machine start"));
 
         _calls.Clear();
-        (exit, o) = await Section(Wired(), "y\n\n");
+        (exit, o) = await SectionAsync(Wired(), "y\n\n");
         Assert.Equal(0, exit);
         Assert.Contains(_calls, c => c.Contains("machine start"));
     }
@@ -114,7 +114,7 @@ public class SandboxSetupTests : SetupTestBase
         ProcessResult Started() { started = true; return Ok(""); }
         _engine = c => c.Contains("machine list") ? Ok("m\n") : c.Contains("machine start") ? Started()
             : c.Contains("info") ? (started ? Ok("8589934592") : Bad("x")) : Healthy(c);
-        var (exit, o) = await Section(Wired(), "", "--yes");
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(0, exit);
         Assert.Contains("--yes: The podman machine is not running. Start it now (podman machine start)? -> yes (the default)", o);
     }
@@ -123,7 +123,7 @@ public class SandboxSetupTests : SetupTestBase
     public async Task No_machine_is_created_under_yes_and_the_output_says_what_to_run()
     {
         _engine = c => c.Contains("info") ? Bad("x") : c.Contains("machine list") ? Ok("") : Ok("");
-        var (exit, o) = await Section(Wired(), "", "--yes");
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(1, exit);
         Assert.Contains("-> no (the default)", o);
         Assert.Contains("run: podman machine init   then: podman machine start", o);
@@ -135,8 +135,8 @@ public class SandboxSetupTests : SetupTestBase
     public async Task No_machine_and_neither_WSL_nor_Hyper_V_says_so_plainly_and_stops()
     {
         _present.Remove("wsl");
-        _engine = c => c.Contains("info") ? Bad("x") : c.Contains("HypervisorPresent") || c.StartsWith("powershell") ? Ok("False") : Ok("");
-        var (exit, o) = await Section(Wired(), "y\n");
+        _engine = c => c.Contains("info") ? Bad("x") : c.Contains("HypervisorPresent") || c.StartsWith("powershell", StringComparison.Ordinal) ? Ok("False") : Ok("");
+        var (exit, o) = await SectionAsync(Wired(), "y\n");
         Assert.Equal(1, exit);
         Assert.Contains("neither WSL2 nor Hyper-V is available", o);
         Assert.DoesNotContain(_calls, c => c.Contains("machine init"));
@@ -147,35 +147,35 @@ public class SandboxSetupTests : SetupTestBase
     {
         var built = false;
         ProcessResult Built() { built = true; return Ok(""); }
-        _engine = c => c.Contains("image inspect") && c.Contains("factory.inputs") ? (built ? Ok("H1") : Bad("no such image")) : c.Contains(" build ") || c.StartsWith("podman build") ? Built() : Healthy(c);
-        var (exit, o) = await Section(Wired());
+        _engine = c => c.Contains("image inspect") && c.Contains("factory.inputs") ? (built ? Ok("H1") : Bad("no such image")) : c.Contains(" build ") || c.StartsWith("podman build", StringComparison.Ordinal) ? Built() : Healthy(c);
+        var (exit, o) = await SectionAsync(Wired());
         Assert.Equal(0, exit);
         Assert.Contains("the runner image is missing: building it. This is about 5 GB", o);
         Assert.Contains("STEP 1/2: FROM docker.io/library/node", o);
         Assert.Contains("built runner image factory-s2-runner:latest", o);
-        Assert.Contains(_calls, c => c.StartsWith("podman build"));
+        Assert.Contains(_calls, c => c.StartsWith("podman build", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task A_changed_input_rebuilds_but_an_image_without_a_label_is_kept()
     {
         _engine = c => c.Contains("factory.inputs") ? Ok("OLD") : Healthy(c);
-        var (_, o) = await Section(Wired());
+        var (_, o) = await SectionAsync(Wired());
         Assert.Contains("inputs changed", o);
-        Assert.Contains(_calls, c => c.StartsWith("podman build"));
+        Assert.Contains(_calls, c => c.StartsWith("podman build", StringComparison.Ordinal));
 
         _calls.Clear();
         _engine = c => c.Contains("factory.inputs") ? Ok("<no value>") : Healthy(c);
-        (_, o) = await Section(Wired());
+        (_, o) = await SectionAsync(Wired());
         Assert.Contains("built outside this setup", o);
-        Assert.DoesNotContain(_calls, c => c.StartsWith("podman build"));
+        Assert.DoesNotContain(_calls, c => c.StartsWith("podman build", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task A_certificate_error_in_the_build_names_the_company_proxy_and_repeats_none_of_the_output()
     {
-        _engine = c => c.StartsWith("podman build") ? Bad(@"x509: certificate signed by unknown authority at C:\Users\someone\proj token=abc123") : c.Contains("factory.inputs") ? Bad("none") : c.StartsWith("podman build") ? Bad(@"x509: certificate signed by unknown authority at C:\Users\someone\proj token=abc123") : Healthy(c);
-        var (exit, o) = await Section(Wired());
+        _engine = c => c.StartsWith("podman build", StringComparison.Ordinal) ? Bad(@"x509: certificate signed by unknown authority at C:\Users\someone\proj token=abc123") : c.Contains("factory.inputs") ? Bad("none") : c.StartsWith("podman build", StringComparison.Ordinal) ? Bad(@"x509: certificate signed by unknown authority at C:\Users\someone\proj token=abc123") : Healthy(c);
+        var (exit, o) = await SectionAsync(Wired());
         Assert.Equal(1, exit);
         Assert.Contains("a certificate error", o);
         Assert.Contains("company proxy", o);
@@ -188,7 +188,7 @@ public class SandboxSetupTests : SetupTestBase
     {
         _engine = Healthy;
         _probe = u => u == "keep-id" ? [new("write", true, TimeSpan.Zero, "")] : [new("write", true, TimeSpan.Zero, ""), new("delete everything from the host", false, TimeSpan.Zero, "permission denied")];
-        var (exit, o) = await Section(Wired());
+        var (exit, o) = await SectionAsync(Wired());
         Assert.Equal(0, exit);
         Assert.Equal("keep-id", Saved().Env["FACTORY_CONTAINER_USER"]);
         Assert.Contains("step failed as user 0:0: delete everything from the host", o);
@@ -200,7 +200,7 @@ public class SandboxSetupTests : SetupTestBase
     {
         _engine = Healthy;
         _probe = _ => [new("symlink", false, TimeSpan.Zero, "ln: failed C:\\Users\\someone\\x: Operation not permitted")];
-        var (exit, o) = await Section(Wired());
+        var (exit, o) = await SectionAsync(Wired());
         Assert.Equal(1, exit);
         Assert.Contains("the sandbox test failed at: symlink", o);
         Assert.Contains("FACTORY_CONTAINER_USER keep-id", o);
@@ -214,7 +214,7 @@ public class SandboxSetupTests : SetupTestBase
         _engine = Healthy;
         var users = new List<string>();
         _probe = u => { users.Add(u); return [new("write", true, TimeSpan.Zero, "")]; };
-        var (exit, _) = await Section(Wired(windows: false));
+        var (exit, _) = await SectionAsync(Wired(windows: false));
         Assert.Equal(0, exit);
         Assert.Equal(["default"], users);
         Assert.False(Saved().Env.ContainsKey("FACTORY_CONTAINER_USER"));
@@ -224,7 +224,7 @@ public class SandboxSetupTests : SetupTestBase
     public async Task A_missing_podman_is_not_installed_for_you()
     {
         _present.Remove("podman");
-        var (exit, o) = await Section(Wired());
+        var (exit, o) = await SectionAsync(Wired());
         Assert.Equal(1, exit);
         Assert.Contains("podman is not on the PATH", o);
         Assert.Empty(_calls);
@@ -235,7 +235,7 @@ public class SandboxSetupTests : SetupTestBase
     {
         _engine = Healthy;
         _dirs.Clear();
-        var (exit, o) = await Section(Wired());
+        var (exit, o) = await SectionAsync(Wired());
         Assert.Equal(1, exit);
         Assert.Contains("designc's python folder was not found", o);
     }
@@ -311,7 +311,7 @@ public class SandboxSetupTests : SetupTestBase
         var mem = Factory.Harness.Sandbox.DockerSandbox.ResourceLimitArgs(o);
         Assert.NotEmpty(mem);
         string Read(string extra) => extra + $"mem={ParseMem(o.Memory)}\ncpu={(long)(o.Cpus * 100000)} 100000\npids={o.Pids}\n";
-        static long ParseMem(string s) { var t = s.ToLowerInvariant().TrimEnd('b'); return t[^1] switch { 'g' => long.Parse(t[..^1]) << 30, 'm' => long.Parse(t[..^1]) << 20, 'k' => long.Parse(t[..^1]) << 10, _ => long.Parse(t) }; }
+        static long ParseMem(string s) { var t = s.ToLowerInvariant().TrimEnd('b'); return t[^1] switch { 'g' => long.Parse(t[..^1], System.Globalization.CultureInfo.InvariantCulture) << 30, 'm' => long.Parse(t[..^1], System.Globalization.CultureInfo.InvariantCulture) << 20, 'k' => long.Parse(t[..^1], System.Globalization.CultureInfo.InvariantCulture) << 10, _ => long.Parse(t, System.Globalization.CultureInfo.InvariantCulture) }; }
         Assert.Equal("cgroup limits verified", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap.\n"), o));
         Assert.Contains("inconclusive", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support cgroup cpu limit.\n"), o));
         // A combined warning names a requested limit too, so matching readback must not hide it.
@@ -391,7 +391,7 @@ public class SandboxSetupTests : SetupTestBase
             ? [new("write and chmod inside the sandbox", false, TimeSpan.FromSeconds(1), "chmod: changing permissions of 'w.txt': Operation not permitted")]
             : [new("write", true, TimeSpan.FromSeconds(1), "")];
         _engine = Healthy;
-        var (exit, o) = await Section(Wired(), "", "--yes");
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(0, exit);
         Assert.Contains("step failed as user 0:0: write and chmod inside the sandbox", o);
         Assert.Contains("engine said: operation not permitted", o);
@@ -403,7 +403,7 @@ public class SandboxSetupTests : SetupTestBase
     public async Task Setup_reports_unavailable_cgroup_limits_before_the_sandbox_test()
     {
         _engine = c => c.Contains(" run ") && c.Contains("--memory") ? Bad("Error: crun: the requested cgroup controller `memory` is not available") : Healthy(c);
-        var (exit, o) = await Section(Wired(), "", "--yes");
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(1, exit);
         Assert.Contains("cannot apply the sandbox's resource limits", o);
         Assert.Contains("podman machine set --rootful", o);
@@ -419,7 +419,7 @@ public class SandboxSetupTests : SetupTestBase
             ? [new("write and chmod inside the sandbox", false, TimeSpan.FromSeconds(1), secret)]
             : [new("write", true, TimeSpan.FromSeconds(1), "")];
         _engine = Healthy;
-        var (_, o) = await Section(Wired(), "", "--yes");
+        var (_, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Contains("engine said: engine error (details not shown)", o);
         foreach (var leak in new[] { "abc123SECRET", "ghp_XYZ", "jdoe", "Jane Doe", "my project", "Bearer" }) Assert.DoesNotContain(leak, o);
     }
@@ -474,8 +474,8 @@ public class SandboxSetupTests : SetupTestBase
     [Fact]
     public async Task A_failure_prints_each_label_once()
     {
-        _engine = c => c.StartsWith("podman image inspect") ? Bad("none") : c.Contains("build") ? Bad("x509: certificate signed by unknown authority") : Healthy(c);
-        var (exit, o) = await Section(Wired(), "", "--yes");
+        _engine = c => c.StartsWith("podman image inspect", StringComparison.Ordinal) ? Bad("none") : c.Contains("build") ? Bad("x509: certificate signed by unknown authority") : Healthy(c);
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(1, exit);
         Assert.DoesNotContain("fix: cause:", o);
         Assert.DoesNotContain("fix: fix:", o);
@@ -488,7 +488,7 @@ public class SandboxSetupTests : SetupTestBase
     public async Task Npm_is_checked_once_with_the_chosen_user_after_the_user_probes()
     {
         _probe = u => u == "0:0" ? [new("write", false, TimeSpan.FromSeconds(1), "EACCES permission denied")] : [new("write", true, TimeSpan.FromSeconds(1), "")];
-        var (exit, o) = await Section(Wired(), "", "--yes");
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(0, exit);
         Assert.Equal(["1000:1000"], _npmUsers);
         Assert.Contains("FACTORY_CONTAINER_USER=1000:1000", o);
@@ -500,7 +500,7 @@ public class SandboxSetupTests : SetupTestBase
     public async Task A_blocked_public_npm_registry_warns_and_still_saves_the_user()
     {
         _npm = _ => [new("npm reaches the public registry from the bridge network", false, TimeSpan.FromSeconds(1), "npm ERR! network request to https://registry.npmjs.org failed, reason: getaddrinfo ENOTFOUND")];
-        var (exit, o) = await Section(Wired(), "", "--yes");
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(0, exit);
         Assert.Contains("WARN  npm check failed", o);
         Assert.Contains("private npm feed uses its own .npmrc", o);
@@ -512,7 +512,7 @@ public class SandboxSetupTests : SetupTestBase
     public async Task No_user_works_means_npm_is_never_tried()
     {
         _probe = _ => [new("write", false, TimeSpan.FromSeconds(1), "boom")];
-        var (exit, _) = await Section(Wired(), "", "--yes");
+        var (exit, _) = await SectionAsync(Wired(), "", "--yes");
         Assert.Equal(1, exit);
         Assert.Empty(_npmUsers);
     }

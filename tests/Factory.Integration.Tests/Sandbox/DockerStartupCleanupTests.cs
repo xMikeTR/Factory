@@ -14,13 +14,14 @@ public class DockerStartupCleanupTests : IDisposable
     {
         Environment.SetEnvironmentVariable("FACTORY_CONTAINER_ENGINE", _oldEngine);
         Directory.Delete(_dir, true);
+        GC.SuppressFinalize(this);
     }
 
     private string FakeEngine(string removeOutput, int removeExit)
     {
         var path = Path.Combine(_dir, "engine.sh");
         File.WriteAllText(path, $"#!/bin/bash\ncase \"$1\" in\n  run) echo 'run exploded' >&2; exit 1;;\n  rm) echo '{removeOutput}' >&2; exit {removeExit};;\nesac\nexit 0\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Environment.SetEnvironmentVariable("FACTORY_CONTAINER_ENGINE", path);
         return path;
     }
@@ -59,7 +60,7 @@ public class DockerStartupCleanupTests : IDisposable
         var path = Path.Combine(_dir, "engine.sh");
         // The team container and the restore run succeed; removing the restore container does not.
         File.WriteAllText(path, "#!/bin/bash\ncase \"$1\" in\n  rm) case \"$*\" in *-restore*) echo 'Cannot connect to the daemon' >&2; exit 1;; esac;;\nesac\nexit 0\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Environment.SetEnvironmentVariable("FACTORY_CONTAINER_ENGINE", path);
 
         var e = await Assert.ThrowsAsync<InvalidOperationException>(() => DockerSandbox.StartAsync("t", _dir,
@@ -84,7 +85,7 @@ public class DockerStartupCleanupTests : IDisposable
         var log = Path.Combine(_dir, "..", Path.GetFileName(_dir) + "-engine.log");
         var path = Path.Combine(_dir, "engine.sh");
         File.WriteAllText(path, $"#!/bin/bash\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  rm) case \"$*\" in *-restore*) echo 'Cannot connect to the daemon' >&2; exit 1;; esac;;\nesac\nexit 0\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Environment.SetEnvironmentVariable("FACTORY_CONTAINER_ENGINE", path);
         try
         {
@@ -92,7 +93,7 @@ public class DockerStartupCleanupTests : IDisposable
                 new DockerSandboxOptions(NpmFeed: new NpmFeed(npmrc, []), NuGetCache: Path.Combine(_dir, "nuget"), RestoreOnStart: true, ContainerUser: "1000:1000"), default, requireCleanup: true));
 
             Assert.Contains("restore container", e.InnerException?.Message);
-            var runs = File.ReadAllLines(log).Where(l => l.StartsWith("run ")).ToList();
+            var runs = File.ReadAllLines(log).Where(l => l.StartsWith("run ", StringComparison.Ordinal)).ToList();
             Assert.DoesNotContain(runs, l => l.Contains("-restore-npm"));
         }
         finally { File.Delete(npmrc); File.Delete(log); }

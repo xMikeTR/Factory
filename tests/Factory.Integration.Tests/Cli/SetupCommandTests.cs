@@ -18,7 +18,7 @@ public abstract class SetupTestBase : IDisposable
     protected string? Gcloud = "my-gcp-project";
     protected HashSet<string> OnPath = ["node", "gcloud", "docker", "podman"];
     protected List<string> Tested = [];
-    public void Dispose() => Directory.Delete(Root, true);
+    public void Dispose() { Directory.Delete(Root, true); GC.SuppressFinalize(this); }
 
     protected void GiveAdc()
     {

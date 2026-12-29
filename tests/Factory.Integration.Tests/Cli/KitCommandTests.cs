@@ -8,7 +8,7 @@ namespace Factory.Integration.Tests.Cli;
 public class KitCommandTests : IDisposable
 {
     private readonly string _tmp = Directory.CreateTempSubdirectory("kit-test-").FullName;
-    public void Dispose() { try { Directory.Delete(_tmp, true); } catch (IOException) { } }
+    public void Dispose() { try { Directory.Delete(_tmp, true); } catch (IOException) { } GC.SuppressFinalize(this); }
 
     private static string RepoRoot()
     {
@@ -66,7 +66,7 @@ public class KitCommandTests : IDisposable
         var actual = Directory.EnumerateFiles(previewDir, "*", SearchOption.AllDirectories)
             .ToDictionary(f => "ui-contract/preview/" + Path.GetRelativePath(previewDir, f).Replace('\\', '/'), KitCommand.Sha256);
         Assert.Equal(actual.OrderBy(x => x.Key), listed.OrderBy(x => x.Key));
-        Assert.DoesNotContain(listed.Keys, k => k.EndsWith("registry.ts"));
+        Assert.DoesNotContain(listed.Keys, k => k.EndsWith("registry.ts", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -106,8 +106,8 @@ public class KitCommandTests : IDisposable
         Assert.Equal("""{"ok":true,"state":"current","factory_version":2,"app_version":2,"edited":[]}""", r.Out);
         Assert.Equal("export const b = 2;\n", File.ReadAllText(PreviewFile(app, "sub/b.ts")));
         Assert.Equal("2", File.ReadAllText(PreviewFile(app, "KIT_VERSION")).Trim());
-        Assert.Equal(new[] { "keep.txt", "ui-contract" }, Directory.GetFileSystemEntries(app).Select(Path.GetFileName).Order());
-        Assert.Equal(new[] { "preview" }, Directory.GetFileSystemEntries(Path.Combine(app, "ui-contract")).Select(Path.GetFileName));
+        Assert.Equal((string?[])["keep.txt", "ui-contract"], Directory.GetFileSystemEntries(app).Select(Path.GetFileName).Order());
+        Assert.Equal((string?[])["preview"], Directory.GetFileSystemEntries(Path.Combine(app, "ui-contract")).Select(Path.GetFileName));
         var s = Json(Run(kit, "status", "--app", app, "--json").Out);
         Assert.Equal("current", (string?)s["state"]);
         Assert.Equal(2, (int?)s["app_version"]);
@@ -126,7 +126,7 @@ public class KitCommandTests : IDisposable
         Assert.False((bool?)j["ok"]);
         Assert.Equal("edited", (string?)j["state"]);
         Assert.Equal(2, (int?)j["app_version"]);
-        Assert.Equal(new[] { "a.ts" }, j["edited"]!.AsArray().Select(x => (string?)x));
+        Assert.Equal((string?[])["a.ts"], j["edited"]!.AsArray().Select(x => (string?)x));
         Assert.Equal("// local edit\n", File.ReadAllText(PreviewFile(app, "a.ts")));
         Assert.False(File.Exists(PreviewFile(app, "sub/b.ts")));
     }
@@ -144,7 +144,7 @@ public class KitCommandTests : IDisposable
         var folder = Run(kit, "add", "--app", app);
         Assert.Equal(1, folder.Exit);
         Assert.Contains("symbolic link", folder.Err);
-        Assert.Equal(new[] { "victim.txt" }, Directory.GetFileSystemEntries(outside).Select(Path.GetFileName));
+        Assert.Equal((string?[])["victim.txt"], Directory.GetFileSystemEntries(outside).Select(Path.GetFileName));
         Assert.Equal(2, Run(kit, "status", "--app", app, "--json").Exit);
         Directory.Delete(PreviewDir(app));
         // a linked file, and a dangling one
@@ -154,6 +154,23 @@ public class KitCommandTests : IDisposable
         Assert.Equal(1, Run(kit, "add", "--app", app, "--update").Exit);
         Assert.Equal("keep", File.ReadAllText(Path.Combine(outside, "victim.txt")));
         Assert.False(File.Exists(Path.Combine(outside, "not-yet.txt")));
+    }
+
+    // A soft hyphen is ignorable to a culture-sensitive StartsWith (ICU), so "\u00AD--json" would read as "--json" there; ordinal does not.
+    [Fact]
+    public void ParseOptions_does_not_take_a_token_with_a_leading_soft_hyphen_as_a_flag()
+    {
+        var o = Factory.S2.CliOptions.ParseOptions(["\u00AD--json", "--app", "x"]);
+        Assert.Equal(["app"], o.Keys);
+        Assert.Equal("x", o["app"]);
+    }
+
+    [Fact]
+    public void ParseOptions_takes_a_token_with_a_leading_soft_hyphen_as_a_value()
+    {
+        var o = Factory.S2.CliOptions.ParseOptions(["--update", "\u00AD--json"]);
+        Assert.Equal("\u00AD--json", o["update"]);
+        Assert.False(o.ContainsKey("json"));
     }
 
     private static string PreviewDir(string app) => Path.Combine(app, "ui-contract", "preview");
@@ -166,7 +183,7 @@ public class KitCommandTests : IDisposable
         File.WriteAllText(PreviewFile(app, "sub/b.ts"), "// mine\n");
         var j = Json(Run(kit, "status", "--app", app, "--json").Out);
         Assert.Equal("edited", (string?)j["state"]);
-        Assert.Equal(new[] { "sub/b.ts" }, j["edited"]!.AsArray().Select(x => (string?)x));
+        Assert.Equal((string?[])["sub/b.ts"], j["edited"]!.AsArray().Select(x => (string?)x));
     }
 
     [Fact]
@@ -180,7 +197,7 @@ public class KitCommandTests : IDisposable
         var j = Json(Run(kit, "status", "--app", app, "--json").Out);
         Assert.Equal("behind", (string?)j["state"]);
         Assert.Equal(1, (int?)j["app_version"]);
-        Assert.Equal(new[] { "a.ts" }, j["edited"]!.AsArray().Select(x => (string?)x));
+        Assert.Equal((string?[])["a.ts"], j["edited"]!.AsArray().Select(x => (string?)x));
         Assert.Equal(1, Run(kit, "add", "--app", app).Exit);
         Assert.Equal(0, Run(kit, "add", "--app", app, "--update").Exit);
         Assert.Equal("current", (string?)Json(Run(kit, "status", "--app", app, "--json").Out)["state"]);
@@ -211,14 +228,16 @@ public class KitCommandTests : IDisposable
         var outside = Path.Combine(_tmp, "shared-version.txt");
         File.Delete(PreviewFile(app, "KIT_VERSION"));
         File.WriteAllText(outside, "someone else's file\n");
-        Assert.Equal(0, link(outside, PreviewFile(app, "KIT_VERSION")));
+        Assert.Equal(0, link(Utf8Z(outside), Utf8Z(PreviewFile(app, "KIT_VERSION"))));
         Assert.Equal(0, Run(kit, "add", "--app", app).Exit);
         Assert.Equal("someone else's file\n", File.ReadAllText(outside));
         Assert.Equal("2", File.ReadAllText(PreviewFile(app, "KIT_VERSION")).Trim());
     }
 
     [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
-    private static extern int link(string oldpath, string newpath);
+    private static extern int link(byte[] oldpath, byte[] newpath);
+
+    private static byte[] Utf8Z(string s) => System.Text.Encoding.UTF8.GetBytes(s + "\0");
 
     [Fact]
     public void A_folder_where_a_kit_file_goes_is_refused_before_anything_is_written()

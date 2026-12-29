@@ -150,7 +150,7 @@ internal sealed class DevSessionCheckProfile
                 var sample = await SampleAsync(worktree, token);
                 if (fingerprint != sample.Fingerprint)
                 {
-                    active?.Cancel();
+                    if (active is not null) await active.CancelAsync();
                     fingerprint = sample.Fingerprint;
                     observedAt = Stopwatch.GetTimestamp();
                     var modelRevision = Initial.ModelRevision;
@@ -197,7 +197,7 @@ internal sealed class DevSessionCheckProfile
         {
             if (active is not null)
             {
-                active.Cancel();
+                await active.CancelAsync();
                 try { if (check is not null) await check; }
                 finally { active.Dispose(); }
             }
@@ -217,7 +217,7 @@ internal sealed class DevSessionCheckProfile
                 await File.WriteAllBytesAsync(path, input.Bytes, token);
             }
 
-            var result = await sandbox.RunQuietAsync(_settings.Command!, scratch.FullName,
+            var result = await LocalSandbox.RunQuietAsync(_settings.Command!, scratch.FullName,
                 TimeSpan.FromSeconds(_settings.TimeoutSeconds ?? 30), EmptyEnvironment, token);
             var ms = (int)result.Duration.TotalMilliseconds;
             if (result.TimedOut) return new("could_not_run", ms, null, "The check timed out.");
@@ -325,15 +325,16 @@ internal sealed class DevSessionCheckProfile
         // Open nonblocking and without following that component so the check loop stays responsive.
         const int linuxFlags = 0x800 | 0x20000 | 0x80000; // O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
         const int macFlags = 0x4 | 0x100 | 0x1000000;
-        var descriptor = OpenUnix(path, OperatingSystem.IsLinux() ? linuxFlags : macFlags);
+        var descriptor = OpenUnix(System.Text.Encoding.UTF8.GetBytes(path + "\0"), OperatingSystem.IsLinux() ? linuxFlags : macFlags);
         if (descriptor < 0) throw new IOException("Could not open the declared file.");
         var handle = new SafeFileHandle((IntPtr)descriptor, ownsHandle: true);
         try { return new FileStream(handle, FileAccess.Read); }
         catch { handle.Dispose(); throw; }
     }
 
-    [DllImport("libc", EntryPoint = "open")]
-    private static extern int OpenUnix([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+    // The path is passed as NUL-terminated UTF-8 bytes: libc wants bytes, and a byte[] needs no string marshalling.
+    [DllImport("libc", EntryPoint = "open", ExactSpelling = true)]
+    private static extern int OpenUnix(byte[] path, int flags);
 
     private static void Append(IncrementalHash hash, byte[] bytes)
     {

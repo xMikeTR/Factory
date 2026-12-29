@@ -884,7 +884,7 @@ internal sealed partial class TaskLoop(
     private async Task<IReadOnlyList<PackFile>> ContextPackAsync(CancellationToken ct)
     {
         _selection ??= SelectContext(await DefaultContextAsync(ct), []);
-        var written = (await svc.Git.TaskPathsAsync(worktree, runId, ct)).Where(p => !p.StartsWith(".git/") && !p.StartsWith(".factory/")).ToList();
+        var written = (await svc.Git.TaskPathsAsync(worktree, runId, ct)).Where(p => !p.StartsWith(".git/", StringComparison.Ordinal) && !p.StartsWith(".factory/", StringComparison.Ordinal)).ToList();
         var contents = new List<Tuple<ContextEntry, string>>();
         foreach (var entry in ContextPack.withWritten(_selection, ListModule.OfSeq(written)))
         {

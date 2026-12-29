@@ -6,7 +6,7 @@ namespace Factory.Integration.Tests.Cli;
 
 public class ProcessRunnerForegroundTests
 {
-    private static Task<ProcessResult> Run(string script, Action<string> onLine) =>
+    private static Task<ProcessResult> RunAsync(string script, Action<string> onLine) =>
         ProcessRunner.RunAsync("bash", ["-c", script], Environment.CurrentDirectory, TimeSpan.FromSeconds(30), onLine: onLine, captureOutput: false);
 
     [Fact]
@@ -15,7 +15,7 @@ public class ProcessRunnerForegroundTests
         if (OperatingSystem.IsWindows()) return;
         var lines = new List<string>();
 
-        var r = await Run("head -c 40000 /dev/zero | tr '\\0' x", l => { lock (lines) lines.Add(l); });
+        var r = await RunAsync("head -c 40000 /dev/zero | tr '\\0' x", l => { lock (lines) lines.Add(l); });
 
         Assert.True(r.Succeeded);
         lock (lines)
@@ -32,7 +32,7 @@ public class ProcessRunnerForegroundTests
         if (OperatingSystem.IsWindows()) return;
         var lines = new List<string>();
 
-        await Run("echo out; echo err >&2; printf last", l => { lock (lines) lines.Add(l); });
+        await RunAsync("echo out; echo err >&2; printf last", l => { lock (lines) lines.Add(l); });
 
         lock (lines) Assert.Equal(["err", "last", "out"], lines.Order().ToArray());
     }
@@ -44,7 +44,7 @@ public class ProcessRunnerForegroundTests
         var lines = new List<string>();
         var sw = Stopwatch.StartNew();
 
-        var r = await Run("echo done; sleep 30 & exit 3", l => { lock (lines) lines.Add(l); });
+        var r = await RunAsync("echo done; sleep 30 & exit 3", l => { lock (lines) lines.Add(l); });
 
         Assert.Equal(3, r.ExitCode);
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(15), $"took {sw.Elapsed}");

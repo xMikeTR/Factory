@@ -154,14 +154,14 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         IReadOnlyDictionary<string, string> env, CancellationToken ct)
     {
         var dir = Path.GetFullPath(workdir);
-        if (dir != _worktree && !dir.StartsWith(_worktree + Path.DirectorySeparatorChar))
+        if (dir != _worktree && !dir.StartsWith(_worktree + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new ArgumentException($"workdir {dir} is outside the sandbox's worktree {_worktree}", nameof(workdir));
 
         var args = new List<string> { "exec", "-w", ToSandbox(dir) };
         foreach (var (k, v) in BaseEnv().Concat(env)) { args.Add("-e"); args.Add($"{k}={v}"); }
         // Kill inside the container: killing the docker CLI alone would leave the command running.
         var secs = Math.Max(1, (int)Math.Ceiling(timeout.TotalSeconds));
-        args.AddRange([_container, "timeout", "-k", "5", secs.ToString(), "bash", "-c", command]);
+        args.AddRange([_container, "timeout", "-k", "5", secs.ToString(System.Globalization.CultureInfo.InvariantCulture), "bash", "-c", command]);
 
         var r = await ProcessRunner.RunAsync(ContainerEngine.Name, args, dir, timeout + TimeSpan.FromSeconds(15), ct: ct, inheritEnvironment: false,
             env: DockerCliEnv());
@@ -245,7 +245,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         // Login-free copies over the repo's own .npmrc files (see RestoreWithLoginAsync); only ever in the npm container.
         if (withLogin) foreach (var (host, container) in overlays ?? []) args.AddRange(["-v", $"{host}:{container}:ro"]);
         foreach (var (k, v) in BaseEnv("/nuget")) { args.Add("-e"); args.Add($"{k}={v}"); }
-        args.AddRange([o.Image, "timeout", "-k", "5", secs.ToString(), "bash", "-c", command]);
+        args.AddRange([o.Image, "timeout", "-k", "5", secs.ToString(System.Globalization.CultureInfo.InvariantCulture), "bash", "-c", command]);
         return args;
     }
 
@@ -254,7 +254,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
     public static string[] ResourceLimitArgs(DockerSandboxOptions o) =>
     [
         "--memory", o.Memory, "--cpus", o.Cpus.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        "--pids-limit", o.Pids.ToString(), "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+        "--pids-limit", o.Pids.ToString(System.Globalization.CultureInfo.InvariantCulture), "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
     ];
 
     /// Limits, user and mounts shared by the team container and the restore containers.
@@ -290,7 +290,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             if (_requireCleanup || name == _container) RemovalFailed = true;
-            Console.Error.WriteLine(RemovalWarning(name, e.Message));
+            await Console.Error.WriteLineAsync(RemovalWarning(name, e.Message));
         }
     }
 

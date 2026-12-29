@@ -107,7 +107,7 @@ public static class SandboxPreflight
 
     /// Prints the effective limits, cgroup v2 first, then v1. cpu is "quota period" in both.
     /// True for a limits status the user should see: a probe that ran and could not confirm the limits (a skipped probe is not a warning).
-    public static bool IsLimitsWarning(string status) => status.StartsWith("cgroup limits not verified (inconclusive");
+    public static bool IsLimitsWarning(string status) => status.StartsWith("cgroup limits not verified (inconclusive", StringComparison.Ordinal);
 
     public const string ReadLimitsScript =
         "echo mem=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null); " +

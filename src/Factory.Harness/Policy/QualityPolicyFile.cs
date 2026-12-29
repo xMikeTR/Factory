@@ -114,7 +114,7 @@ public static class QualityPolicyFile
         if (q.MaxLines is <= 0) errors.Add("quality.maxLines: must be > 0");
         var fileSize = q.FileSize is null ? null : Mode("fileSize", q.FileSize, QualityMode.Block, errors);
         if (q.Depth?.Trim().ToLowerInvariant() == "block") errors.Add("quality.depth: depth is report-only (use off|report)");
-        var depth = q.Depth is null || q.Depth.Trim().ToLowerInvariant() == "block" ? null : Mode("depth", q.Depth, QualityMode.Report, errors);
+        var depth = q.Depth is null || string.Equals(q.Depth.Trim(), "block", StringComparison.OrdinalIgnoreCase) ? null : Mode("depth", q.Depth, QualityMode.Report, errors);
         if (q.DepthRatio is <= 0) errors.Add("quality.depthRatio: must be > 0");
         if (q.DepthMinSurface is <= 0) errors.Add("quality.depthMinSurface: must be > 0");
         if (q.MaxFileLines is <= 0) errors.Add("quality.maxFileLines: must be > 0");
