@@ -118,7 +118,9 @@ public static class SandboxPreflight
     /// or a value that is missing, "max" or different, is inconclusive. Fixed text only: nothing from the output is repeated.
     public static string JudgeLimits(string output, DockerSandboxOptions o)
     {
-        if (System.Text.RegularExpressions.Regex.IsMatch(output, @"not supported|unsupported|no (swap|cpu|memory|pids|cgroup)|discarding|ignoring|ignored|does not support", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        // A swap-only warning (Docker without swap-limit support) is not about the three limits requested: those are judged by what reads back.
+        var warnings = string.Join('\n', output.Split('\n').Where(l => !l.Contains("swap", StringComparison.OrdinalIgnoreCase)));
+        if (System.Text.RegularExpressions.Regex.IsMatch(warnings, @"not supported|unsupported|no (swap|cpu|memory|pids|cgroup)|discarding|ignoring|ignored|does not support", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             return "cgroup limits not verified (inconclusive: the engine warned that a limit is unsupported and may have dropped it)";
         string? Get(string key) => System.Text.RegularExpressions.Regex.Match(output, $@"^{key}=(.*)$", System.Text.RegularExpressions.RegexOptions.Multiline) is { Success: true } m ? m.Groups[1].Value.Trim() : null;
         var bad = new List<string>();

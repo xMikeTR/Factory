@@ -291,6 +291,32 @@ public class SandboxSetupTests : SetupTestBase
     }
 
     [Fact]
+    public void Diagnose_prefers_the_failed_buildkit_step_over_a_later_parallel_FROM_header()
+    {
+        var log = "#5 [stage-1 2/4] RUN git clone https://example.test/x.git\n#5 0.4 fatal: server certificate verification failed\n" +
+                  "#6 [stage-0 1/2] FROM docker.io/library/debian:12\n#6 CANCELED\n------\n > [stage-1 2/4] RUN git clone https://example.test/x.git:\n" +
+                  "#5 0.4 fatal: server certificate verification failed\n------\nERROR: failed to solve: process \"/bin/sh -c git clone https://example.test/x.git\" did not complete successfully: exit code: 128";
+        var text = string.Join(' ', SandboxSetup.Diagnose(log));
+        Assert.Contains("docker/runner/certs", text);
+        Assert.DoesNotContain("podman machine ssh", text);
+        // Without the summary lines the process-failure line alone also names a RUN step.
+        var bare = "#6 [stage-0 1/2] FROM docker.io/library/debian:12\nfatal: server certificate verification failed\nERROR: failed to solve: process \"/bin/sh -c git clone x\" did not complete successfully: exit code: 128";
+        Assert.Contains("docker/runner/certs", string.Join(' ', SandboxSetup.Diagnose(bare)));
+    }
+
+    [Fact]
+    public void A_swap_only_warning_does_not_make_matching_limits_inconclusive()
+    {
+        var o = new Factory.Harness.Sandbox.DockerSandboxOptions();
+        var mem = Factory.Harness.Sandbox.DockerSandbox.ResourceLimitArgs(o);
+        Assert.NotEmpty(mem);
+        string Read(string extra) => extra + $"mem={ParseMem(o.Memory)}\ncpu={(long)(o.Cpus * 100000)} 100000\npids={o.Pids}\n";
+        static long ParseMem(string s) { var t = s.ToLowerInvariant().TrimEnd('b'); return t[^1] switch { 'g' => long.Parse(t[..^1]) << 30, 'm' => long.Parse(t[..^1]) << 20, 'k' => long.Parse(t[..^1]) << 10, _ => long.Parse(t) }; }
+        Assert.Equal("cgroup limits verified", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap.\n"), o));
+        Assert.Contains("inconclusive", Factory.Harness.Sandbox.SandboxPreflight.JudgeLimits(Read("WARNING: Your kernel does not support cgroup cpu limit.\n"), o));
+    }
+
+    [Fact]
     public void Diagnose_judges_the_tail_so_package_names_in_a_build_log_are_not_a_certificate_error()
     {
         var log = string.Join("\n", Enumerable.Range(0, 80).Select(i => $"Setting up openssl ({i}) ... ca-certificates libssl3 proxy timeout denied"))

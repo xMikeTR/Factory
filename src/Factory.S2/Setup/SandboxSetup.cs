@@ -235,6 +235,11 @@ public static class SandboxSetup
         string? lastStage = null;
         foreach (var line in tail.Split('\n'))
             if (header.Match(line) is { Success: true } hm) lastStage = hm.Groups[1].Value;
+        // BuildKit stages report in parallel, so the last header can belong to another stage: its own failed-step summary
+        // (`> [stage n/m] RUN ...` under the dashes, or `failed to solve: process "..." did not complete`) names the step that failed, and wins.
+        var failedStep = Regex.Match(tail, @"^>\s*\[[^\]]*\]\s*(from|run)\b", RegexOptions.Multiline);
+        if (failedStep.Success) lastStage = failedStep.Groups[1].Value;
+        else if (Regex.IsMatch(tail, @"failed to solve: process ""[^""]*"" did not complete")) lastStage = "run";
         var inRunStep = lastStage == "run";
         var engineSide = engineStage || lastStage == "from" || (!inRunStep && Regex.IsMatch(tail, @"pulling|trying to pull|getting image source|copying blob|manifest|registry|load metadata"));
         if (Regex.IsMatch(tail, @"server certificate verification failed|certificate verification failed") && !engineSide)
