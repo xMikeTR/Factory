@@ -23,7 +23,7 @@ else if (args.Length > 1 && args[1] is "--help" or "-h" && CliHelp.Find(cmd) is 
 var opts = ParseOptions(args.Skip(1).ToArray());
 // `--repo` may repeat as Name=path pairs; every command then works on the primary (first) one, `run` also gets the map.
 var repoMap = RepoMap.FromArgs(args);
-if (repoMap.Errors.Count > 0) throw new ArgumentException(string.Join("; ", repoMap.Errors));
+if (repoMap.Errors.Count > 0) { Console.Error.WriteLine(string.Join("; ", repoMap.Errors)); return 2; }
 if (repoMap.Primary is not null) opts["repo"] = repoMap.Primary;
 
 try
@@ -475,6 +475,9 @@ try
 
         case "stop":
             return await StopCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
+
+        case "arch":
+            return await ArchCheck.RunAsync(args.Skip(1).ToArray(), opts, repoMap, Console.Out, Console.Error, CancellationToken.None);
 
         case "explain":
             return await ExplainCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);

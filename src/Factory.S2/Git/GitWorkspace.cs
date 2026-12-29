@@ -648,6 +648,19 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     public Task FetchAsync(string branch, CancellationToken ct) =>
         GitAsync(repoPath, ct, "fetch", "origin", branch);
 
+    /// Whether `rev` (a branch, remote branch or tag) names a commit in this repo. Exit 1 is "no such ref"; any other failure
+    /// (not a repo, git broken) throws, so it is never mistaken for a missing ref.
+    public async Task<bool> BaseHasRefAsync(string rev, CancellationToken ct)
+    {
+        var r = await GitAsync(repoPath, ct, check: false, "rev-parse", "--verify", "--quiet", $"{rev}^{{commit}}");
+        return r.ExitCode switch
+        {
+            0 => true,
+            1 => false,
+            _ => throw new InvalidOperationException($"git rev-parse {rev} failed in {repoPath} (exit {r.ExitCode}): {r.Tail(300)}"),
+        };
+    }
+
     private async Task<bool> BranchExistsAsync(string branch, CancellationToken ct) =>
         (await GitAsync(repoPath, ct, check: false, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}")).ExitCode == 0;
 

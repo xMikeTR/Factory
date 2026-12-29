@@ -32,6 +32,17 @@ public class TsImportEdgesTests
     }
 
     [Fact]
+    public async Task The_depcruise_exclude_is_built_from_the_shared_list_of_skipped_folders()
+    {
+        var sandbox = new FakeSandbox(Report);
+        await TsImportEdges.ReadAsync(sandbox, "/w", CancellationToken.None);
+
+        foreach (var dir in TsImportEdges.ExcludedDirs) Assert.Contains(System.Text.RegularExpressions.Regex.Escape(dir), sandbox.Commands[0]);
+        Assert.Contains(@"\.factory", sandbox.Commands[0]);
+        Assert.All(TsImportEdges.SkippedDirs, d => Assert.Contains(d, TsImportEdges.ExcludedDirs));
+    }
+
+    [Fact]
     public void Only_imports_between_files_of_the_repo_are_edges()
     {
         var edge = Assert.Single(TsImportEdges.Parse(Report));
