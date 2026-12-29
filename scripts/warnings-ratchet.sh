@@ -18,6 +18,9 @@ while [ $# -gt 0 ]; do
     *) echo "warnings-ratchet: unknown argument: $1" >&2; exit 2 ;;
   esac; shift
 done
+# An error is a diagnostic whose severity is error: "loc: error CS1234: text". A warning whose text quotes
+# "error CS1002:" has ": warning" before it, so no ": warning " / ": error " may come ahead of the severity.
+err_rx='^(?:(?!: (?:warning|error) ).)*: error [A-Za-z]+\d+:'
 log="$from"; made=""
 case "$log" in ""|/*) ;; *) log="$orig/$log" ;; esac # a relative --from is relative to where the caller stood
 if [ -z "$log" ]; then
@@ -28,12 +31,12 @@ if [ -z "$log" ]; then
   dotnet build Factory.sln $nr -p:FactoryAnalyzers=true --no-incremental -v:q -nologo -clp:NoSummary > "$log" 2>&1
   rc=$?
   # A build that failed without an "error ID:" line (a crash, a killed process) must not read as "no warnings".
-  if [ "$rc" -ne 0 ] && ! grep -qE ' error [A-Za-z]+[0-9]+:' "$log"; then tail -5 "$log" >&2; echo "warnings-ratchet: dotnet build exited $rc" >&2; exit 2; fi
+  if [ "$rc" -ne 0 ] && ! grep -qP "$err_rx" "$log"; then tail -5 "$log" >&2; echo "warnings-ratchet: dotnet build exited $rc" >&2; exit 2; fi
 fi
 [ -r "$log" ] || { echo "warnings-ratchet: cannot read the build log: $log" >&2; exit 2; }
 # A log from a failed build is incomplete, whether we built it or it came in through --from.
-if grep -qE ' error [A-Za-z]+[0-9]+:|^Build FAILED\.' "$log"; then
-  grep -E ' error [A-Za-z]+[0-9]+:' "$log" | head -5 >&2; echo "warnings-ratchet: the build has errors" >&2; exit 2
+if grep -qP "$err_rx" "$log" || grep -q '^Build FAILED\.' "$log"; then
+  grep -P "$err_rx" "$log" | head -5 >&2; echo "warnings-ratchet: the build has errors" >&2; exit 2
 fi
 python3 - "$log" "$update" "$allow" <<'PY'
 import json, os, re, sys, collections

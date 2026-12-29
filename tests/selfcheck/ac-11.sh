@@ -42,6 +42,12 @@ cmp -s before.json scripts/warnings-baseline.json || fail "a failed-build log ch
 echo "Build FAILED." > failed2.log
 [ "$(run --from failed2.log)" = 2 ] || fail "a log with only 'Build FAILED.' must exit 2"
 
+# a warning whose text quotes an error diagnostic is still a warning, not a build error
+{ w a.cs 1 ""; w b.cs 2 ""; echo "/r/src/c.cs(3,5): warning CS8632: text quotes error CS1002: ; expected [/r/src/App.csproj]"; } > quote.log
+[ "$(run --from quote.log)" = 1 ] || fail "a warning quoting 'error CS1002:' must count as a warning (exit 1), not a build error: $(cat err.txt)"
+echo "/r/src/c.cs(3,5): error CS1002: ; expected [/r/src/App.csproj]" > realerr.log
+[ "$(run --from realerr.log)" = 2 ] || fail "a real error diagnostic must exit 2"
+
 # A relative --from is relative to the caller's directory, not the repository root.
 mkdir -p sub; w a.cs 1 "" > sub/rel.log; { w a.cs 1 ""; w b.cs 2 ""; } > rel.log # the root has a different log of the same name
 (cd sub && bash ../scripts/warnings-ratchet.sh --from rel.log > ../out.txt 2> ../err.txt); [ $? = 0 ] || fail "a relative --from must resolve from the caller's directory: $(cat err.txt)"
@@ -76,4 +82,8 @@ unset SELFCHECK_CMD_WARNINGS
 ( cd "$sd" && bash scripts/selfcheck.sh --local > rec.json 2>/dev/null; echo $? > rc.txt )
 [ "$(cat "$sd/rc.txt")" = 0 ] || fail "a commit before the ratchet must still pass, got $(cat "$sd/rc.txt")"
 [ "$(json "$sd/rec.json" "[s['name'] for s in d['stages'] if s['name']=='warnings']")" = "[]" ] || fail "no warnings stage for a pre-ratchet commit"
+# a baseline without its script is a broken commit: the stage is kept and cannot run
+rm "$sd/scripts/warnings-ratchet.sh" 2>/dev/null; echo '{"rules":{},"projects":{}}' > "$sd/scripts/warnings-baseline.json"
+( cd "$sd" && git add -A >/dev/null && git -c user.email=a@b -c user.name=t commit -qm base-no-script && bash scripts/selfcheck.sh --local > rec.json 2>/dev/null; echo $? > rc.txt )
+[ "$(json "$sd/rec.json" "[s['outcome'] for s in d['stages'] if s['name']=='warnings']")" = "['could_not_run']" ] || fail "baseline without script must record warnings as could_not_run"
 echo "ok AC-11"

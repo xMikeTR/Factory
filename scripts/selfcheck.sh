@@ -147,7 +147,7 @@ stages=(
   "tests-core|dotnet run --project tests/Factory.Core.Tests{NR}|900"
   "tests-integration|dotnet test tests/Factory.Integration.Tests{NR}|1800"
   "sabotage|bash scripts/selfcheck/sabotage.sh{NR}|900"
-  "warnings|bash scripts/warnings-ratchet.sh{NR}|900"
+  "warnings|if [ ! -f scripts/warnings-ratchet.sh ]; then exit 2; fi; bash scripts/warnings-ratchet.sh{NR}|900"
   "contracts|bash scripts/selfcheck/contracts.sh|120"
   "docs|bash scripts/selfcheck/docs.sh|60"
 )
@@ -184,8 +184,8 @@ trap 'exit 130' INT TERM
 
 git -C "$repo" worktree add -q --detach "$tree" "$sha" || { echo "selfcheck: could not create a worktree for ${sha:0:12}" >&2; exit 2; }
 
-# A commit from before the ratchet has no scripts/warnings-ratchet.sh: do not ask for a stage it cannot have.
-if [ -z "$only" ] && [ ! -f "$tree/scripts/warnings-ratchet.sh" ] && [ -z "${SELFCHECK_CMD_WARNINGS+x}" ]; then
+# A commit from before the ratchet has neither scripts/warnings-ratchet.sh nor its baseline: do not ask for a stage it cannot have.
+if [ -z "$only" ] && [ ! -f "$tree/scripts/warnings-ratchet.sh" ] && [ ! -f "$tree/scripts/warnings-baseline.json" ] && [ -z "${SELFCHECK_CMD_WARNINGS+x}" ]; then
   keep=(); for s in "${stages[@]}"; do [ "${s%%|*}" = warnings ] || keep+=("$s"); done; stages=("${keep[@]}")
 fi
 
