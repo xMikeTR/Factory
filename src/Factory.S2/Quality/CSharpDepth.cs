@@ -76,8 +76,8 @@ public static class CSharpDepth
         var expr = m.ExpressionBody?.Expression ?? SingleExpression(m.Body);
         expr = Unwrap(expr);
         while (expr is AwaitExpressionSyntax a) expr = Unwrap(a.Expression);
-        // `nameof(x)` parses as a call but is a compile-time constant, not a forward (typeof, sizeof and default are not calls at all)
-        if (expr is not InvocationExpressionSyntax call || call.Expression is IdentifierNameSyntax { Identifier.ValueText: "nameof" } || !SimpleTarget(call.Expression)) return false;
+        // `nameof(x)` parses as a call but is a compile-time constant, not a forward; `@nameof(x)` (Text keeps the @) is a real method call (typeof, sizeof and default are not calls at all)
+        if (expr is not InvocationExpressionSyntax call || call.Expression is IdentifierNameSyntax { Identifier.Text: "nameof" } || !SimpleTarget(call.Expression)) return false;
         var args = new List<string>();
         foreach (var arg in call.ArgumentList.Arguments)
         {

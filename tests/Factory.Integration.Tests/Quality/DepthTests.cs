@@ -20,6 +20,7 @@ public class DepthTests
     [InlineData("public int F(int a) => _inner.F(a);")]
     [InlineData("public Task<int> F(int a) => G(a);")]
     [InlineData("public async Task<int> F(int a) { return await G(a); }")]
+    [InlineData("public string F(string value) => @nameof(value);")]               // a method that is really named nameof, not the operator
     public void A_method_that_only_forwards_its_own_parameters_is_a_pass_through(string method) =>
         Assert.Equal(["F"], Passes(method));
 
