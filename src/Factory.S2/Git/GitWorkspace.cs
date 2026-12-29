@@ -405,6 +405,15 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         return files;
     }
 
+    /// The files the working tree changed since a ref (committed, staged, unstaged and untracked), repo-relative with forward slashes.
+    /// For `arch check --since`, where there is no task base to measure from.
+    public async Task<List<string>> PathsSinceAsync(string rev, CancellationToken ct)
+    {
+        var changed = await GitAsync(repoPath, ct, "diff", "--name-only", "--no-renames", rev, "--");
+        var untracked = await GitAsync(repoPath, ct, "ls-files", "--others", "--exclude-standard");
+        return [.. changed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Concat(untracked.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(p => p.Trim()).Distinct()];
+    }
+
     /// A file as it was where the task was cut (the base `TaskDiffAsync` and `TaskChangesAsync` measure from, not the integration tip a sibling
     /// has moved since); null when it did not exist there.
     public async Task<string?> BaseFileAsync(string worktree, string runId, string path, CancellationToken ct)

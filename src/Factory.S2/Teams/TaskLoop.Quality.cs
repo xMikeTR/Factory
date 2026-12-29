@@ -51,7 +51,7 @@ internal sealed partial class TaskLoop
         var mode = policy.AllowList?.ModeFor(repo) ?? policy.Mode;
         if (mode == QualityMode.Off) return null;
         var block = mode == QualityMode.Block;
-        if (found.New.Count == 0)
+        if (found.Blocking.Count == 0)
         {
             if (mode == QualityMode.Report) await Svc.LogAsync(RunId, "allow_list", LedgerKinds.Verify, "clean", JsonSerializer.Serialize(new { attempt }), _teamId, _taskId, ct);
             return null;
@@ -61,19 +61,19 @@ internal sealed partial class TaskLoop
             JsonSerializer.Serialize(new
             {
                 attempt, repo = repo ?? ".", mode = block ? "block" : "report",
-                violations = found.New.Select(v => new { kind = kind(v.Kind), source = v.Edge.Source, target = v.Edge.Target, from = v.FromElement.Value, to = v.ToElement.Value, origin = "translation_error" })
+                violations = found.Blocking.Select(v => new { kind = kind(v.Kind), source = v.Edge.Source, target = v.Edge.Target, from = v.FromElement.Value, to = v.ToElement.Value, origin = found.Legacy.Contains(v) ? "existing_debt_in_touched_file" : "translation_error" })
             }), _teamId, _taskId, ct);
         if (!block)
         {
-            foreach (var (from, to) in found.New.Select(v => (v.FromElement, v.ToElement)).Distinct())
+            foreach (var (from, to) in found.Blocking.Select(v => (v.FromElement, v.ToElement)).Distinct())
                 if (_debtLogged.Add((from, to)))
                     await Svc.LogAsync(RunId, "quality", LedgerKinds.AsBuiltEdge, "reported",
                         JsonSerializer.Serialize(new { from = from.Value, to = to.Value }), _teamId, _taskId, ct);
             return null;
         }
         return new VerifyOutcome("allow_list", 1, (long)(DateTime.UtcNow - started).TotalMilliseconds,
-            "The change adds dependencies the design does not allow (translation_error: the code must follow the design). Remove each one and follow its Fix line:\n"
-            + string.Join("\n\n", found.New.Select(v => AllowedEdges.explain(handover, v))));
+            "The change adds dependencies the design does not allow, or leaves them in a file it touched (translation_error: the code must follow the design). Remove each one and follow its Fix line:\n"
+            + string.Join("\n\n", found.Lines(handover)));
     }
 
     private async Task<List<string>> QualityLinesAsync(QualityPolicy policy, EdgeReads reads, CancellationToken ct) =>
@@ -101,6 +101,7 @@ internal sealed partial class TaskLoop
 
     private async Task RefreshNearLimitAsync(IEnumerable<PathPattern> writable, CancellationToken ct)
     {
+        await EnsureLegacyDebtAsync(ct);
         _nearLimit = null;
         if (FileLimit is not { } limit) return;
         var generated = (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.RunDir(RunId))).Select(f => f.Path).ToList();

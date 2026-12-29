@@ -121,4 +121,41 @@ let tests: (string * (unit -> unit)) list =
           let task els = { Id = TaskId "T"; Title = ""; Instructions = ""; Elements = els |> List.map ElementId; Writes = []; TestWrites = []; DependsOn = []; Covers = []; Verify = []; Unit = None }
           equal (Some "Api") (AllowedEdges.taskRepo elements (task [ "a" ])) "one"
           equal None (AllowedEdges.taskRepo elements (task [ "a"; "b" ])) "two repos"
-          equal None (AllowedEdges.taskRepo elements (task [ "c" ])) "none" ]
+          equal None (AllowedEdges.taskRepo elements (task [ "c" ])) "none"
+      // IC7: touched files leave clean. api -> db is not allowed; the baseline already crossed it in two files.
+      "touched clean: debt in a file the task did not change is still excused, in one it changed it blocks", fun () ->
+          let h = handover [ el "api" "src/Api/**" None; el "db" "src/Db/**" None ] [] (Some [ allow "api" []; allow "db" [] ])
+          let edges = [ edge "src/Api/Old/Old.csproj" "src/Db/Db.csproj"; edge "src/Api/Other/Other.csproj" "src/Db/Db.csproj" ]
+          let baseline = AllowedEdges.violations h None ProjectReference edges
+          let current = AllowedEdges.violations h None ProjectReference edges
+          equal [] (AllowedEdges.newSince baseline current) "the ratchet excuses both"
+          let debt = AllowedEdges.debtViolations baseline current
+          equal 2 (List.length debt) "debt edge by edge"
+          equal [] (TouchedClean.blockingEdges (Set.ofList [ "src/Elsewhere/Unrelated.cs" ]) debt |> List.map (fun v -> v.Edge.Source)) "untouched files stay excused"
+          equal [ "src/Api/Old/Old.csproj" ] (TouchedClean.blockingEdges (Set.ofList [ "src/Api/Old/Old.csproj" ]) debt |> List.map (fun v -> v.Edge.Source)) "a touched file must leave clean"
+      "touched clean: a new violation still blocks and is not debt", fun () ->
+          let h = handover [ el "api" "src/Api/**" None; el "db" "src/Db/**" None ] [] (Some [ allow "api" []; allow "db" [] ])
+          let now = AllowedEdges.violations h None ProjectReference [ edge "src/Api/New.csproj" "src/Db/Db.csproj" ]
+          equal 1 (List.length (AllowedEdges.newSince [] now)) "new"
+          equal [] (AllowedEdges.debtViolations [] now) "not debt, so nothing for IC7 to add"
+      "touched clean: a soft finding stays advisory, a hard one blocks, in touched files only", fun () ->
+          let f file hard = { Rule = "R"; File = file; Hard = hard; Item = file }
+          let findings = [ f "a.cs" true; f "b.cs" false; f "c.cs" true ]
+          equal [ "a.cs" ] (TouchedClean.blocking (Set.ofList [ "a.cs"; "b.cs" ]) findings |> List.map (fun x -> x.Item)) "b is soft, c untouched"
+      "touched clean: a project counts as touched when a file under its folder changed", fun () ->
+          check (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) "src/Api/Api.csproj") "inside the project folder"
+          check (not (TouchedClean.isTouched (Set.ofList [ "src/Apix/Foo.cs" ]) "src/Api/Api.csproj")) "a sibling folder is not it"
+          check (not (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) "src/Api/Foo.ts")) "a source file only matches itself"
+      "touched clean: the per-file counts and the split threshold", fun () ->
+          let h = handover [ el "api" "src/Api/**" None; el "db" "src/Db/**" None ] [] (Some [ allow "api" []; allow "db" [] ])
+          let many n = AllowedEdges.violations h None ProjectReference [ for i in 1..n -> edge "src/Api/Api.csproj" $"src/Db/D{i}.csproj" ] |> List.map TouchedClean.ofEdge
+          equal [] (TouchedClean.tooBig (many TouchedClean.MaxDebtPerFile)) "at the limit is clearable"
+          equal [ "src/Api/Api.csproj", TouchedClean.MaxDebtPerFile + 1 ] (TouchedClean.tooBig (many (TouchedClean.MaxDebtPerFile + 1))) "over it splits"
+          equal [ "file src/Api/Api.csproj has 2 existing violations of EDGE api->db; this task must clear them" ]
+              (TouchedClean.perFile (many 2) |> List.map TouchedClean.briefLine) "brief line"
+      "touched clean: the failure text says it is existing debt in a touched file, then the IC1 template", fun () ->
+          let h = handover [ el "api" "src/Api/**" None; el "db" "src/Db/**" None ] [] (Some [ allow "api" []; allow "db" [] ])
+          let v = AllowedEdges.violations h None ProjectReference [ edge "src/Api/Api.csproj" "src/Db/Db.csproj" ] |> List.head
+          let text = TouchedClean.explain v.Edge.Source (AllowedEdges.explain h v)
+          check (text.StartsWith "Existing debt in a touched file: this task changed src/Api/Api.csproj") text
+          check (text.Contains "[EDGE api->db]" && text.Contains "Fix:" && text.Contains "Model:") text ]
