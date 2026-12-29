@@ -33,4 +33,47 @@ w a.cs 1 "" > low.log
 [ "$(run --update --from low.log)" = 0 ] || fail "--update must lower"
 [ "$(python3 -c "import json; print(json.load(open('scripts/warnings-baseline.json'))['rules']['CA1822'])")" = 1 ] || fail "baseline not lowered"
 [ "$(run --update --from rise.log)" = 1 ] || fail "--update must refuse a raise"
+# A --from log that holds a failed build is incomplete: it must not pass, and must not replace the baseline.
+{ w a.cs 1 ""; echo "/r/src/x.cs(1,1): error CS1002: ; expected [/r/src/App.csproj]"; echo "Build FAILED."; } > failed.log
+cp scripts/warnings-baseline.json before.json
+[ "$(run --from failed.log)" = 2 ] || fail "a --from log with a build error must exit 2"
+[ "$(run --update --allow-raise --from failed.log)" = 2 ] || fail "--update must refuse a failed-build log"
+cmp -s before.json scripts/warnings-baseline.json || fail "a failed-build log changed the baseline"
+echo "Build FAILED." > failed2.log
+[ "$(run --from failed2.log)" = 2 ] || fail "a log with only 'Build FAILED.' must exit 2"
+
+# A relative --from is relative to the caller's directory, not the repository root.
+mkdir -p sub; w a.cs 1 "" > sub/rel.log; { w a.cs 1 ""; w b.cs 2 ""; } > rel.log # the root has a different log of the same name
+(cd sub && bash ../scripts/warnings-ratchet.sh --from rel.log > ../out.txt 2> ../err.txt); [ $? = 0 ] || fail "a relative --from must resolve from the caller's directory: $(cat err.txt)"
+
+# A standalone build makes a temp log and removes it, on success and on failure; analyzers are forced on.
+mkdir bin tmp; export TMPDIR="$d/tmp"
+cat > bin/dotnet <<'S'
+#!/usr/bin/env bash
+echo "$@" > "$FAKE_ARGS"
+[ -n "${FAKE_FAIL:-}" ] && { echo "Build FAILED."; exit 1; }
+echo "/r/src/a.cs(1,5): warning CA1822: Member can be static [/r/src/App.csproj]"
+S
+chmod +x bin/dotnet
+export FAKE_ARGS="$d/args.txt"
+r=$(PATH="$d/bin:$PATH" FactoryAnalyzers=false bash scripts/warnings-ratchet.sh > out.txt 2> err.txt; echo $?)
+[ "$r" = 0 ] || fail "a standalone build must pass: $(cat err.txt)"
+grep -q -- '-p:FactoryAnalyzers=true' args.txt || fail "the ratchet build must enable the analyzers: $(cat args.txt)"
+[ -z "$(ls tmp)" ] || fail "the temp log was left behind after a pass"
+r=$(PATH="$d/bin:$PATH" FAKE_FAIL=1 bash scripts/warnings-ratchet.sh > out.txt 2> err.txt; echo $?)
+[ "$r" = 2 ] || fail "a failed standalone build must exit 2"
+[ -z "$(ls tmp)" ] || fail "the temp log was left behind after a failure"
+unset TMPDIR
+
+# selfcheck: a ratchet exit 2 is could_not_run (not fail), and a commit without the ratchet script gets no warnings stage.
+sd=$(mktemp -d); trap 'rm -rf "$d" "$sd"' EXIT
+fixture_repo "$sd"; use_fixture_stages; export SELFCHECK_CMD_RESTORE=''
+export SELFCHECK_CMD_WARNINGS='exit 2'
+( cd "$sd" && bash scripts/selfcheck.sh --local > rec.json 2>/dev/null; echo $? > rc.txt )
+[ "$(cat "$sd/rc.txt")" = 2 ] || fail "a ratchet exit 2 must make selfcheck exit 2, got $(cat "$sd/rc.txt")"
+[ "$(json "$sd/rec.json" "[s['outcome'] for s in d['stages'] if s['name']=='warnings'][0]")" = could_not_run ] || fail "warnings stage must be could_not_run"
+unset SELFCHECK_CMD_WARNINGS
+( cd "$sd" && bash scripts/selfcheck.sh --local > rec.json 2>/dev/null; echo $? > rc.txt )
+[ "$(cat "$sd/rc.txt")" = 0 ] || fail "a commit before the ratchet must still pass, got $(cat "$sd/rc.txt")"
+[ "$(json "$sd/rec.json" "[s['name'] for s in d['stages'] if s['name']=='warnings']")" = "[]" ] || fail "no warnings stage for a pre-ratchet commit"
 echo "ok AC-11"

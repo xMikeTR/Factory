@@ -184,6 +184,11 @@ trap 'exit 130' INT TERM
 
 git -C "$repo" worktree add -q --detach "$tree" "$sha" || { echo "selfcheck: could not create a worktree for ${sha:0:12}" >&2; exit 2; }
 
+# A commit from before the ratchet has no scripts/warnings-ratchet.sh: do not ask for a stage it cannot have.
+if [ -z "$only" ] && [ ! -f "$tree/scripts/warnings-ratchet.sh" ] && [ -z "${SELFCHECK_CMD_WARNINGS+x}" ]; then
+  keep=(); for s in "${stages[@]}"; do [ "${s%%|*}" = warnings ] || keep+=("$s"); done; stages=("${keep[@]}")
+fi
+
 records="$work/records.jsonl"; : > "$records"
 build_failed=0; any_fail=0; restore_failed=0; cnr=0; core_ok=0; int_ok=0
 warnings_file="$work/warnings.jsonl"; : > "$warnings_file"; designc_commit=""; designc_head=""
@@ -271,7 +276,9 @@ PY
   # Background + wait: bash runs a trap only between commands, so a TERM mid-stage would otherwise wait for the stage to end.
   run_in stage "$secs" "$cmd" > "$out" 2>&1 & wait $!; rc=$?
   ms=$(( $(date +%s%3N) - t0 ))
-  if [ $rc -eq 0 ]; then outcome=pass; else
+  if [ $rc -eq 0 ]; then outcome=pass
+  elif [ $rc -eq 2 ] && [ "$name" = warnings ]; then outcome=could_not_run; cnr=1 # the ratchet could not run: not a rise
+  else
     outcome=fail; any_fail=1; [ "$name" = build ] && build_failed=1
     [ $rc -eq 124 ] && echo "selfcheck: $name timed out after ${secs}s" >> "$out"
   fi

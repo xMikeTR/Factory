@@ -8,6 +8,7 @@
 # Baseline: scripts/warnings-baseline.json = {"rules": {"CA1822": 12, ...}, "projects": {"Factory.S2": {"CA1822": 3, ...}}}
 # Exit 0 pass, 1 a count rose (or a baseline update would raise one), 2 could not run.
 set -u
+orig="$PWD"
 cd "$(dirname "$0")/.." || exit 2
 update=0; allow=0; nr=""; from=""
 while [ $# -gt 0 ]; do
@@ -17,18 +18,24 @@ while [ $# -gt 0 ]; do
     *) echo "warnings-ratchet: unknown argument: $1" >&2; exit 2 ;;
   esac; shift
 done
-log="$from"
+log="$from"; made=""
+case "$log" in ""|/*) ;; *) log="$orig/$log" ;; esac # a relative --from is relative to where the caller stood
 if [ -z "$log" ]; then
-  log=$(mktemp "${TMPDIR:-/tmp}/warnings.XXXXXX.log")
+  log=$(mktemp "${TMPDIR:-/tmp}/warnings.XXXXXX.log"); made="$log"
+  trap '[ -n "$made" ] && rm -f "$made"' EXIT
   # Clean build so every project reports its warnings; -v:q keeps warnings and errors.
-  dotnet build Factory.sln $nr --no-incremental -v:q -nologo -clp:NoSummary > "$log" 2>&1
+  # FactoryAnalyzers=true is explicit so a caller's FactoryAnalyzers=false cannot turn the analyzers off here.
+  dotnet build Factory.sln $nr -p:FactoryAnalyzers=true --no-incremental -v:q -nologo -clp:NoSummary > "$log" 2>&1
   rc=$?
-  if grep -qE ' error [A-Za-z]+[0-9]+:' "$log"; then grep -E ' error [A-Za-z]+[0-9]+:' "$log" | head -5 >&2; echo "warnings-ratchet: the build has errors" >&2; exit 2; fi
   # A build that failed without an "error ID:" line (a crash, a killed process) must not read as "no warnings".
-  if [ "$rc" -ne 0 ]; then tail -5 "$log" >&2; echo "warnings-ratchet: dotnet build exited $rc" >&2; exit 2; fi
+  if [ "$rc" -ne 0 ] && ! grep -qE ' error [A-Za-z]+[0-9]+:' "$log"; then tail -5 "$log" >&2; echo "warnings-ratchet: dotnet build exited $rc" >&2; exit 2; fi
 fi
 [ -r "$log" ] || { echo "warnings-ratchet: cannot read the build log: $log" >&2; exit 2; }
-exec python3 - "$log" "$update" "$allow" <<'PY'
+# A log from a failed build is incomplete, whether we built it or it came in through --from.
+if grep -qE ' error [A-Za-z]+[0-9]+:|^Build FAILED\.' "$log"; then
+  grep -E ' error [A-Za-z]+[0-9]+:' "$log" | head -5 >&2; echo "warnings-ratchet: the build has errors" >&2; exit 2
+fi
+python3 - "$log" "$update" "$allow" <<'PY'
 import json, os, re, sys, collections
 log, update, allow = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1"
 base_path = "scripts/warnings-baseline.json"
@@ -83,3 +90,4 @@ if r:
 lower = sum(base["rules"].values()) - total
 print(f"warnings-ratchet: pass ({total} warnings, baseline {sum(base['rules'].values())})" + (f"; {lower} fewer than the baseline, run --update to lock that in" if lower > 0 else ""))
 PY
+exit $?
