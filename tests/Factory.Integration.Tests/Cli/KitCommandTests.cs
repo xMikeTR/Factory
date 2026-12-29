@@ -156,6 +156,16 @@ public class KitCommandTests : IDisposable
         Assert.False(File.Exists(Path.Combine(outside, "not-yet.txt")));
     }
 
+    [Fact]
+    public void An_update_followed_by_an_argument_that_only_looks_like_a_flag_to_ICU_takes_a_value()
+    {
+        // A soft hyphen is ignorable to a culture-sensitive StartsWith, so "\u00AD--json" would read as a flag there; ordinal says it is a value.
+        var app = App();
+        var r = Run(FakeKit(), "add", "--app", app, "--update", "\u00AD--json");
+        Assert.Equal(2, r.Exit);
+        Assert.Contains("--update takes no value", r.Err);
+    }
+
     private static string PreviewDir(string app) => Path.Combine(app, "ui-contract", "preview");
 
     [Fact]
@@ -220,7 +230,7 @@ public class KitCommandTests : IDisposable
     [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
     private static extern int link(byte[] oldpath, byte[] newpath);
 
-    private static byte[] Utf8Z(string s) => System.Text.Encoding.UTF8.GetBytes(s + " ");
+    private static byte[] Utf8Z(string s) => System.Text.Encoding.UTF8.GetBytes(s + "\0");
 
     [Fact]
     public void A_folder_where_a_kit_file_goes_is_refused_before_anything_is_written()
