@@ -27,6 +27,15 @@ public static class DepthGate
         return Depth.check(thresholds, ListModule.OfSeq(files));
     }
 
+    /// Never throws for a recoverable failure (a locked or unreadable file, a git hiccup): the report is advisory, so the
+    /// caller gets the reason instead and carries on with its other gates. Cancellation still propagates.
+    public static async Task<(DepthReport? Report, string? Error)> TryEvaluateAsync(
+        GitWorkspace git, string worktree, string runId, DepthThresholds thresholds, IReadOnlyList<PathPattern> testWrites, IReadOnlyList<string> generated, CancellationToken ct)
+    {
+        try { return (await EvaluateAsync(git, worktree, runId, thresholds, testWrites, generated, ct), null); }
+        catch (Exception e) when (e is not OperationCanceledException) { return (null, $"{e.GetType().Name}: {e.Message}"); }
+    }
+
     /// Test code (the task's declared testWrites, else the naming convention) is judged by its own rules: a test class is full of one-line helpers on purpose.
     private static bool IsTest(string path, IReadOnlyList<PathPattern>? testWrites = null) =>
         (testWrites ?? []).Any(w => PathPatternModule.matches(w, path.Replace('\\', '/'))) ||

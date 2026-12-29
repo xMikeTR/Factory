@@ -148,8 +148,13 @@ internal sealed partial class TaskLoop
     {
         var policy = Svc.Settings.QualityPolicy;
         if ((policy?.DepthMode ?? QualityMode.Report) == QualityMode.Off) return;
-        var found = await DepthGate.EvaluateAsync(Svc.Git, Worktree, RunId, policy?.DepthLimits ?? Depth.defaults, testWrites.ToList(),
+        var (found, error) = await DepthGate.TryEvaluateAsync(Svc.Git, Worktree, RunId, policy?.DepthLimits ?? Depth.defaults, testWrites.ToList(),
             (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.RunDir(RunId))).Select(f => f.Path).ToList(), ct);
+        if (found is null)
+        {
+            await Svc.LogAsync(RunId, "depth", LedgerKinds.Verify, "error", JsonSerializer.Serialize(new { attempt, error }), _teamId, _taskId, ct); // advisory: carry on with the other gates
+            return;
+        }
         await Svc.LogAsync(RunId, "depth", LedgerKinds.Verify, found.New.IsEmpty ? "clean" : "reported",
             JsonSerializer.Serialize(new { attempt, violations = found.New.Select(Depth.message), debt = found.Debt.Select(Depth.message) }), _teamId, _taskId, ct);
     }

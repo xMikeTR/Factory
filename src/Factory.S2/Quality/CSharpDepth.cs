@@ -17,13 +17,26 @@ public static class CSharpDepth
         var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(m => m.Body is not null || m.ExpressionBody is not null).ToList();
         var passes = methods.OfType<MethodDeclarationSyntax>().Where(IsPassThrough)
             .Select(m => new PassThrough(m.Identifier.Text, m.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
-        return new DepthMetrics(file, root.DescendantNodes().Count(IsPublicMember), BodyLines(root), methods.Count, ListModule.OfSeq(passes));
+        return new DepthMetrics(file, root.DescendantNodes().Sum(PublicMembers), BodyLines(root), methods.Count, ListModule.OfSeq(passes));
     }
 
-    private static bool IsPublicMember(SyntaxNode n) => n is MethodDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax
-        or ConstructorDeclarationSyntax or EventDeclarationSyntax or EventFieldDeclarationSyntax or FieldDeclarationSyntax or OperatorDeclarationSyntax
-        && (n is MemberDeclarationSyntax m && (m.Modifiers.Any(SyntaxKind.PublicKeyword)
-            || (n.Parent is InterfaceDeclarationSyntax && !m.Modifiers.Any(SyntaxKind.PrivateKeyword))));
+    /// Public members a node declares: one per declarator for `public int A, B;` and event fields, one for any other member.
+    /// A member of an interface is public when it carries no accessibility modifier at all.
+    private static int PublicMembers(SyntaxNode n)
+    {
+        if (n is not (MethodDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax or ConstructorDeclarationSyntax
+            or EventDeclarationSyntax or EventFieldDeclarationSyntax or FieldDeclarationSyntax or OperatorDeclarationSyntax)) return 0;
+        var m = (MemberDeclarationSyntax)n;
+        var implicitlyPublic = n.Parent is InterfaceDeclarationSyntax && !m.Modifiers.Any(k =>
+            k.IsKind(SyntaxKind.PrivateKeyword) || k.IsKind(SyntaxKind.InternalKeyword) || k.IsKind(SyntaxKind.ProtectedKeyword) || k.IsKind(SyntaxKind.PublicKeyword));
+        if (!m.Modifiers.Any(SyntaxKind.PublicKeyword) && !implicitlyPublic) return 0;
+        return n switch
+        {
+            FieldDeclarationSyntax f => f.Declaration.Variables.Count,
+            EventFieldDeclarationSyntax e => e.Declaration.Variables.Count,
+            _ => 1,
+        };
+    }
 
     /// Lines holding at least one token that is not part of a using directive (comments are trivia, so they never count).
     private static int BodyLines(SyntaxNode root)

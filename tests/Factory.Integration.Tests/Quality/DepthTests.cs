@@ -42,6 +42,21 @@ public class DepthTests
     public void Anything_else_is_not_a_pass_through(string method) => Assert.Empty(Passes(method));
 
     [Fact]
+    public void Each_declarator_of_a_public_field_or_event_field_is_a_member()
+    {
+        Assert.Equal(5, Measure("public int A, B, C, D, E;").Surface);
+        Assert.Equal(2, Measure("public event System.Action X, Y;").Surface);
+        Assert.Equal(0, Measure("private int A, B;").Surface);
+    }
+
+    [Fact]
+    public void An_interface_member_is_public_only_without_an_accessibility_modifier()
+    {
+        var m = CSharpDepth.Measure("I.cs", "public interface I { void A(); internal void B() {} protected void C() {} protected internal void D() {} private void E() {} public void F(); }");
+        Assert.Equal(2, m.Surface); // A (implicit) and F
+    }
+
+    [Fact]
     public void A_trailing_newline_adds_no_body_line()
     {
         var text = "class A\n{\n    public int P { get; set; }\n}";
@@ -186,5 +201,18 @@ public class DepthGateTests
         var report = await DepthGate.EvaluateAsync(h.Services.Git, wt, Support.TeamHarness.RunId, T, testWrites, [], CancellationToken.None);
 
         Assert.Equal([Dir + "Prod.cs"], report.New.Select(f => f.Metrics.File));
+    }
+
+    [Fact]
+    public async Task A_failure_reading_the_task_is_returned_not_thrown_so_the_other_gates_carry_on()
+    {
+        var h = await Support.TeamHarness.CreateAsync(new Support.ScriptedChatClient(), new Factory.Core.Limits(3, 2));
+        using var _ = h;
+        var missing = Path.Combine(Path.GetTempPath(), "no-such-" + Guid.NewGuid().ToString("N"));
+
+        var (report, error) = await DepthGate.TryEvaluateAsync(h.Services.Git, missing, Support.TeamHarness.RunId, T, [], [], CancellationToken.None);
+
+        Assert.Null(report);
+        Assert.False(string.IsNullOrEmpty(error));
     }
 }
