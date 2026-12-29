@@ -6,13 +6,23 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
 {
     public LocalSandbox() : this(null) { }
 
-    /// Host variables the toolchain needs. Everything else, including every FACTORY_* and
-    /// *_KEY / *_TOKEN variable, is dropped.
+    /// Host variables the toolchain needs on every OS. Everything else, including every FACTORY_* and *_KEY / *_TOKEN variable, is dropped.
+    /// The proxy and CA variables let a corporate proxy (Zscaler) certificate reach npm, pip and git. A proxy URL can carry credentials: it is
+    /// passed to the child process and never written to a log or a message.
     public static readonly IReadOnlyList<string> PassThrough =
     [
         "PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL",
         "DOTNET_ROOT", "DOTNET_CLI_HOME", "DOTNET_ROLL_FORWARD", "DOTNET_CLI_TELEMETRY_OPTOUT",
         "DOTNET_NOLOGO", "NUGET_PACKAGES", "JAVA_HOME",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+        "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "PIP_CERT",
+    ];
+
+    /// Added on Windows, where node, npm, git and Git Bash need the system folders to start at all.
+    public static readonly IReadOnlyList<string> WindowsPassThrough =
+    [
+        "SystemRoot", "windir", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+        "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ComSpec", "PATHEXT",
     ];
 
     public string Kind => "local";
@@ -45,14 +55,22 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
             onStarted: pid => { if (grouped) Interlocked.Exchange(ref _group, pid); });
     }
 
-    private static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env)
+    private static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env) =>
+        ScrubbedEnv(env, Environment.GetEnvironmentVariable, OperatingSystem.IsWindows());
+
+    /// The host variables a command may see (the lists above, minus anything secret by name), then the caller's own `env` on top.
+    public static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env, Func<string, string?> host, bool windows)
     {
-        var scrubbed = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var name in PassThrough)
-            if (Environment.GetEnvironmentVariable(name) is { } v) scrubbed[name] = v;
+        var scrubbed = new Dictionary<string, string>(windows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var name in windows ? PassThrough.Concat(WindowsPassThrough) : PassThrough)
+            if (!IsSecretName(name) && host(name) is { } v) scrubbed[name] = v;
         foreach (var (k, v) in env) scrubbed[k] = v;
         return scrubbed;
     }
+
+    private static bool IsSecretName(string name) =>
+        name.StartsWith("FACTORY_", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith("_KEY", StringComparison.OrdinalIgnoreCase) || name.EndsWith("_TOKEN", StringComparison.OrdinalIgnoreCase);
 
     public ValueTask DisposeAsync()
     {

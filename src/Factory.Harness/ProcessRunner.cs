@@ -17,6 +17,10 @@ public static class ProcessRunner
     /// Shell used for verify and test commands. On Windows dev machines point this at Git Bash.
     public static string Shell { get; set; } = Environment.GetEnvironmentVariable("FACTORY_SHELL") ?? "bash";
 
+    /// What the person sees when the shell itself cannot be started (on Windows: Git Bash is not installed or not on the PATH).
+    public static string ShellMissingMessage(string shell) =>
+        $"the shell '{shell}' could not be started. Factory runs commands through `{shell} -c`. On Windows install Git for Windows (it provides Git Bash) and put its bin folder on the PATH, or set FACTORY_SHELL to the full path of bash.exe";
+
     public static Task<ProcessResult> ShellAsync(
         string command, string workDir, TimeSpan timeout,
         IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true) =>
@@ -59,7 +63,11 @@ public static class ProcessRunner
             proc.ErrorDataReceived += ReadLine;
         }
         ct.ThrowIfCancellationRequested();
-        proc.Start();
+        try { proc.Start(); }
+        catch (System.ComponentModel.Win32Exception e) when (file == Shell)
+        {
+            throw new InvalidOperationException(ShellMissingMessage(file), e);
+        }
         onStarted?.Invoke(proc.Id);
         Task[] pumps = [];
         if (captureOutput)
