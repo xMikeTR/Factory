@@ -100,6 +100,31 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_monitor_failure_never_leaves_an_old_pass_looking_current()
+    {
+        if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null) return;
+        var profile = Path.Combine(_root, "check.json");
+        await File.WriteAllTextAsync(profile, """{"name":"Server syntax","command":"node --check server.cjs","inputs":["server.cjs"]}""");
+
+        await ExerciseAsync("local", TestPorts.Next(), async ready =>
+        {
+            var id = ready.GetProperty("sessionId").GetString()!;
+            var server = Path.Combine(ready.GetProperty("worktree").GetString()!, "server.cjs");
+            var passed = await WaitForValidationAsync(id, "passed");
+            // A directory where the snapshot's temporary file goes makes the monitor's next publish fault.
+            var blocker = Path.Combine(_root, "state", "development", "sessions", id, "status.json.tmp");
+            Directory.CreateDirectory(blocker);
+            await File.AppendAllTextAsync(server, "\n// edited\n");
+            await Task.Delay(1500);
+            Directory.Delete(blocker);
+
+            var stopped = await WaitForValidationAsync(id, "could_not_run");
+            Assert.True(stopped.GetProperty("revision").GetInt64() > passed.GetProperty("revision").GetInt64());
+            Assert.Contains("stopped unexpectedly", stopped.GetProperty("message").GetString());
+        }, profile);
+    }
+
+    [Fact]
     public async Task Local_live_check_reports_the_sampled_model_digest_and_configured_exit_messages()
     {
         if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null) return;

@@ -74,6 +74,26 @@ public static class DevSessionCommand
             }
         }
 
+        async Task RecordMonitorFailureAsync(Exception cause, CancellationToken stop)
+        {
+            error.WriteLine($"Live validation stopped: {cause.Message}");
+            lock (publishLock)
+            {
+                var last = current.Validation ?? profile!.Initial;
+                current = current with { Validation = last with { Status = "could_not_run", Revision = last.Revision + 1,
+                    DurationMs = null, ExitCode = null, Message = "Live validation stopped unexpectedly; restart the session." } };
+            }
+            // The failure may be the snapshot write itself: retry briefly, and fail the session rather than leave an old result in place.
+            for (var attempt = 1; ; attempt++)
+            {
+                try { lock (publishLock) WriteSnapshot(); return; }
+                catch (Exception e) when (attempt < 25 && e is IOException or UnauthorizedAccessException)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(200), stop);
+                }
+            }
+        }
+
         Publish("starting");
         var token = cancellation.Token;
         try
@@ -98,13 +118,30 @@ public static class DevSessionCommand
                 }, monitorCancellation.Token);
                 try
                 {
-                    await RunApplicationAsync(sandbox, checkout.Path, command, port, path, TimeSpan.FromSeconds(seconds),
-                        Publish, error, token);
+                    using var applicationStop = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var application = RunApplicationAsync(sandbox, checkout.Path, command, port, path, TimeSpan.FromSeconds(seconds),
+                        Publish, error, applicationStop.Token);
+                    // A monitor that faults would otherwise go unseen until the app exits, leaving the last "passed" looking current.
+                    if (monitor is not null && await Task.WhenAny(application, monitor) == monitor && monitor.IsFaulted)
+                    {
+                        try { await RecordMonitorFailureAsync(monitor.Exception!.GetBaseException(), token); }
+                        catch
+                        {
+                            applicationStop.Cancel(); // the session is failing: do not leave the app running
+                            try { await application; } catch (Exception) { }
+                            throw;
+                        }
+                    }
+                    await application;
                 }
                 finally
                 {
                     monitorCancellation.Cancel();
-                    if (monitor is not null) await monitor;
+                    if (monitor is not null)
+                    {
+                        try { await monitor; }
+                        catch (Exception e) when (e is not OperationCanceledException) { } // already reported, or the session is ending
+                    }
                 }
             }
             finally

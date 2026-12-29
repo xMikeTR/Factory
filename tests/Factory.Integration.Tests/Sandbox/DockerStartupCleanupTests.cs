@@ -50,4 +50,21 @@ public class DockerStartupCleanupTests : IDisposable
 
         Assert.Contains("Could not confirm cleanup", e.Message);
     }
+
+    [Fact]
+    public async Task An_unconfirmed_restore_container_removal_fails_a_cleanup_required_start()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        File.WriteAllText(Path.Combine(_dir, "app.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");
+        var path = Path.Combine(_dir, "engine.sh");
+        // The team container and the restore run succeed; removing the restore container does not.
+        File.WriteAllText(path, "#!/bin/bash\ncase \"$1\" in\n  rm) case \"$*\" in *-restore*) echo 'Cannot connect to the daemon' >&2; exit 1;; esac;;\nesac\nexit 0\n");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Environment.SetEnvironmentVariable("FACTORY_CONTAINER_ENGINE", path);
+
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => DockerSandbox.StartAsync("t", _dir,
+            new DockerSandboxOptions(NuGetCache: Path.Combine(_dir, "nuget"), RestoreOnStart: true, ContainerUser: "1000:1000"), default, requireCleanup: true));
+
+        Assert.Contains("restore container", e.InnerException?.Message);
+    }
 }

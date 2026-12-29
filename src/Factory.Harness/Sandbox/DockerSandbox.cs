@@ -41,6 +41,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
     private readonly string _worktree;
     private readonly string _nuget;
     private readonly PathMap _paths;
+    private bool _requireCleanup;
 
     private DockerSandbox(string container, string worktree, string nuget, PathMap paths)
     {
@@ -89,7 +90,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         var team = Sanitize(teamId);
         var name = $"s2-{team[..Math.Min(24, team.Length)]}-{Guid.NewGuid():N}";
         var user = await ContainerUsers.ResolveAsync(o.User, OperatingSystem.IsWindows(), flag => IdAsync(flag, ct));
-        var sandbox = new DockerSandbox(name, worktree, "/nuget", o.PathMap);
+        var sandbox = new DockerSandbox(name, worktree, "/nuget", o.PathMap) { _requireCleanup = requireCleanup };
         try
         {
             await DockerAsync(ct, [.. TeamArgs(name, user, worktree, o)]);
@@ -118,6 +119,9 @@ public sealed class DockerSandbox : IDevelopmentSandbox
                     }
                 }
             }
+            // A restore container that could not be confirmed gone may still hold the worktree with a network.
+            if (requireCleanup && sandbox.RemovalFailed)
+                throw new InvalidOperationException("Could not confirm removal of the restore container.");
             if (sandbox.Restore is { } restored) Factory.Harness.Telemetry.FactoryTelemetry.RecordFinishedCheck("restore", "restore", restored);
             return sandbox;
         }
@@ -173,7 +177,7 @@ public sealed class DockerSandbox : IDevelopmentSandbox
             return await ProcessRunner.RunAsync(ContainerEngine.Name, args, _worktree, RestoreTimeout + TimeSpan.FromSeconds(15), ct: ct,
                 inheritEnvironment: false, env: DockerCliEnv());
         }
-        finally { await DockerAsync(CancellationToken.None, check: false, "rm", "-f", name); }
+        finally { await RemoveContainerAsync(name); }
     }
 
     /// Two containers: dotnet restore as today (no login), then, only when that succeeded, the npm install with the person's npmrc mounted read-only.
@@ -259,11 +263,13 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         new("DOTNET_CLI_TELEMETRY_OPTOUT", "1"), new("DOTNET_NOLOGO", "1"),
     ];
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => new(RemoveContainerAsync(_container));
+
+    private async Task RemoveContainerAsync(string name)
     {
         try
         {
-            var r = await ProcessRunner.RunAsync(ContainerEngine.Name, ["rm", "-f", _container], Environment.CurrentDirectory, DockerTimeout,
+            var r = await ProcessRunner.RunAsync(ContainerEngine.Name, ["rm", "-f", name], Environment.CurrentDirectory, DockerTimeout,
                 DockerCliEnv(), CancellationToken.None, inheritEnvironment: false);
             // A container that never existed (start failed or was cancelled before it was created) is already gone.
             if (!r.Succeeded && !IsNoSuchContainer(r.Output))
@@ -271,8 +277,8 @@ public sealed class DockerSandbox : IDevelopmentSandbox
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            RemovalFailed = true;
-            Console.Error.WriteLine(RemovalWarning(_container, e.Message));
+            if (_requireCleanup || name == _container) RemovalFailed = true;
+            Console.Error.WriteLine(RemovalWarning(name, e.Message));
         }
     }
 
