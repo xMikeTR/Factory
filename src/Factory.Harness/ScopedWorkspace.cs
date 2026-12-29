@@ -310,7 +310,7 @@ public sealed class ScopedWorkspace(
         if (!Directory.Exists(full)) return $"ERROR: {directory} is not a directory";
         var files = Directory.EnumerateFiles(full, "*", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(_root, f).Replace('\\', '/'))
-            .Where(f => !IsHidden(f) && !f.StartsWith(".factory/") && !UiPolicyFacts.isHoldout(f))
+            .Where(f => !IsHidden(f) && !f.StartsWith(".factory/", StringComparison.Ordinal) && !UiPolicyFacts.isHoldout(f))
             .Order(StringComparer.Ordinal)
             .Take(501)
             .ToList();
@@ -508,13 +508,13 @@ public sealed class ScopedWorkspace(
         full = Path.GetFullPath(Path.Combine(root, rel));
         var ok = (full + Path.DirectorySeparatorChar).StartsWith(root, StringComparison.Ordinal)
                  && (RealPath(full) + Path.DirectorySeparatorChar).StartsWith(RealRoot(root), StringComparison.Ordinal)
-                 && rel != ".git" && !rel.StartsWith(".git/");
+                 && rel != ".git" && !rel.StartsWith(".git/", StringComparison.Ordinal);
         error = ok ? "" : $"DENIED: {path} is outside reference {key}";
         return ok;
     }
 
     /// Where `full` ends up after every link on its way is followed, component by component. Components that do not exist yet are kept as written.
-    internal static string RealPath(string full)
+    public static string RealPath(string full)
     {
         var path = Path.GetFullPath(full);
         var cur = Path.GetPathRoot(path)!;
@@ -560,7 +560,7 @@ public sealed class ScopedWorkspace(
     private static string Normalise(string path)
     {
         var p = path.Trim().Replace('\\', '/');
-        return p.StartsWith("./") ? p[2..] : p.TrimStart('/');
+        return p.StartsWith("./", StringComparison.Ordinal) ? p[2..] : p.TrimStart('/');
     }
 }
 

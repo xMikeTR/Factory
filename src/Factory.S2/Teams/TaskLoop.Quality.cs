@@ -124,8 +124,9 @@ internal sealed partial class TaskLoop
 
     /// The file-size ratchet over the files the task wrote, against the integration branch. Block mode returns a failing outcome
     /// that joins the green ones (so it is refused and reaches the next brief); report mode only writes the ledger row.
-    private async Task<VerifyOutcome?> FileSizeOutcomeAsync(int attempt, IReadOnlyList<PathPattern> writable, CancellationToken ct)
+    private async Task<VerifyOutcome?> FileSizeOutcomeAsync(int attempt, IReadOnlyList<PathPattern> writable, CancellationToken ct, IEnumerable<PathPattern>? testWrites = null)
     {
+        await DepthReportAsync(attempt, testWrites ?? [], ct); // report-only, so it never joins the outcomes: it rides this stage to keep TeamRunner.cs from growing
         var rule = Svc.Settings.FileSizeRule;
         if (rule.Mode == QualityMode.Off) return null;
         var started = DateTime.UtcNow;
@@ -139,5 +140,22 @@ internal sealed partial class TaskLoop
         await Svc.LogAsync(RunId, "file_size", LedgerKinds.Verify, block ? "blocked" : "reported",
             JsonSerializer.Serialize(new { attempt, limit = rule.MaxLines, violations = found.Select(v => new { file = v.File.Path, lines = v.File.Lines, @base = v.File.Base?.Value, kind = v.Kind.ToString() }) }), _teamId, _taskId, ct);
         return block ? new VerifyOutcome("file_size", 1, (long)(DateTime.UtcNow - started).TotalMilliseconds, FileSizeGate.Text(found, writable)) : null;
+    }
+
+    /// The module-depth report over the C# files the task wrote: pass-through functions and shallow files, against the integration
+    /// branch. Report only: it writes one ledger row (the PR's quality section reads it) and never blocks. `violations` are new, `debt` was already there.
+    private async Task DepthReportAsync(int attempt, IEnumerable<PathPattern> testWrites, CancellationToken ct)
+    {
+        var policy = Svc.Settings.QualityPolicy;
+        if ((policy?.DepthMode ?? QualityMode.Report) == QualityMode.Off) return;
+        var (found, error) = await DepthGate.TryEvaluateAsync(Svc.Git, Worktree, RunId, policy?.DepthLimits ?? Depth.defaults, testWrites.ToList(),
+            (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.RunDir(RunId))).Select(f => f.Path).ToList(), ct);
+        if (found is null)
+        {
+            await Svc.LogAsync(RunId, "depth", LedgerKinds.Verify, "error", JsonSerializer.Serialize(new { attempt, error }), _teamId, _taskId, ct); // advisory: carry on with the other gates
+            return;
+        }
+        await Svc.LogAsync(RunId, "depth", LedgerKinds.Verify, found.New.IsEmpty ? "clean" : "reported",
+            JsonSerializer.Serialize(new { attempt, violations = found.New.Select(Depth.message), debt = found.Debt.Select(Depth.message) }), _teamId, _taskId, ct);
     }
 }

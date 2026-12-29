@@ -18,7 +18,7 @@ public abstract class SetupTestBase : IDisposable
     protected string? Gcloud = "my-gcp-project";
     protected HashSet<string> OnPath = ["node", "gcloud", "docker", "podman"];
     protected List<string> Tested = [];
-    public void Dispose() => Directory.Delete(Root, true);
+    public void Dispose() { Directory.Delete(Root, true); GC.SuppressFinalize(this); }
 
     protected void GiveAdc()
     {
@@ -685,6 +685,16 @@ public class DockerSandboxPreflightTests : SetupTestBase
 
     private static SandboxPreflight.EngineRun Stopped => (_, _) => Task.FromResult((125, ""));
     private static SandboxPreflight.EngineRun Healthy => (a, _) => Task.FromResult((0, a[0] == "info" ? "8589934592" : ""));
+
+    [Fact]
+    public async Task Doctor_warns_when_the_limit_probe_shows_a_dropped_limit_and_stays_quiet_when_they_match()
+    {
+        SandboxPreflight.EngineRun Engine(string limits) => (a, _) => Task.FromResult((0, a[0] == "info" ? "8589934592" : a[0] == "run" ? limits : ""));
+        var (_, dropped) = await DoctorOnWindows(Engine("mem=max\ncpu=max 100000\npids=max"));
+        Assert.Contains("WARNING  cgroup limits not verified (inconclusive", dropped);
+        var (_, fine) = await DoctorOnWindows(Engine("mem=4294967296\ncpu=200000 100000\npids=1024"));
+        Assert.DoesNotContain("cgroup limits not verified", fine);
+    }
 
     [Fact]
     public async Task Doctor_on_native_Windows_no_longer_says_it_needs_WSL_and_names_a_stopped_machine()

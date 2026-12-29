@@ -5,3 +5,6 @@ docker/runner/**           text eol=lf
 tools/pobserve-parser/**   text eol=lf
 templates/husky/**         text eol=lf
 scripts/*.js               text eol=lf
+# The preview kit is hashed byte for byte (kit/MANIFEST.sha256, `factory-s2 kit`), so it keeps LF in every checkout.
+kit/** text eol=lf
+tests/Factory.Integration.Tests/Fixtures/ui-preview-app/app/ui-contract/preview/** text eol=lf

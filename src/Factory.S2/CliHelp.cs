@@ -71,12 +71,27 @@ public static class CliHelp
             "factory-s2 verify --repo <dir> --run-id <id> --check \"T-001: <check name>\" --by <you> [--outcome done|deferred] [--note \"why\"]",
             ["--check \"<task>: <name>\"   the check", "--by <you>   who did it (Tiered: an approver)", "--outcome done|deferred   (deferred needs --note)", "--note \"why\""],
             "factory-s2 verify --repo . --run-id first --check \"T-001: login\" --by me", "0 recorded, 1 refused"),
+        C("dev-session", "Run", "Run one foreground app in a dedicated development checkout.",
+            "factory-s2 dev-session --repo <app> --command <command> --port <port> [--base <revision>] [--ready-path <path>] [--ready-timeout <seconds>] [--check-profile <path>]",
+            ["--repo <app>", "--command <command>   a foreground command that binds to loopback", "--port <port>   app port", "--base <revision>   default HEAD", "--ready-path <path>   default /", "--ready-timeout <seconds>   default 60", "--check-profile <path>   optional JSON check profile for trusted local mode"],
+            "factory-s2 dev-session --repo . --command 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort' --port 5173", "0 stopped, 1 failed, 2 usage error"),
+        C("dev-session-status", "Run", "Read the development session's latest state as JSON.",
+            "factory-s2 dev-session-status --repo <app> --session <id> [--json]",
+            ["--repo <app>", "--session <id>   from dev-session"], "factory-s2 dev-session-status --repo . --session <id> --json", "0 state found, 2 invalid or unknown session"),
+        C("dev-session-stop", "Run", "Request a graceful stop of the Factory-owned development session.",
+            "factory-s2 dev-session-stop --repo <app> --session <id>",
+            ["--repo <app>", "--session <id>   from dev-session"], "factory-s2 dev-session-stop --repo . --session <id>", "0 requested or already stopped, 2 invalid or unknown session"),
         C("preview", "Run", "Render a screen's spec with the app's library in the runner image.",
             "factory-s2 preview --registry <dir> --screen <screen> --repo <app> [--designc <dir>]",
             ["--screen <name>", "--repo <app>   the app", "--designc <dir>   or FACTORY_DESIGNC_DIR"], "factory-s2 preview --registry ../registry --screen login --repo .", "0 rendered, 3 could not run, 2 error"),
         C("replay", "Run", "Replay a recorded legacy scenario against the page in a scratch copy of the repo.",
             "factory-s2 replay --registry <dir> --scenario <id> [--repo <dir>]", ["--scenario <id>", "--registry <dir>", "--repo <dir>   (default .)"],
             "factory-s2 replay --registry ../registry --scenario S-1", "0 served from the HAR, 1 the page asked for a request the HAR lacks, 3 could not run, 2 error"),
+
+        C("kit", "Set up", "Add or update the UI preview kit in an app (ui-contract/preview/), or say whether it is current. Writes nothing else.",
+            "factory-s2 kit add --app <dir> [--update] [--json]\n       factory-s2 kit status --app <dir> --json",
+            ["--app <dir>   the app folder", "--update   overwrite files that differ from the kit (add refuses without it)", "--json   machine-readable output (state: missing | current | behind | edited)"],
+            "factory-s2 kit status --app . --json", "0 ok, 1 add refused (a file differs and no --update, or a link under the preview folder), 2 usage error (or status found a link)"),
 
         // ---- Debug
         C("arch", "Debug", "Judge the working tree against the design's allowed edges (project references, TS imports) with the run's own rules. No run, no model, no container.",
@@ -182,7 +197,7 @@ public static class CliHelp
     public static string? Closest(string name)
     {
         var best = All.Select(c => (c.Name, D: Distance(name, c.Name))).OrderBy(x => x.D).First();
-        return best.D <= Math.Max(2, name.Length / 3) || All.Any(c => c.Name.StartsWith(name) || name.StartsWith(c.Name)) && best.D <= 6 ? best.Name : null;
+        return best.D <= Math.Max(2, name.Length / 3) || All.Any(c => c.Name.StartsWith(name, StringComparison.Ordinal) || name.StartsWith(c.Name, StringComparison.Ordinal)) && best.D <= 6 ? best.Name : null;
     }
 
     private static int Distance(string a, string b)

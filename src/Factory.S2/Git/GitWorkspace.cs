@@ -185,6 +185,25 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         });
     }
 
+    /// Dedicated checkout for a development session. The caller retains it after startup so user edits survive.
+    public async Task<(string Path, string Commit)> CreateDevelopmentCheckoutAsync(string sessionId, string revision, CancellationToken ct)
+    {
+        await using var gate = await WorktreeGate.EnterAsync(repoPath, ct);
+        var commit = (await GitAsync(repoPath, ct, "rev-parse", "--verify", "--end-of-options", $"{revision}^{{commit}}")).Output.Trim();
+        var path = Path.Combine(RunRoot(sessionId), "development");
+        if (Directory.Exists(path) || File.Exists(path)) throw new IOException("The development checkout already exists.");
+        try
+        {
+            await GitAsync(repoPath, ct, "worktree", "add", "--detach", "--", path, commit);
+            return (path, commit);
+        }
+        catch
+        {
+            await GitAsync(repoPath, CancellationToken.None, check: false, "worktree", "remove", "--force", path);
+            throw;
+        }
+    }
+
     /// A closed run's checkouts and local branches (factory/{run}/*). The ledger and .factory/runs/{run} stay as its
     /// record, and remote branches are left alone. Idempotent.
     public async Task RemoveRunAsync(string runId, CancellationToken ct)
