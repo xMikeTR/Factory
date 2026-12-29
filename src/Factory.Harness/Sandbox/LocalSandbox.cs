@@ -26,11 +26,24 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
         ProcessRunner.RunAsync(ProcessRunner.Shell, ["-c", "exec >/dev/null 2>&1\n" + command], workdir, timeout, ScrubbedEnv(env), ct,
             inheritEnvironment: false, captureOutput: false);
 
+    // The foreground command runs in a process group of its own (via setsid) so DisposeAsync can signal the whole group: a server the command
+    // backgrounded and left behind is reparented away from the shell and would otherwise keep serving after the session ends.
+    // Gap: on Windows (a Job Object with KILL_ON_JOB_CLOSE is not implemented) and where setsid is absent (macOS), only the direct
+    // process tree is killed, so a daemonised background server can outlive the session.
+    private int _group;
+
     public Task<ProcessResult> RunForegroundAsync(string command, IReadOnlyDictionary<string, string> env,
-        Action<string> onLine, Action onExited, CancellationToken ct) =>
-        ProcessRunner.RunAsync(ProcessRunner.Shell, ["-c", command],
+        Action<string> onLine, Action onExited, CancellationToken ct)
+    {
+        var shell = ProcessRunner.Shell;
+        var setsid = OperatingSystem.IsWindows() ? null : ExecutableLookup.FindOnProcessPath("setsid");
+        var shellFound = shell.Contains('/') ? File.Exists(shell) : ExecutableLookup.FindOnProcessPath(shell) is not null;
+        var grouped = setsid is not null && shellFound; // a missing shell is left to fail at launch, where the runner reports it
+        return ProcessRunner.RunAsync(grouped ? setsid! : shell, grouped ? [shell, "-c", command] : ["-c", command],
             developmentWorktree ?? throw new InvalidOperationException("The local development sandbox requires its own worktree."),
-            Timeout.InfiniteTimeSpan, ScrubbedEnv(env), ct, inheritEnvironment: false, onLine: onLine, captureOutput: false, onExited: onExited);
+            Timeout.InfiniteTimeSpan, ScrubbedEnv(env), ct, inheritEnvironment: false, onLine: onLine, captureOutput: false, onExited: onExited,
+            onStarted: pid => { if (grouped) Interlocked.Exchange(ref _group, pid); });
+    }
 
     private static Dictionary<string, string> ScrubbedEnv(IReadOnlyDictionary<string, string> env)
     {
@@ -41,7 +54,17 @@ public sealed class LocalSandbox(string? developmentWorktree) : IDevelopmentSand
         return scrubbed;
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        // The group id is the leader's pid. Signalling after the leader is gone is still right while any member lives; once all are gone
+        // the pid could in theory be reused, a risk accepted for a session-scoped cleanup.
+        if (!OperatingSystem.IsWindows() && Interlocked.Exchange(ref _group, 0) is var group and > 0)
+            try { _ = kill(-group, 9); } catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+        return ValueTask.CompletedTask;
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
+    private static extern int kill(int pid, int sig);
 }
 
 public sealed class LocalSandboxFactory : ISandboxFactory

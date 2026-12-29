@@ -271,16 +271,38 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_command_that_starts_a_background_server_and_exits_never_reaches_ready()
+    public async Task A_background_server_left_by_an_exited_command_never_reaches_ready_and_is_gone_after_the_session()
     {
-        if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null) return;
-        // The background app answers /health (and, being a child, keeps the output pipes open) but the launched command is gone.
-        const string app = "node -e 'setTimeout(() => process.exit(0), 6000); require(\"./server.cjs\")' & exit 0";
-        var result = await FactoryAsync("local", "dev-session", "--command", app, "--port", $"{TestPorts.Next()}", "--ready-path", "/health");
+        if (ExecutableLookup.FindOnProcessPath("node") is null || ExecutableLookup.FindOnProcessPath("bash") is null ||
+            ExecutableLookup.FindOnProcessPath("setsid") is null) return;
+        var port = TestPorts.Next();
+        // The background app answers /health, keeps the output pipes open and never exits by itself; the launched command is gone.
+        const string app = "node -e 'require(\"./server.cjs\")' & exit 0";
+        var result = await FactoryAsync("local", "dev-session", "--command", app, "--port", $"{port}", "--ready-path", "/health");
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("exited before readiness", result.Error);
         Assert.DoesNotContain(result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(Parse),
             state => state.GetProperty("status").GetString() == "ready");
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            using var socket = new TcpClient();
+            try { await socket.ConnectAsync(IPAddress.Loopback, port); }
+            catch (SocketException) { return; }
+            await Task.Delay(250);
+        }
+        Assert.Fail("The background server was still serving after the session ended.");
+    }
+
+    [Fact]
+    public async Task A_launch_failure_is_reported_at_once_not_after_the_readiness_timeout()
+    {
+        _env["FACTORY_SHELL"] = Path.Combine(_root, "no-such-shell");
+        var sw = Stopwatch.StartNew();
+        var result = await FactoryAsync("local", "dev-session", "--command", "echo hi", "--port", $"{TestPorts.Next()}", "--ready-timeout", "60");
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(40), $"took {sw.Elapsed}");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("no-such-shell", result.Error);
+        Assert.DoesNotContain("did not succeed within", result.Error);
     }
 
     [Fact]
@@ -368,6 +390,8 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
         }
     }
 
+    private readonly Dictionary<string, string> _env = [];
+
     private Process StartFactory(string mode, string command, params string[] args)
     {
         var start = new ProcessStartInfo("dotnet", [FactoryDll, command, "--repo", Repo, .. args])
@@ -375,6 +399,7 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
             WorkingDirectory = _root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
         };
         start.Environment["FACTORY_SANDBOX"] = mode;
+        foreach (var (k, v) in _env) start.Environment[k] = v;
         start.Environment["FACTORY_CONFIG"] = Path.Combine(_root, "missing-config.json");
         start.Environment["FACTORY_STATE_DIR"] = Path.Combine(_root, "state");
         start.Environment.Remove("FACTORY_NPMRC");

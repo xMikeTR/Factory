@@ -25,7 +25,7 @@ public static class ProcessRunner
     public static async Task<ProcessResult> RunAsync(
         string file, IEnumerable<string> args, string workDir, TimeSpan timeout,
         IReadOnlyDictionary<string, string>? env = null, CancellationToken ct = default, bool inheritEnvironment = true,
-        Action<string>? onLine = null, bool captureOutput = true, Action? onExited = null)
+        Action<string>? onLine = null, bool captureOutput = true, Action? onExited = null, Action<int>? onStarted = null)
     {
         var (startFile, startArgs) = ExecutableLookup.ForProcess(file, args);
         var psi = new ProcessStartInfo(startFile)
@@ -60,6 +60,7 @@ public static class ProcessRunner
         }
         ct.ThrowIfCancellationRequested();
         proc.Start();
+        onStarted?.Invoke(proc.Id);
         Task[] pumps = [];
         if (captureOutput)
         {

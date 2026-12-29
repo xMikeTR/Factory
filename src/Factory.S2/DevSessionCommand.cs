@@ -147,8 +147,9 @@ public static class DevSessionCommand
         var process = sandbox.RunForegroundAsync(command, environment, error.WriteLine, () => exited.TrySetResult(), application.Token);
         try
         {
-            if (!await WaitForReadyAsync(sandbox, worktree, readyAddress, exited.Task, readyTimeout, token) || exited.Task.IsCompleted)
+            if (!await WaitForReadyAsync(sandbox, worktree, readyAddress, exited.Task, process, readyTimeout, token) || exited.Task.IsCompleted)
             {
+                if (process.IsFaulted) await process; // a launch failure (a bad shell) is the answer, not a readiness timeout
                 if (exited.Task.IsCompleted)
                     throw new InvalidOperationException($"The development command exited before readiness (exit {(await process).ExitCode}).");
                 throw new InvalidOperationException($"The loopback readiness check did not succeed within {readyTimeout.TotalSeconds} seconds.");
@@ -290,7 +291,7 @@ public static class DevSessionCommand
     }
 
     private static async Task<bool> WaitForReadyAsync(IDevelopmentSandbox sandbox, string worktree, Uri address,
-        Task exited, TimeSpan readyTimeout, CancellationToken token)
+        Task exited, Task<ProcessResult> process, TimeSpan readyTimeout, CancellationToken token)
     {
         using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
         { Timeout = TimeSpan.FromSeconds(1) };
@@ -298,10 +299,10 @@ public static class DevSessionCommand
         startup.CancelAfter(readyTimeout);
         try
         {
-            while (!exited.IsCompleted)
+            while (!exited.IsCompleted && !process.IsFaulted)
             {
                 if (await ProbeAsync(sandbox, worktree, address, http, startup.Token)) return true;
-                await Task.WhenAny(exited, Task.Delay(250, startup.Token));
+                await Task.WhenAny(exited, process, Task.Delay(250, startup.Token));
                 startup.Token.ThrowIfCancellationRequested();
             }
         }

@@ -276,6 +276,8 @@ FACTORY_SANDBOX=local factory-s2 dev-session --repo . --command 'npm ci && exec 
 
 Development sessions operate on code. They do not consume a frozen handover, render baseline evidence, or grant production approval.
 
+In local mode on Linux and other systems with `setsid`, the command runs in its own process group and Factory kills the whole group when the session ends, so a server it backgrounded does not keep the port. On Windows (no Job Object yet) and where `setsid` is missing, only the direct process tree is killed; a daemonised background server can outlive the session.
+
 #### Live checks in trusted local sessions
 
 Pass `--check-profile ./check.json` with `FACTORY_SANDBOX=local` to run a check as you edit the session worktree. Relative profile paths resolve from your current directory. Factory freezes the profile at startup. Docker sessions reject this option.
