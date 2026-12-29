@@ -54,6 +54,6 @@ A proxy such as Zscaler re-signs HTTPS with its own root CA, so the image build 
 
 1. Export the proxy root CA as a Base-64 (PEM) `.crt` into `docker/runner/certs/`. Never commit it (`*.crt` there is gitignored).
    - Windows: `certmgr.msc` -> Trusted Root Certification Authorities -> Certificates -> the proxy's root -> All Tasks -> Export -> Base-64 encoded X.509 (.CER), saved with a `.crt` name. Or `certutil -encode root.cer docker\runner\certs\proxy-root.crt`.
-2. Rerun `factory-s2 setup --section sandbox`. The certs folder is part of the image's input hash, so adding or changing a cert rebuilds the image. `docker/runner/build.sh` stamps the same hash.
+2. Rerun `factory-s2 setup --section sandbox`. The certs folder is part of the image's input hash, so adding or changing a cert rebuilds the image. `docker/runner/build.sh` stamps the same hash. Only `*.crt` files are copied in (`docker/runner/.dockerignore`), so a stray key or `.pfx` in that folder never reaches the image. An image built earlier by an older `build.sh` has no hash label; setup rebuilds it when the folder holds a `.crt`. If you build by hand instead, remove the old image once (`podman rmi factory-s2-runner:latest` or `docker rmi factory-s2-runner:latest`) and rebuild.
 
 The restore window (the only step with network) runs in this same image, so it trusts the same CA; no other setting is needed.

@@ -8,12 +8,13 @@
 # The PObserve CLI is not published; build it from P at a pinned commit.
 FROM docker.io/library/gradle:8.5-jdk17@sha256:7704366590930c03de7e514008ba3d7b7031b92591bd5a74fae79c16f3a17726 AS pobserve
 # Corporate proxy CAs (TLS re-signing, e.g. Zscaler): any .crt in certs/ is trusted by this stage. Empty folder: no-op. See docs/sandbox.md.
+# Only *.crt reaches the image: docker/runner/.dockerignore keeps a stray key or .pfx in certs/ out of the build context.
 COPY certs/ /usr/local/share/ca-certificates/
 # This Temurin JDK keeps its own cacerts and has no ca-certificates-java hook, so import each cert there too.
-RUN update-ca-certificates \
- && for f in /usr/local/share/ca-certificates/*.crt; do \
+RUN set -e; update-ca-certificates; \
+    for f in /usr/local/share/ca-certificates/*.crt; do \
       [ -e "$f" ] || continue; \
-      keytool -importcert -cacerts -noprompt -storepass changeit -alias "$(basename "$f" .crt)" -file "$f"; \
+      keytool -importcert -cacerts -noprompt -storepass changeit -alias "$(basename "$f" .crt)" -file "$f" || exit 1; \
     done
 ARG P_COMMIT=260da928f67569ca7a8c0039a02d0bad7cde6096
 RUN git clone --filter=blob:none --no-checkout https://github.com/p-org/P.git /src \
@@ -26,6 +27,7 @@ RUN gradle shadowJar -x check --no-daemon --quiet \
 FROM mcr.microsoft.com/dotnet/sdk:9.0@sha256:1dfdb27e9c2c345cb598925ccf6b13719ecfebea8467bd4745c23a3c108cdf84
 
 # Corporate proxy CAs (TLS re-signing, e.g. Zscaler): any .crt in certs/ is trusted by this stage. Empty folder: no-op. See docs/sandbox.md.
+# Only *.crt reaches the image: docker/runner/.dockerignore keeps a stray key or .pfx in certs/ out of the build context.
 COPY certs/ /usr/local/share/ca-certificates/
 RUN update-ca-certificates
 # The apt JDK reads the system store; node and pip need pointing at it.

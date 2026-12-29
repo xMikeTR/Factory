@@ -20,6 +20,8 @@ public sealed record SandboxSetupEnv
     /// npm on its own, run once with the chosen user; its failure is a warning, never a failure of the sandbox.
     public Func<string, string, string?, CancellationToken, Task<IReadOnlyList<ProbeStep>>> NpmProbe { get; init; } = SandboxProbe.RunNpmAsync;
     public Func<string, bool> DirExists { get; init; } = Directory.Exists;
+    /// True when docker/runner/certs holds a corporate proxy CA (*.crt): an image without the inputs label cannot be trusted to include it.
+    public Func<string, bool> HasCerts { get; init; } = runner => Directory.Exists(Path.Combine(runner, "certs")) && Directory.EnumerateFiles(Path.Combine(runner, "certs"), "*.crt").Any();
 
     private static Task<ProcessResult> RunForReal(string file, IReadOnlyList<string> args, string cwd, TimeSpan timeout, Action<string>? onLine, CancellationToken ct) =>
         ProcessRunner.RunAsync(file, args, cwd, timeout, ct: ct, onLine: onLine);
@@ -149,11 +151,11 @@ public static class SandboxSetup
         var label = await Engine(["image", "inspect", "--format", "{{index .Config.Labels \"" + InputsLabel + "\"}}", image], TimeSpan.FromSeconds(60));
         var have = label.Succeeded ? label.Output.Trim() : null;
         if (have == hash) Ok($"runner image {image} is current", sw.Elapsed);
-        else if (have is "" or "<no value>")
+        else if (have is "" or "<no value>" && !env.HasCerts(runner))
             Ok($"runner image {image} exists (built outside this setup, so its inputs are unknown; to rebuild: {engine} rmi {image}, then run this again)", sw.Elapsed);
         else
         {
-            o.WriteLine($"      {(have is null ? "the runner image is missing" : "the runner image's inputs changed")}: building it. This is about 5 GB and takes several minutes; progress follows.");
+            o.WriteLine($"      {(have is null ? "the runner image is missing" : have is "" or "<no value>" ? "the runner image has no inputs label (built with an older build.sh) and docker/runner/certs holds a CA" : "the runner image's inputs changed")}: building it. This is about 5 GB and takes several minutes; progress follows.");
             var build = await env.Run(engine,
                 ["build", "-t", image, "--label", $"{InputsLabel}={hash}", "--build-context", $"pobserve-parser={pobserve}", "--build-context", $"designc-python={pythonDir}", "."],
                 runner, TimeSpan.FromMinutes(90), Stream(l => Regex.IsMatch(l, @"^(STEP \d+/\d+|\[\d+/\d+\]|#\d+ \[|COMMIT|Successfully)")), ct);

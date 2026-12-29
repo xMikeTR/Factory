@@ -14,6 +14,7 @@ public class SandboxSetupTests : SetupTestBase
     private Func<string, IReadOnlyList<ProbeStep>> _npm = _ => [new("restore npm packages in the sandbox", true, TimeSpan.FromSeconds(1), "")];
     private readonly List<string> _npmUsers = [];
     private string? _repo = "/repo";
+    private bool _hasCerts;
     private readonly HashSet<string> _dirs = ["/dc/python"];
 
     private static ProcessResult Ok(string output) => new(0, output, TimeSpan.FromSeconds(1), false);
@@ -34,6 +35,7 @@ public class SandboxSetupTests : SetupTestBase
             RepoRoot = () => _repo,
             InputsHash = _ => "H1",
             DirExists = _dirs.Contains,
+            HasCerts = _ => _hasCerts,
             Probe = (_, _, user, _) => Task.FromResult(_probe(user ?? "default")),
             NpmProbe = (_, _, user, _) => { _npmUsers.Add(user ?? "default"); return Task.FromResult(_npm(user ?? "default")); },
         };
@@ -55,6 +57,22 @@ public class SandboxSetupTests : SetupTestBase
         var c when c.Contains("image inspect") && c.Contains("factory.inputs") => Ok("H1"),
         _ => Ok(""),
     };
+
+    [Fact]
+    public async Task An_unlabelled_image_is_rebuilt_when_a_proxy_CA_is_present_and_kept_otherwise()
+    {
+        _engine = c => c.Contains("factory.inputs") ? Ok("<no value>") : Healthy(c);
+        _hasCerts = true;
+        var (_, o) = await Section(Wired());
+        Assert.Contains("no inputs label", o);
+        Assert.Contains(_calls, c => c.StartsWith("podman build"));
+
+        _calls.Clear();
+        _hasCerts = false;
+        (_, o) = await Section(Wired());
+        Assert.Contains("built outside this setup", o);
+        Assert.DoesNotContain(_calls, c => c.StartsWith("podman build"));
+    }
 
     [Fact]
     public async Task A_healthy_machine_with_a_current_image_runs_the_probe_without_starting_or_building()

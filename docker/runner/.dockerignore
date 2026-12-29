@@ -1,0 +1,4 @@
+# Only public CA certificates (*.crt) may enter the image from certs/; a stray key or .pfx must not.
+certs/*
+!certs/*.crt
+!certs/.gitkeep
