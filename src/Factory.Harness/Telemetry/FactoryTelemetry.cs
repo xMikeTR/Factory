@@ -166,6 +166,8 @@ public static class FactoryTelemetry
     public static TracerProvider? CreateTracerProvider(IReadOnlyDictionary<string, string> envIn)
     {
         var env = WithLangfuseDefaults(envIn);
+        // The retired sender may still hold a queued task_passed POST: give it the same bounded drain as the exit path before it is disposed.
+        Scores?.Drain(TimeSpan.FromSeconds(3));
         Scores?.Dispose();
         Scores = null;
         if (!env.TryGetValue("OTEL_EXPORTER_OTLP_ENDPOINT", out var endpoint) || string.IsNullOrWhiteSpace(endpoint)) return null;

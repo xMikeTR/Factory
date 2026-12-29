@@ -95,7 +95,12 @@ public sealed record SetupContext(
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(5));
             try { await p.WaitForExitAsync(limit.Token); }
-            catch (OperationCanceledException) { try { p.Kill(true); } catch (InvalidOperationException) { } return null; }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch (InvalidOperationException) { }
+                if (ct.IsCancellationRequested) throw; // the caller stopped waiting; only the lookup's own 5s limit means "no project"
+                return null;
+            }
             var value = (await output).Trim();
             return value.Length == 0 || value.Contains("(unset)") ? null : value;
         }

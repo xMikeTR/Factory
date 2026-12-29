@@ -12,6 +12,14 @@ internal sealed partial class TaskLoop
     /// Held as the session's check delegate, not the session: the acting turn owns and disposes the session (RunActAsync).
     private Func<Func<EdgeReads, CancellationToken, Task<string>>, CancellationToken, Task<string>>? _check;
 
+    /// Opens the acting turn's check session and points `_check` at it; the caller owns and disposes the session.
+    private CheckSession OpenCheck(string worktree, TurnBudget budget, CancellationToken ct)
+    {
+        var check = new CheckSession(svc.Git, worktree, budget, _ => NewReads(ct));
+        _check = check.CheckAsync;
+        return check;
+    }
+
     /// The same ratchet verify applies (and the UI guard's findings), so nothing surprises the agent there, plus the paths changed outside
     /// the writable ones (which verify would revert). Unchanged code is not checked again (CheckSession). The parts run side by side under
     /// one 3 s budget of checking, not counting sandbox setup; a part that does not finish is named as not run and left to verify,

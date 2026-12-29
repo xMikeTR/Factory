@@ -21,7 +21,7 @@ public sealed class HeavyGate(int slots, MachineSlot? machine = null) : IDisposa
         await _turnstile.WaitAsync(ct);
         _turnstile.Release();
         await _slots.WaitAsync(ct);
-        return new Release(() => _slots.Release());
+        return new Release(() => Free(_slots));
     }
 
     // Set while this async flow already holds the machine slot (a full check): its isolated re-runs must not wait on themselves.
@@ -55,12 +55,19 @@ public sealed class HeavyGate(int slots, MachineSlot? machine = null) : IDisposa
         }
         catch
         {
-            _slots.Release(taken);
-            _turnstile.Release();
+            Free(_slots, taken);
+            Free(_turnstile);
             throw;
         }
-        try { return await WithMachineAsync(() => { _slots.Release(slots); _turnstile.Release(); }, ct); }
-        catch { _slots.Release(slots); _turnstile.Release(); throw; }
+        try { return await WithMachineAsync(() => { Free(_slots, slots); Free(_turnstile); }, ct); }
+        catch { Free(_slots, slots); Free(_turnstile); throw; }
+    }
+
+    // A command that outlives its run (a timed-out or cancelled check still unwinding) can release after the services, and so the gate, were disposed: that is not an error.
+    private static void Free(SemaphoreSlim semaphore, int count = 1)
+    {
+        try { semaphore.Release(count); }
+        catch (ObjectDisposedException) { }
     }
 
     private sealed class Release(Action release) : IAsyncDisposable
