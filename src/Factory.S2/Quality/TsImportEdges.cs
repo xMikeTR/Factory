@@ -8,8 +8,16 @@ namespace Factory.S2.Quality;
 /// node built-ins and imports it could not resolve are not edges. No report (tool missing or crashed) reads as no edges.
 public static class TsImportEdges
 {
-    private const string Command = "depcruise --no-config --output-type json --ts-pre-compilation-deps "
-        + "$([ -f tsconfig.json ] && echo --ts-config tsconfig.json) --exclude '(^|/)(node_modules|dist|build|coverage|bin|obj|\\.git)/' .";
+    /// Folders no scan of a repo enters: version control, Factory state, installed packages and build output.
+    public static readonly IReadOnlyList<string> SkippedDirs = [".git", ".factory", "node_modules", "bin", "obj"];
+
+    /// What the TS/JS scan leaves out: SkippedDirs plus generated output. One list for depcruise's --exclude and for the preflight
+    /// that decides whether a tree has TS/JS files at all, so both see the same files.
+    public static readonly IReadOnlyList<string> ExcludedDirs = [.. SkippedDirs, "dist", "build", "coverage"];
+
+    private static readonly string Command = "depcruise --no-config --output-type json --ts-pre-compilation-deps "
+        + "$([ -f tsconfig.json ] && echo --ts-config tsconfig.json) --exclude '(^|/)("
+        + string.Join("|", ExcludedDirs.Select(System.Text.RegularExpressions.Regex.Escape)) + ")/' .";
 
     private static readonly System.Text.RegularExpressions.Regex Report = new(@"\{\s*""modules""");
 

@@ -313,6 +313,25 @@ public class ArchCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task TS_files_only_in_folders_the_scan_excludes_do_not_start_depcruise()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await SeedAsync(Proj());
+        foreach (var dir in new[] { ".factory", "dist" })
+        {
+            Directory.CreateDirectory(Path.Combine(Repo, dir));
+            await File.WriteAllTextAsync(Path.Combine(Repo, dir, "x.ts"), "export const x = 1;\n");
+        }
+        var handover = await WriteHandoverAsync();
+        await WithFakeDepcruiseAsync("echo boom\nexit 1", async () =>
+        {
+            var (code, _, err) = await RunAsync(Repo, "--handover", handover);
+            Assert.Equal(0, code);
+            Assert.Equal("", err);
+        });
+    }
+
+    [Fact]
     public async Task A_repo_alias_that_matches_no_element_exits_2_and_lists_the_known_aliases()
     {
         await SeedAsync(Proj());

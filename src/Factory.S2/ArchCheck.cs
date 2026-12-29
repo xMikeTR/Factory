@@ -173,10 +173,8 @@ public static class ArchCheck
         finally { if (checkout is not null) await checkout.DisposeAsync(); }
     }
 
-    private static readonly HashSet<string> SkippedDirs = [".git", ".factory", "node_modules", "bin", "obj"];
-
-    /// Every file under root, never entering .git, .factory, node_modules, bin or obj (so an unreadable folder inside them is never touched).
-    private static IEnumerable<string> Files(string root)
+    /// Every file under root, never entering the given folders (so an unreadable folder inside them is never touched).
+    private static IEnumerable<string> Files(string root, IReadOnlyList<string> skipped)
     {
         var pending = new Stack<string>();
         pending.Push(root);
@@ -184,16 +182,16 @@ public static class ArchCheck
         {
             var dir = pending.Pop();
             foreach (var sub in Directory.EnumerateDirectories(dir))
-                if (!SkippedDirs.Contains(Path.GetFileName(sub))) pending.Push(sub);
+                if (!skipped.Contains(Path.GetFileName(sub))) pending.Push(sub);
             foreach (var file in Directory.EnumerateFiles(dir)) yield return file;
         }
     }
 
     private static bool HasTsFiles(string root) =>
-        Files(root).Any(f => TsExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
+        Files(root, TsImportEdges.ExcludedDirs).Any(f => TsExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
 
     private static List<CodeEdge> ProjectEdges(string root) =>
-        Files(root)
+        Files(root, TsImportEdges.SkippedDirs)
             .Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
             .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
             .SelectMany(rel =>
