@@ -16,3 +16,5 @@ Back to the [README](../README.md).
 | `scripts/warnings-ratchet.sh --from <log>` | Count an existing `dotnet build` log instead of building. |
 
 `scripts/selfcheck.sh` runs it as the `warnings` stage, after the build. The selfcheck `build` stage keeps `-warnaserror` but passes `-p:FactoryAnalyzers=false`, so it checks the compiler and the ratchet checks the analyzers. A count that rose names the rule and the numbers; fix the new warnings, do not raise the baseline. When another PR merges and raises counts, refresh the baseline once with `--update --allow-raise` and say so in that PR.
+
+`tests/.editorconfig` turns CA1707 (underscores in names) off for the test projects, where `Method_condition_result` names are the convention.
