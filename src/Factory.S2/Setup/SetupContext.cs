@@ -11,7 +11,7 @@ public sealed record SetupContext(
     IReadOnlyDictionary<string, string> Env,
     string ConfigPath,
     string Home,
-    Func<string?> GcloudProject,
+    Func<CancellationToken, Task<string?>> GcloudProject,
     Func<string, bool> OnPath,
     Func<IReadOnlyDictionary<string, string>, CancellationToken, Task<string>> TestConnection)
 {
@@ -56,7 +56,7 @@ public sealed record SetupContext(
         var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
             .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCli, ExecutableOnPath, TestConnectionForReal) { SandboxSetup = new(), BrowserProbe = (engine, image, ct) => SandboxProbe.BrowserProblemAsync(engine, image, Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER") is { Length: > 0 } u ? u : null, ct) };
+        return new(env, ConfigPathFrom(env, home), home, GcloudProjectFromCliAsync, ExecutableOnPath, TestConnectionForReal) { SandboxSetup = new(), BrowserProbe = (engine, image, ct) => SandboxProbe.BrowserProblemAsync(engine, image, Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER") is { Length: > 0 } u ? u : null, ct) };
     }
 
     /// FACTORY_CONFIG, else $XDG_CONFIG_HOME/factory/factory.json (when absolute), else ~/.config/factory/factory.json.
@@ -79,7 +79,7 @@ public sealed record SetupContext(
     private static bool ExecutableOnPath(string name) => ExecutableLookup.FindOnProcessPath(name) is not null;
 
     /// `gcloud config get-value project`, only when gcloud is on the PATH, with a 5-second limit. Reads local config; no login, no network.
-    private static string? GcloudProjectFromCli()
+    private static async Task<string?> GcloudProjectFromCliAsync(CancellationToken ct)
     {
         if (ExecutableLookup.FindOnProcessPath("gcloud") is not { } gcloud) return null;
         try
@@ -90,10 +90,18 @@ public sealed record SetupContext(
             using var p = Process.Start(psi);
             if (p is null) return null;
             p.StandardInput.Close();
-            var output = p.StandardOutput.ReadToEndAsync();
-            _ = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(5000)) { try { p.Kill(true); } catch (InvalidOperationException) { } return null; }
-            var value = output.GetAwaiter().GetResult().Trim();
+            var output = p.StandardOutput.ReadToEndAsync(ct);
+            _ = p.StandardError.ReadToEndAsync(ct);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(5));
+            try { await p.WaitForExitAsync(limit.Token); }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch (InvalidOperationException) { }
+                if (ct.IsCancellationRequested) throw; // the caller stopped waiting; only the lookup's own 5s limit means "no project"
+                return null;
+            }
+            var value = (await output).Trim();
             return value.Length == 0 || value.Contains("(unset)") ? null : value;
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }

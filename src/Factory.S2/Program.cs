@@ -130,7 +130,8 @@ try
             // An attempt that ended without reaching Finalize (crash, Ctrl+C, workflow error) is ended in the registry too.
             async Task EndedAsync(RunOutcome o)
             {
-                await Factory.Harness.Registry.RunAttempt.EndAsync(ProgressLedger(settings), runId, o.Status, o.Reason, CancellationToken.None);
+                using var endLedger = ProgressLedger(settings);
+                await Factory.Harness.Registry.RunAttempt.EndAsync(endLedger, runId, o.Status, o.Reason, CancellationToken.None);
                 if (RunOutcome.NeedsExplaining(o.Status)) Console.WriteLine(ExplainCommand.Hint(runId, Required(opts, "repo")));
             }
             try { return await RunOutcomeFile.RecordAsync(settings.RunDir(runId), runId, async () =>
@@ -144,10 +145,11 @@ try
             if (Directory.Exists(handoverArg))
             {
                 var approvers = settings.MergePolicy?.Enforcement is Factory.Core.MergeEnforcement.Tiered tiered ? [.. tiered.approvers] : new List<string>();
+                using var startLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
                 var (approved, refusal, _) = await RegistryApproval.StartAsync(handoverArg, settings.RegistryPath, settings.RunDir(runId),
                     PullRequestHost(opts, settings.RegistryPath) as IApprovalComments, approvers,
                     opts.GetValueOrDefault("registry-pr"), opts.GetValueOrDefault("registry-commit"), cts.Token,
-                    new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), runId);
+                    startLedger, runId);
                 if (refusal is not null)
                 {
                     await Console.Error.WriteLineAsync("refused: " + refusal);
@@ -163,7 +165,7 @@ try
                         return new RunOutcome("refused", missing, 4);
                     }
                     Console.WriteLine($"registry PR {approved.Pr} is approved at {approved.Commit}; reading the handover from it");
-                    await new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")).AppendAsync(new LedgerEvent(runId, "S2", "registry_approved", LedgerKinds.RegistryApproved,
+                    await startLedger.AppendAsync(new LedgerEvent(runId, "S2", "registry_approved", LedgerKinds.RegistryApproved,
                         Outcome: "approved", Payload: System.Text.Json.JsonSerializer.Serialize(new { change = approved.Change, pr = approved.Pr, commit = approved.Commit })), cts.Token);
                     settings = settings with { ApprovedRegistry = approved.Worktree };
                     approvedRegistry = approved;
@@ -188,7 +190,7 @@ try
             using var tracing = FactoryTelemetry.CreateTracerProvider(env);
             var localCodePrs = CodePrs.IsLocal();
             if (CodePrs.StartLine(opts, localCodePrs) is { } localLine) Console.WriteLine(localLine);
-            var services = Services(settings, runId, env, CodePrs.Host(opts, settings.RepoPath, localCodePrs) as IPullRequests
+            using var services = Services(settings, runId, env, CodePrs.Host(opts, settings.RepoPath, localCodePrs) as IPullRequests
                 ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)),
                 // One PR host per named repo, bound to that repo's path; a dry run writes each repo's PR body in its own folder.
                 (name, path) => CodePrs.Host(opts, path, localCodePrs) as IPullRequests
@@ -233,12 +235,13 @@ try
                 using var handoverDoc = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(handoverPath, cts.Token));
                 if (handoverDoc.RootElement.TryGetProperty("workItem", out var wi) && wi.GetString() is { Length: > 0 } workItem)
                 {
+                    using var budgetLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
                     var refusal = await Factory.Harness.Registry.ItemBudgetReport.GateAsync(
-                        settings.StateDir, new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")),
+                        settings.StateDir, budgetLedger,
                         Factory.Harness.Policy.BudgetPolicyFile.Load(settings.RepoPath), workItem,
                         opts.GetValueOrDefault("registry"), DateTimeOffset.UtcNow, cts.Token);
                     refusal ??= await Factory.Harness.Spending.BudgetStateReader.RefusalAsync(
-                        settings.StateDir, new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")),
+                        settings.StateDir, budgetLedger,
                         Factory.Harness.Policy.CostBudgetPolicyFile.Load(settings.RepoPath), workItem, DateTimeOffset.UtcNow, cts.Token);
                     if (refusal is not null)
                     {
@@ -302,7 +305,7 @@ try
             return result is null
                 ? new RunOutcome("no_result", "run ended without a result", 1)
                 : new RunOutcome(result.Status, result.Detail, RunOutcome.ExitCodeOf(result.Status));
-            }, EndedAsync, resets => UsageLimitStop.LogAsync(ServiceWiring.ProgressLedger(settings), runId, resets, CancellationToken.None)); }
+            }, EndedAsync, async resets => { using var usageLedger = ServiceWiring.ProgressLedger(settings); return await UsageLimitStop.LogAsync(usageLedger, runId, resets, CancellationToken.None); }); }
             catch (OperationCanceledException) { Console.WriteLine($"run {runId} cancelled"); return 1; } // already recorded as `cancelled` by RecordAsync
         }
 
@@ -334,7 +337,7 @@ try
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
             using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-            var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+            using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
             await using var checkout = await services.Git.BaselineCheckoutAsync(runId, cts.Token, opts.GetValueOrDefault("branch") ?? settings.BaseBranch);
             var steps = await Factory.S2.Quality.InvestigationRunner.ReproduceAsync(
                 services, runId, Required(opts, "summary"), checkout.Path, cts.Token);
@@ -362,7 +365,7 @@ try
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
             using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-            var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+            using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
             var result = await Factory.S2.Quality.UxReviewRunner.RunAsync(
                 services, handover, runId, shotCommand, settings.RepoPath, opts.ContainsKey("judge"), cts.Token);
             Console.Write(Factory.S2.Quality.UxReviewRunner.Render(result));
@@ -387,7 +390,7 @@ try
         {
             // factory-s2 compare-browser --repo . --runs id1,id2,...   (each run's acting turns say which browser tool it had)
             var settings = FactorySettings.FromEnvironment(Required(opts, "repo"), null, null);
-            var ledger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+            using var ledger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
             var stats = await Factory.Harness.Registry.BrowserToolComparison.CompareAsync(ledger, Required(opts, "runs").Split(',', StringSplitOptions.RemoveEmptyEntries), CancellationToken.None);
             Console.Write(Factory.Harness.Registry.BrowserToolComparison.Render(stats));
             return 0;
@@ -488,8 +491,9 @@ try
             var settings = FactorySettings.FromEnvironment(
                 Required(opts, "repo"), opts.GetValueOrDefault("registry"), opts.GetValueOrDefault("base"));
             var policy = Factory.Harness.Policy.BudgetPolicyFile.Load(Path.GetFullPath(Required(opts, "repo")));
+            using var spendLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
             var spend = await Factory.Harness.Registry.ItemBudgetReport.SpendAsync(
-                settings.StateDir, new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), CancellationToken.None);
+                settings.StateDir, spendLedger, CancellationToken.None);
             var readings = Factory.Harness.Registry.ItemBudgetReport.Readings(policy, spend);
             Console.Write(readings.Count == 0 ? "no item has a budget limit (set budget: in .factory/policy.yaml)\n"
                 : Factory.Harness.Registry.ItemBudgetReport.Render(readings));
@@ -607,8 +611,9 @@ try
         case "gate-shadow":
         {
             var settings = FactorySettings.FromEnvironment(opts.GetValueOrDefault("repo") ?? ".", null, null);
+            using var shadowLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
             var gate = new JiraTransitionGate(AcsToolPolicy.Load(Environment.GetEnvironmentVariable("FACTORY_POLICY_DIR") ?? AcsToolPolicy.DefaultDirectory),
-                new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), enforce: false);
+                shadowLedger, enforce: false);
             var rows = await GateShadow.RunAsync(gate, "gate-shadow-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture), await File.ReadAllTextAsync(Required(opts, "cases")));
             Console.Write(GateShadow.Render(rows));
             return rows.All(r => r.Agrees) ? 0 : 2;
@@ -636,7 +641,7 @@ try
                 settings = settings with { Repos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(settings.ReposPath(runId))) };
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
-            var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+            using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
             var repos = services.IsSplit
                 ? SplitMerge.Order(services.RepoGits.Keys).Select(n => (n, services.RepoGits[n])).ToList()
                 : [("", services.Git)];
@@ -654,7 +659,7 @@ try
             if (!File.Exists(settings.PlanPath(runId))) { Console.Error.WriteLine($"no run {runId} with a plan in {settings.StateDir}"); return 1; }
             var logPath = Required(opts, "log");
             var log = logPath == "-" ? await Console.In.ReadToEndAsync() : await File.ReadAllTextAsync(logPath);
-            var services = Services(settings, runId, new Dictionary<string, string>(), new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+            using var services = Services(settings, runId, new Dictionary<string, string>(), new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
             var why = await CiReport.RecordAsync(services, runId, Required(opts, "check"), log,
                 (opts.GetValueOrDefault("file") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                 opts.GetValueOrDefault("task"), opts.GetValueOrDefault("commit"), CancellationToken.None);
@@ -670,7 +675,8 @@ try
             if (!File.Exists(settings.PlanPath(runId))) { Console.Error.WriteLine($"no run {runId} with a plan in {settings.StateDir}"); return 1; }
             var plan = Core.ValidatePlan(Core.ParseHandover(File.ReadAllText(settings.HandoverCopyPath(runId))), File.ReadAllText(settings.PlanPath(runId)));
             if (!plan.IsValid) { Console.Error.WriteLine($"run {runId}: its stored plan no longer validates"); return 1; }
-            var why = await ManualChecks.RecordAsync(new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), runId, Core.Dispatch(plan.Plan),
+            using var manualLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+            var why = await ManualChecks.RecordAsync(manualLedger, runId, Core.Dispatch(plan.Plan),
                 (settings.MergePolicy ?? Core.DefaultMergePolicy).Enforcement, Required(opts, "check"), Required(opts, "by"),
                 opts.GetValueOrDefault("outcome") ?? "done", opts.GetValueOrDefault("note"), CancellationToken.None);
             Console.WriteLine(why is null ? $"recorded; run again with --run-id {runId} to reach the merge" : $"not recorded: {why}");
@@ -689,7 +695,7 @@ try
                 settings = settings with { Repos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(settings.ReposPath(runId))) };
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
-            var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+            using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
             var branch = GitWorkspace.IntegrationBranch(runId);
             var split = services.IsSplit;
             async Task<string?> MergedInAsync(string repoPath, CancellationToken ct) =>
@@ -747,7 +753,7 @@ try
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
             using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-            var services = Services(settings, prefix, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", prefix)));
+            using var services = Services(settings, prefix, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", prefix)));
 
             var report = await TaskRerun.RunAsync(services, handover, task, k, prefix, cts.Token);
             foreach (var a in report.Attempts)
@@ -764,7 +770,7 @@ try
             Directory.CreateDirectory(settings.StateDir);
             var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
-            var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+            using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
             if (services.Qa is not AgentQaRunner qa) throw new FactoryRejectedException("no QA environment: the repo has no .factory/qa-env.yaml", []);
             using var cts = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };

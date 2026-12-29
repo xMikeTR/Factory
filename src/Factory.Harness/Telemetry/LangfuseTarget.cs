@@ -76,7 +76,7 @@ public sealed record LangfuseTarget(string Host, string PublicKey, string Secret
 /// Posts `task_passed` to Langfuse's public scores API (scores are not part of OTLP). Best effort: a short timeout, a
 /// background send, one warning line per process on failure with no key or URL in it, and the run never waits on it
 /// beyond a short drain at exit.
-public sealed class LangfuseScores
+public sealed class LangfuseScores : IDisposable
 {
     public static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(3);
     private readonly LangfuseTarget _target;
@@ -122,6 +122,9 @@ public sealed class LangfuseScores
         if (Interlocked.Exchange(ref _warned, 1) == 0)
             _warn($"warning: could not send the task_passed score to Langfuse ({why}). The run is not affected; `factory-s2 doctor` tests the connection.");
     }
+
+    /// Releases the HTTP client. Drain first: a send still in flight fails once it is gone.
+    public void Dispose() => _http.Dispose();
 
     /// Waits for sends still in flight, at most `max` in all.
     public void Drain(TimeSpan max)

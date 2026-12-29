@@ -49,7 +49,8 @@ public sealed class UiReplayRunner(ISandboxFactory sandboxes)
 
         try
         {
-            if ((await new GitWorkspace(repo, Path.Combine(repo, ".factory")).ChangedPathsAsync(repo, ct)).Count > 0)
+            using var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
+            if ((await git.ChangedPathsAsync(repo, ct)).Count > 0)
                 return new(2, "the repo has uncommitted changes: a replay runs a commit, so commit first");
         }
         catch (Exception e) when (e is InvalidOperationException) { return new(2, $"{repo} is not a usable git repository: {e.Message}"); }

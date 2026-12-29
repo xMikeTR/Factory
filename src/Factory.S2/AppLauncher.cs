@@ -14,20 +14,22 @@ public sealed class AppLauncher(IReadOnlyList<string> commands, string workDir, 
     private readonly List<Process> _started = [];
 
     /// A TCP connect to the URL's host and port succeeds.
-    public static bool IsServing(Uri url)
+    public static async Task<bool> IsServingAsync(Uri url)
     {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
         {
             using var client = new TcpClient();
-            return client.ConnectAsync(url.Host, url.Port).Wait(TimeSpan.FromSeconds(2)) && client.Connected;
+            await client.ConnectAsync(url.Host, url.Port, limit.Token);
+            return client.Connected;
         }
-        catch (Exception e) when (e is SocketException or AggregateException or ObjectDisposedException) { return false; }
+        catch (Exception e) when (e is SocketException or OperationCanceledException or ObjectDisposedException) { return false; }
     }
 
     public async Task<LaunchResult> StartAsync(CancellationToken ct)
     {
         var url = new Uri(baseUrl);
-        if (IsServing(url))
+        if (await IsServingAsync(url))
             return new(false, $"something is already serving {baseUrl}; the Factory drives only an app it started. Stop it, or use another port.", Refused: true);
 
         Directory.CreateDirectory(logDir);
@@ -72,7 +74,7 @@ public sealed class AppLauncher(IReadOnlyList<string> commands, string workDir, 
         }
         // SIGKILL reaches the children a moment after Kill returns: wait for the port to be released, so "stopped" means "free".
         if (_started.Count > 0)
-            for (var i = 0; i < 40 && IsServing(new Uri(baseUrl)); i++) await Task.Delay(250);
+            for (var i = 0; i < 40 && await IsServingAsync(new Uri(baseUrl)); i++) await Task.Delay(250);
         _started.Clear();
     }
 

@@ -527,7 +527,7 @@ internal sealed partial class TaskLoop(
     {
         await using var sandbox = await svc.Sandboxes.ForTeamAsync(_teamId, worktree, ct);
         var budget = new TurnBudget(exempt: ExemptFromCap, idleLimit: IdleLimit);
-        await using var check = _check = new CheckSession(svc.Git, worktree, budget, _ => NewReads(ct));
+        await using var check = OpenCheck(worktree, budget, ct);
         var workspace = Workspace(signals, sandbox, writable);
         var agent = svc.Agents.Create(new AgentScope(runId, role, _teamId, _taskId), tier,
             Briefs.Prompt(prompt), role == Roles.Implementer ? workspace.ImplementerTools(svc.Settings.PlaywrightCli) : role == Roles.TestAuthor ? workspace.TestAuthorTools() : workspace.ExecutorTools(), budget);

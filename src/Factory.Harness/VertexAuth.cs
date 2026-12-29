@@ -22,6 +22,8 @@ public sealed class VertexAuthPolicy : PipelinePolicy
 
     public override void Process(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline, int currentIndex)
     {
+        // The one sync boundary: PipelinePolicy.Process is the synchronous half of the SCM pipeline and has no async form, so the token
+        // is fetched blocking here. Async callers go through ProcessAsync below and never reach this.
         message.Request.Headers.Set("Authorization", "Bearer " + _credential.Value.GetAccessTokenForRequestAsync().GetAwaiter().GetResult());
         ProcessNext(message, pipeline, currentIndex);
     }

@@ -135,7 +135,7 @@ public static class FeaturesCommand
         var (token, tokenReason) = await ResolveTokenAsync(o, Environment.GetEnvironmentVariable("FACTORY_FEATURES_TOKEN"), node, ct);
         if (tokenReason is not null) { stderr.WriteLine($"could not get a token from auth-save: {tokenReason}"); stderr.WriteLine("nothing recorded"); return 3; }
 
-        var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
+        using var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
         if ((await git.ChangedPathsAsync(repo, ct)).Count > 0)
         { stderr.WriteLine("the repo has uncommitted changes: features are recorded against a commit, so commit first"); return 2; }
         var commit = await git.HeadAsync(repo, ct);

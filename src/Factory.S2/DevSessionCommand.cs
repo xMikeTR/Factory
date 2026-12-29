@@ -100,7 +100,7 @@ public static class DevSessionCommand
         try
         {
             using var portLock = mode == "local" ? HoldLocalPort(port) : null;
-            var git = new GitWorkspace(repo, state);
+            using var git = new GitWorkspace(repo, state);
             var checkout = await git.CreateDevelopmentCheckoutAsync(id, revision, token);
             current = current with { Worktree = checkout.Path, Commit = checkout.Commit };
             Publish("starting");

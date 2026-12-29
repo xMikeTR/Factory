@@ -11,8 +11,11 @@ namespace Factory.S2.Git;
 /// A split project has one GitWorkspace per repo; `repoName` (Api, Ui) puts that repo's worktrees one level deeper
 /// ({stateDir}/worktrees/{run}/{repoName}/...), so two repos' integration worktrees never share a folder. Branch names are
 /// the same in each repo (they are separate repositories). Null is the single-repo layout, unchanged.
-public sealed class GitWorkspace(string repoPath, string stateDir, string? repoName = null)
+public sealed class GitWorkspace(string repoPath, string stateDir, string? repoName = null) : IDisposable
 {
+    /// Releases the merge lock. Dispose once no merge is in flight.
+    public void Dispose() => _mergeLock.Dispose();
+
     public string RepoPath => repoPath;
     public string? RepoName => repoName;
     private string RunRoot(string runId) => repoName is null

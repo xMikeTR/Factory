@@ -26,7 +26,7 @@ public abstract class SetupTestBase : IDisposable
         File.WriteAllText(Path.Combine(Home, ".config", "gcloud", "application_default_credentials.json"), "{}");
     }
 
-    protected SetupContext Ctx() => new(Env, Config, Home, () => Gcloud, OnPath.Contains,
+    protected SetupContext Ctx() => new(Env, Config, Home, _ => Task.FromResult<string?>(Gcloud), OnPath.Contains,
         (env, _) => { Tested.Add(env.GetValueOrDefault("FACTORY_PROVIDER", "")); return Task.FromResult("ok"); })
     { AzdoBranchPolicies = (_, _) => Task.FromResult<string?>(null) };
 
