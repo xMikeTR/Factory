@@ -156,14 +156,21 @@ public class KitCommandTests : IDisposable
         Assert.False(File.Exists(Path.Combine(outside, "not-yet.txt")));
     }
 
+    // A soft hyphen is ignorable to a culture-sensitive StartsWith (ICU), so "\u00AD--json" would read as "--json" there; ordinal does not.
     [Fact]
-    public void An_update_followed_by_an_argument_that_only_looks_like_a_flag_to_ICU_takes_a_value()
+    public void ParseOptions_does_not_take_a_token_with_a_leading_soft_hyphen_as_a_flag()
     {
-        // A soft hyphen is ignorable to a culture-sensitive StartsWith, so "\u00AD--json" would read as a flag there; ordinal says it is a value.
-        var app = App();
-        var r = Run(FakeKit(), "add", "--app", app, "--update", "\u00AD--json");
-        Assert.Equal(2, r.Exit);
-        Assert.Contains("--update takes no value", r.Err);
+        var o = Factory.S2.CliOptions.ParseOptions(["\u00AD--json", "--app", "x"]);
+        Assert.Equal(["app"], o.Keys);
+        Assert.Equal("x", o["app"]);
+    }
+
+    [Fact]
+    public void ParseOptions_takes_a_token_with_a_leading_soft_hyphen_as_a_value()
+    {
+        var o = Factory.S2.CliOptions.ParseOptions(["--update", "\u00AD--json"]);
+        Assert.Equal("\u00AD--json", o["update"]);
+        Assert.False(o.ContainsKey("json"));
     }
 
     private static string PreviewDir(string app) => Path.Combine(app, "ui-contract", "preview");
