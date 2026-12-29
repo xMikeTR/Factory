@@ -10,13 +10,13 @@ namespace Factory.S2.Quality;
 public static class DepthGate
 {
     public static async Task<DepthReport> EvaluateAsync(
-        GitWorkspace git, string worktree, string runId, DepthThresholds thresholds, IReadOnlyList<string> generated, CancellationToken ct)
+        GitWorkspace git, string worktree, string runId, DepthThresholds thresholds, IReadOnlyList<PathPattern> testWrites, IReadOnlyList<string> generated, CancellationToken ct)
     {
         var gen = ListModule.OfSeq(generated);
         var files = new List<Tuple<DepthMetrics, FSharpOption<DepthMetrics>>>();
         foreach (var (path, from) in await git.TaskChangesAsync(worktree, runId, ct))
         {
-            if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || IsTest(path) || !FileSizeModule.isMeasured(gen, path)) continue;
+            if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || IsTest(path, testWrites) || !FileSizeModule.isMeasured(gen, path)) continue;
             var full = Path.Combine(worktree, path);
             if (!File.Exists(full)) continue;
             var now = CSharpDepth.Measure(path, await File.ReadAllTextAsync(full, ct));
@@ -27,8 +27,9 @@ public static class DepthGate
         return Depth.check(thresholds, ListModule.OfSeq(files));
     }
 
-    /// Test code is judged by its own rules: a test class is full of one-line helpers on purpose.
-    private static bool IsTest(string path) =>
+    /// Test code (the task's declared testWrites, else the naming convention) is judged by its own rules: a test class is full of one-line helpers on purpose.
+    private static bool IsTest(string path, IReadOnlyList<PathPattern>? testWrites = null) =>
+        (testWrites ?? []).Any(w => PathPatternModule.matches(w, path.Replace('\\', '/'))) ||
         path.Replace('\\', '/').Split('/') is var parts && (parts.Any(p => p.Equals("tests", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".Tests", StringComparison.Ordinal))
             || parts[^1].EndsWith("Tests.cs", StringComparison.Ordinal));
 

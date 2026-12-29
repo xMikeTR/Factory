@@ -29,7 +29,7 @@ public static class CSharpDepth
     private static int BodyLines(SyntaxNode root)
     {
         var lines = new HashSet<int>();
-        foreach (var t in root.DescendantTokens().Where(t => t.Parent?.AncestorsAndSelf().OfType<UsingDirectiveSyntax>().Any() != true))
+        foreach (var t in root.DescendantTokens().Where(t => !t.IsKind(SyntaxKind.EndOfFileToken) && t.FullSpan.Length > 0 && t.Span.Length > 0 && t.Parent?.AncestorsAndSelf().OfType<UsingDirectiveSyntax>().Any() != true))
         {
             var span = t.GetLocation().GetLineSpan();
             for (var l = span.StartLinePosition.Line; l <= span.EndLinePosition.Line; l++) lines.Add(l);
@@ -43,7 +43,7 @@ public static class CSharpDepth
         if (names.Count == 0) return false; // a call with no arguments forwards nothing
         var expr = m.ExpressionBody?.Expression ?? SingleExpression(m.Body);
         while (expr is AwaitExpressionSyntax a) expr = a.Expression;
-        if (expr is not InvocationExpressionSyntax call) return false;
+        if (expr is not InvocationExpressionSyntax call || !SimpleTarget(call.Expression)) return false;
         var args = new List<string>();
         foreach (var arg in call.ArgumentList.Arguments)
         {
@@ -52,6 +52,15 @@ public static class CSharpDepth
         }
         return args.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(names);
     }
+
+    /// A bare name, or a chain of names and member accesses (`_field.M`, `Type.M`, `this.M`): no invocation, indexer, conditional or other expression.
+    private static bool SimpleTarget(ExpressionSyntax e) => e switch
+    {
+        SimpleNameSyntax => true,
+        ThisExpressionSyntax or BaseExpressionSyntax => true,
+        MemberAccessExpressionSyntax { RawKind: (int)SyntaxKind.SimpleMemberAccessExpression } m => SimpleTarget(m.Expression) && m.Name is SimpleNameSyntax,
+        _ => false,
+    };
 
     /// The expression of a body that is exactly one statement: `Call(...);` or `return Call(...);`.
     private static ExpressionSyntax? SingleExpression(BlockSyntax? body) => body?.Statements is [var only]

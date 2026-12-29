@@ -34,9 +34,20 @@ public class DepthTests
     [InlineData("public int F(int a) => G(a).Value;")]                            // not a plain call
     [InlineData("public int F(int a) => G(this, a);")]                            // this state
     [InlineData("public int F(int a) => G(_state);")]                             // not a parameter
+    [InlineData("public int F(int a) => ResolveService().Execute(a);")]            // receiver is a call
+    [InlineData("public int F(int a, int p, int n) => (a > 0 ? p : n).Execute(a);")] // receiver is an expression
+    [InlineData("public int F(int a) => _items[0].Execute(a);")]                   // receiver is an indexer
     [InlineData("public int F() => G();")]                                        // nothing forwarded
     [InlineData("public int F(int a) { if (a > 0) return G(a); return 0; }")]     // logic
     public void Anything_else_is_not_a_pass_through(string method) => Assert.Empty(Passes(method));
+
+    [Fact]
+    public void A_trailing_newline_adds_no_body_line()
+    {
+        var text = "class A\n{\n    public int P { get; set; }\n}";
+        Assert.Equal(CSharpDepth.Measure("A.cs", text).BodyLines, CSharpDepth.Measure("A.cs", text + "\n").BodyLines);
+        Assert.Equal(4, CSharpDepth.Measure("A.cs", text + "\n\n").BodyLines);
+    }
 
     [Fact]
     public void Surface_counts_public_members_and_body_lines_skip_blanks_comments_and_usings()
@@ -156,9 +167,24 @@ public class DepthGateTests
         await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Clean.cs"), Wrapper(0, 4));
         await File.WriteAllTextAsync(Path.Combine(wt, Dir + "BornTests.cs"), Wrapper(3));              // test files are not judged
 
-        var report = await DepthGate.EvaluateAsync(h.Services.Git, wt, Support.TeamHarness.RunId, T, [], CancellationToken.None);
+        var report = await DepthGate.EvaluateAsync(h.Services.Git, wt, Support.TeamHarness.RunId, T, [], [], CancellationToken.None);
 
         Assert.Equal([Dir + "Born.cs", Dir + "Grows.cs"], report.New.Select(f => f.Metrics.File).Order());
         Assert.Equal([Dir + "Same.cs"], report.Debt.Select(f => f.Metrics.File));
+    }
+
+    [Fact]
+    public async Task Declared_test_writes_are_not_judged_even_with_a_non_conventional_name()
+    {
+        var h = await Support.TeamHarness.CreateAsync(new Support.ScriptedChatClient(), new Factory.Core.Limits(3, 2));
+        using var _ = h;
+        var wt = await h.Services.Git.EnsureTeamAsync(Support.TeamHarness.RunId, "team-x", CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Checks.cs"), Wrapper(2, 4));
+        await File.WriteAllTextAsync(Path.Combine(wt, Dir + "Prod.cs"), Wrapper(2, 4));
+        var testWrites = new[] { PathPatternModule.create(Dir + "Checks.cs").ResultValue };
+
+        var report = await DepthGate.EvaluateAsync(h.Services.Git, wt, Support.TeamHarness.RunId, T, testWrites, [], CancellationToken.None);
+
+        Assert.Equal([Dir + "Prod.cs"], report.New.Select(f => f.Metrics.File));
     }
 }
