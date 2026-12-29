@@ -34,7 +34,8 @@ public sealed class UiPreviewRunner(ISandboxFactory sandboxes, Func<DateTimeOffs
         // The worktree is committed code: a render of uncommitted changes could never be reproduced.
         try
         {
-            if ((await new GitWorkspace(repo, Path.Combine(repo, ".factory")).ChangedPathsAsync(repo, ct)).Count > 0)
+            using var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
+            if ((await git.ChangedPathsAsync(repo, ct)).Count > 0)
                 return new(2, "the repo has uncommitted changes: a preview is rendered from a commit, so commit first");
         }
         catch (Exception e) when (e is InvalidOperationException) { return new(2, $"{repo} is not a usable git repository: {e.Message}"); }
