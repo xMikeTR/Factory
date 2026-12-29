@@ -214,6 +214,21 @@ type ElementInterface =
       File: string option
       Version: string }
 
+/// How hard a model-owned taste rule is judged: a new `Hard` finding fails the gate, a `Soft` one is advisory.
+type InvariantSeverity = Hard | Soft
+
+/// The closed menu of rule kinds a model invariant can name (designc invariants.json). A new kind is a code change here and in `Invariants`.
+type InvariantRule = StructuredLogging
+
+/// A taste rule the design owns (handover.yaml `invariants`, designc.handover.invariants/1). `Scope` holds element ids; empty means all code.
+type ModelInvariant =
+    { Id: string
+      Severity: InvariantSeverity
+      Why: string
+      Fix: string
+      Scope: ElementId list
+      Rule: InvariantRule }
+
 /// One design element and the elements it may depend on (designc dependencies.json, lifted to the code-backed elements).
 type ElementAllows = { Element: ElementId; Allows: ElementId list }
 
@@ -330,7 +345,9 @@ type Handover =
       PObserve: PObserveSpec list
       /// Which cases of each UI criterion have a check of their own (handover.yaml `acceptance_checks`). None when the key is absent:
       /// unknown, not zero (every older handover, and older handover JSON).
-      AcceptanceChecks: AcceptanceCheckCriterion list option }
+      AcceptanceChecks: AcceptanceCheckCriterion list option
+      /// The design's taste rules (handover.yaml `invariants`); empty when the handover has none, and for older handover JSON.
+      Invariants: ModelInvariant list }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 

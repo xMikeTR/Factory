@@ -47,6 +47,7 @@ internal sealed partial class TaskLoop
         {
             parts.Add(new("quality", async c => await QualityLinesAsync(policy, reads, c)));
             parts.Add(new("allow_list", async c => (await AllowedAsync(reads, Repo, c)).New.Select(v => AllowedEdges.explain(handover, v)).ToList()));
+            if (!handover.Invariants.IsEmpty) parts.Add(new("invariants", async c => await InvariantLinesAsync(c)));
         }
         if (Svc.Settings.FileSizeRule.Mode != QualityMode.Off)
             parts.Add(new("file_size", async c => await FileSizeLinesAsync(writable, c)));

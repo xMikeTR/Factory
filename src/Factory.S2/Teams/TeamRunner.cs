@@ -241,7 +241,7 @@ internal sealed partial class TaskLoop(
             green.Add(quality); // block mode: a ratchet violation is not green
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await FileSizeOutcomeAsync(attempt, task.Writes.Concat(task.TestWrites).ToList(), ct, task.TestWrites) is { } fileSize)
             green.Add(fileSize); // block mode: a source file over the size limit that was not already, or that grew, is not green
-        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await AllowListOutcomeAsync(attempt, reads, ct) is { } allowList)
+        if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await DesignOutcomeAsync(attempt, reads, ct) is { } allowList)
             green.Add(allowList); // block mode: an edge the design does not allow is not green
         if (green.Count > 0 && green.All(o => o.ExitCode == 0) && await BoundaryOutcomeAsync(attempt, ct) is { } boundary)
             green.Add(boundary); // block mode: hand-written code for a generated operation or DTO is not green

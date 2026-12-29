@@ -13,9 +13,9 @@ namespace Factory.S2;
 using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.Core from inside Factory.*
 
 /// `factory-s2 arch check [--handover <dir>] [--repo <alias>=<path>] [--baseline <file>] [--json]`: the run's allow-list judge and ratchet
-/// (`AllowedEdges`) over the current working tree, against the last frozen handover. No run, no model, no container.
+/// (`AllowedEdges`) and the model's invariants (`Invariants`: `invariants.json`, hard fail, soft advisory) over the current working tree, against the last frozen handover. No run, no model, no container.
 /// Judged: project references (always) and TS/JS imports (when `depcruise` is on the PATH). Type use across assemblies needs a build,
-/// so only a run judges it. Exit 0 clean or debt only, 1 a new violation, 2 usage error or no handover.
+/// so only a run judges it. Exit 0 clean, debt or advisory only, 1 a new violation (an edge, or a hard invariant), 2 usage error or no handover.
 public static class ArchCheck
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
@@ -68,10 +68,16 @@ public static class ArchCheck
         var hash = HashOf(source);
 
         IReadOnlyList<(string From, string To)>? baselinePairs = null;
+        IReadOnlyList<InvariantFinding>? baselineInvariants = null;
         if (opts.GetValueOrDefault("baseline") is { } baselineFile)
         {
             if (!File.Exists(baselineFile)) { await error.WriteLineAsync($"baseline file not found: {baselineFile}"); return 2; }
-            try { baselinePairs = ReadBaseline(await File.ReadAllTextAsync(baselineFile, ct)); }
+            try
+            {
+                var baselineText = await File.ReadAllTextAsync(baselineFile, ct);
+                baselinePairs = ReadBaseline(baselineText);
+                baselineInvariants = InvariantGate.FromBaseline(handover, ReadInvariantBaseline(baselineText));
+            }
             catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { await error.WriteLineAsync($"baseline file {baselineFile} is not readable: {e.Message}"); return 2; }
         }
 
@@ -88,15 +94,19 @@ public static class ArchCheck
         var notes = new List<string>();
         var before = new List<AllowViolation>();
         var now = new List<AllowViolation>();
+        var invBefore = new List<InvariantFinding>();
+        var invNow = new List<InvariantFinding>();
         // The baseline checkout lives in a scratch folder, so the check leaves nothing under <repo>/.factory.
         var scratch = (scratchRoot is null ? Directory.CreateTempSubdirectory("arch-check-") : Directory.CreateDirectory(Path.Combine(scratchRoot, "arch-check-" + Guid.NewGuid().ToString("N")))).FullName;
         try
         {
             foreach (var (alias, path) in targets)
             {
-                var (b, n) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.BaseBranch, explicitBase, baselinePairs, notes, ct);
+                var (b, n, ib, inn) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.BaseBranch, explicitBase, baselinePairs, baselineInvariants, notes, ct);
                 before.AddRange(b);
                 now.AddRange(n);
+                invBefore.AddRange(ib);
+                invNow.AddRange(inn);
             }
         }
         finally { try { Directory.Delete(scratch, true); } catch (IOException) { } }
@@ -104,8 +114,12 @@ public static class ArchCheck
         var fresh = AllowedEdges.newSince(bl, cl).ToList();
         var debt = AllowedEdges.debt(bl, cl).Select(p => (p.Item1, p.Item2)).ToList();
 
-        await output.WriteAsync(json ? ToJson(handover, fresh, debt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, notes));
-        return fresh.Count == 0 ? 0 : 1;
+        var invFresh = Invariants.newSince(Core.ToList(invBefore), Core.ToList(invNow)).ToList();
+        var invDebt = Invariants.debt(Core.ToList(invBefore), Core.ToList(invNow)).ToList();
+        var failing = fresh.Count > 0 || invFresh.Any(f => f.Invariant.Severity.IsHard);
+
+        await output.WriteAsync(json ? ToJson(handover, fresh, debt, invFresh, invDebt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, invFresh, invDebt, notes));
+        return failing ? 1 : 0;
     }
 
     /// The same handover the run would start from: the newest frozen one in the registry, else the newest already frozen into the state folder.
@@ -132,8 +146,19 @@ public static class ArchCheck
         return list.EnumerateArray().Select(p => (Id(p, "from"), Id(p, "to"))).ToList();
     }
 
-    private static async Task<(IReadOnlyList<AllowViolation> Before, IReadOnlyList<AllowViolation> Now)> JudgeAsync(
-        Handover handover, string? alias, string repoPath, GitWorkspace git, string baseBranch, bool explicitBase, IReadOnlyList<(string From, string To)>? pairs, List<string> notes, CancellationToken ct)
+    /// The invariant debt a saved `--json` output lists under `invariants.debt`; none for a bare array or a file without it.
+    public static IReadOnlyList<(string Invariant, string File, string Text)> ReadInvariantBaseline(string text)
+    {
+        using var doc = JsonDocument.Parse(text);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("invariants", out var inv) || !inv.TryGetProperty("debt", out var debt)) return [];
+        string Str(JsonElement p, string name) =>
+            p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s
+                ? s : throw new FormatException($"every invariant debt entry needs a non-empty string \"{name}\"");
+        return debt.EnumerateArray().Select(p => (Str(p, "invariant"), Str(p, "file"), Str(p, "text"))).ToList();
+    }
+
+    private static async Task<(IReadOnlyList<AllowViolation> Before, IReadOnlyList<AllowViolation> Now, IReadOnlyList<InvariantFinding> InvBefore, IReadOnlyList<InvariantFinding> InvNow)> JudgeAsync(
+        Handover handover, string? alias, string repoPath, GitWorkspace git, string baseBranch, bool explicitBase, IReadOnlyList<(string From, string To)>? pairs, IReadOnlyList<InvariantFinding>? invariantDebt, List<string> notes, CancellationToken ct)
     {
         BaselineCheckout? checkout = null;
         try
@@ -168,7 +193,17 @@ public static class ArchCheck
             }
             if (pairs is not null)
                 before.AddRange(pairs.Select(p => new AllowViolation(EdgeKind.ProjectReference, new CodeEdge("", ""), ElementId.NewElementId(p.From), ElementId.NewElementId(p.To), kindOf)));
-            return (before, now);
+            // The model's invariants over the whole tree, with the same baseline: a finding the baseline already had is debt.
+            var invBefore = new List<InvariantFinding>();
+            var invNow = new List<InvariantFinding>();
+            if (!handover.Invariants.IsEmpty)
+            {
+                var inRepo = QualityGate.FsOption(alias);
+                invNow.AddRange(Invariants.findings(handover, inRepo, Core.ToList(InvariantGate.ReadTree(repoPath).Select(f => Tuple.Create(f.Path, f.Text)))));
+                if (checkout is not null) invBefore.AddRange(Invariants.findings(handover, inRepo, Core.ToList(InvariantGate.ReadTree(checkout.Path).Select(f => Tuple.Create(f.Path, f.Text)))));
+                if (invariantDebt is not null) invBefore.AddRange(invariantDebt);
+            }
+            return (before, now, invBefore, invNow);
         }
         finally { if (checkout is not null) await checkout.DisposeAsync(); }
     }
@@ -203,26 +238,38 @@ public static class ArchCheck
 
     private static string KindName(EdgeKind k) => k.IsProjectReference ? "project" : k.IsAssemblyUse ? "assembly" : "import";
 
-    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<string> notes)
+    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<InvariantFinding> invFresh, List<InvariantFinding> invDebt, List<string> notes)
     {
         var sb = new StringBuilder();
         foreach (var v in fresh) sb.Append(AllowedEdges.explain(h, v)).Append("\n\n");
+        foreach (var f in invFresh.OrderBy(f => f.Invariant.Severity.IsHard ? 0 : 1)) sb.Append(Invariants.explain(f)).Append("\n\n");
         foreach (var (from, to) in debt) sb.Append(CultureInfo.InvariantCulture, $"debt: {from.Value} -> {to.Value} (already crossed on the baseline)\n");
+        foreach (var f in invDebt) sb.Append(CultureInfo.InvariantCulture, $"debt: INV {f.Invariant.Id} {f.File}:{f.Line} (already on the baseline)\n");
         foreach (var n in notes) sb.Append(CultureInfo.InvariantCulture, $"note: {n}\n");
-        sb.Append(fresh.Count == 0 ? $"arch check: ok ({debt.Count} debt)\n" : $"arch check: {fresh.Count} new violation{(fresh.Count == 1 ? "" : "s")}, {debt.Count} debt\n");
+        var hardNew = invFresh.Count(f => f.Invariant.Severity.IsHard);
+        var total = fresh.Count + hardNew;
+        var debts = debt.Count + invDebt.Count;
+        var advisory = invFresh.Count - hardNew;
+        var tail = advisory > 0 ? $", {advisory} advisory" : "";
+        sb.Append(total == 0 ? $"arch check: ok ({debts} debt{tail})\n" : $"arch check: {total} new violation{(total == 1 ? "" : "s")}, {debts} debt{tail}\n");
         return sb.ToString();
     }
 
-    private static string ToJson(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, string source, string hash, List<string> notes) =>
+    private static string ToJson(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<InvariantFinding> invFresh, List<InvariantFinding> invDebt, string source, string hash, List<string> notes) =>
         JsonSerializer.Serialize(new
         {
-            ok = fresh.Count == 0,
+            ok = fresh.Count == 0 && !invFresh.Any(f => f.Invariant.Severity.IsHard),
             @new = fresh.Select(v => new
             {
                 from = v.FromElement.Value, to = v.ToElement.Value, kind = KindName(v.Kind), source = v.Edge.Source, target = v.Edge.Target,
                 text = AllowedEdges.explain(h, v),
             }),
             debt = debt.Select(p => new { from = p.Item1.Value, to = p.Item2.Value }),
+            invariants = new
+            {
+                @new = invFresh.Select(f => new { invariant = f.Invariant.Id, severity = Invariants.severityName(f.Invariant.Severity), rule = Invariants.ruleName(f.Invariant.Rule), file = f.File, line = f.Line, text = f.Text, explain = Invariants.explain(f) }),
+                debt = invDebt.Select(f => new { invariant = f.Invariant.Id, severity = Invariants.severityName(f.Invariant.Severity), file = f.File, line = f.Line, text = f.Text }),
+            },
             handover = new { path = Path.GetFullPath(source), hash },
             notes,
         }, JsonOptions);

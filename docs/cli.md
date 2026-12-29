@@ -402,7 +402,7 @@ factory-s2 arch check [--handover <dir | handover.json>] [--repo [<alias>=]<dir>
 - `--repo <dir>`: the code repo (default .); `--repo Ui=<dir>` judges only the elements of repo Ui; with several named repos each is judged with its own elements
 - `--baseline <file>`: element pairs to treat as debt (a saved `--json` output, or `[{"from","to"}]`) instead of the base branch
 - `--base <branch>`: the branch whose crossed pairs are debt (default main)
-- `--json`: print `{ok, new, debt, handover:{path, hash}, notes}`
+- `--json`: print `{ok, new, debt, invariants:{new, debt}, handover:{path, hash}, notes}`
 
 Example:
 
@@ -410,7 +410,7 @@ Example:
 factory-s2 arch check --handover ../registry/handovers/fares-v3
 ```
 
-Exit codes: 0 clean or debt only, 1 a new violation, 2 usage error, no handover, an unreadable handover or baseline, or a failure to read the code (never 1, so a CI gate cannot mistake it for a violation).
+Exit codes: 0 clean or debt only, 1 a new violation (a new edge, or a new finding of a hard invariant), 2 usage error, no handover, an unreadable handover or baseline, or a failure to read the code (never 1, so a CI gate cannot mistake it for a violation).
 
 It is read-only: the handover directory is read in memory (not frozen into `.factory/handovers/` as `run` does), and the base-branch checkout is made in a scratch folder and removed afterwards.
 
@@ -419,6 +419,8 @@ It is the same judge and ratchet a run uses (`AllowedEdges`): a pair of elements
 ```bash
 factory-s2 arch check --handover ../registry/handovers/fares-v3 || exit 1
 ```
+
+Model-owned taste rules (`invariants.json` in the handover, from designc) are judged by the same command. The only rule on the menu is `structured-logging`: a log call whose message is built from a string (an interpolated string with a value, a `+` concatenation, `string.Format`, F# `sprintf`, a JS template literal with `${}`) is a finding; a constant message with the values as arguments is not. Each finding prints as `[INV <id>] file:line (hard|soft)` with Why, Fix and Model lines. Hard findings that are new fail the check; soft ones are advisory (`N advisory` in the summary); findings already on the base branch are debt (`debt: INV <id> file:line`). `--baseline` may also carry `invariants.debt` (`[{invariant, file, text}]`), so a saved `--json` output round-trips. In a run, the same judge runs at the verify gate (stage `invariants`, same off/report/block mode as `quality.allowList`) and in `check_quality`.
 
 ### `explain`
 

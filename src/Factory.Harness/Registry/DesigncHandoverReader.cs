@@ -85,6 +85,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var (uiUnchecked, uiRequired) = UiContractGaps(manifest, errors);
         var pobserve = PObserve(manifest, errors);
         var acceptanceChecks = AcceptanceChecksReader.Read(manifest, files, errors);
+        var invariants = ReadInvariants(manifest, files, elements, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -130,7 +131,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(uiUnchecked),
             uiRequired,
             Core.ToList(pobserve),
-            acceptanceChecks);
+            acceptanceChecks,
+            Core.ToList(invariants));
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
     }
@@ -413,6 +415,42 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); return none; }
         return errors.Count > before ? none : FSharpOption<Microsoft.FSharp.Collections.FSharpList<ElementAllows>>.Some(Core.ToList(result));
+    }
+
+    /// `invariants`: the derived invariants.json (designc.handover.invariants/1). Empty when handover.yaml has no `invariants` key (no taste rules);
+    /// any other schema, an unknown severity or rule kind (the menu is closed: see `Invariants`), a duplicate id or a scope naming an unknown element is refused.
+    private static List<ModelInvariant> ReadInvariants(Dictionary<string, object?> manifest, Dictionary<string, string> files, List<ElementSpec> elements, List<string> errors)
+    {
+        var result = new List<ModelInvariant>();
+        if (Str(manifest, "invariants") is not { } path) return result;
+        if (!files.TryGetValue(path, out var json)) { errors.Add($"handover.yaml: invariants '{path}' is not among the frozen files"); return result; }
+        var before = errors.Count;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.GetProperty("schema").GetString() != "designc.handover.invariants/1") { errors.Add($"{path}: schema is not designc.handover.invariants/1"); return result; }
+            var known = elements.Select(e => e.Id.Value).ToHashSet(StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in root.GetProperty("invariants").EnumerateArray())
+            {
+                var id = entry.GetProperty("id").GetString()!;
+                var where = $"invariants.json: '{id}'";
+                if (!seen.Add(id)) errors.Add($"{where} is listed twice");
+                var severity = entry.GetProperty("severity").GetString();
+                if (severity is not ("hard" or "soft")) errors.Add($"{where} severity '{severity}' is not hard or soft");
+                var rule = entry.GetProperty("rule").GetString();
+                if (rule != Factory.Core.Invariants.ruleName(InvariantRule.StructuredLogging)) errors.Add($"{where} rule '{rule}' is not on the menu ({string.Join(", ", Factory.Core.Invariants.ruleNames)})");
+                var scope = entry.GetProperty("scope").EnumerateArray().Select(s => s.GetString()!).ToList();
+                foreach (var s in scope.Where(s => !known.Contains(s))) errors.Add($"{where} scope '{s}' is not an element of elements.json");
+                if (errors.Count == before)
+                    result.Add(new ModelInvariant(id, severity == "hard" ? InvariantSeverity.Hard : InvariantSeverity.Soft,
+                        entry.GetProperty("why").GetString()!, entry.GetProperty("fix").GetString()!,
+                        Core.ToList(scope.Select(ElementId.NewElementId)), InvariantRule.StructuredLogging));
+            }
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); return []; }
+        return errors.Count > before ? [] : result;
     }
 
     public static string Sha256(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
