@@ -85,6 +85,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var (uiUnchecked, uiRequired) = UiContractGaps(manifest, errors);
         var pobserve = PObserve(manifest, errors);
         var acceptanceChecks = AcceptanceChecksReader.Read(manifest, files, errors);
+        var invariants = ReadInvariants(manifest, files, resolved?.Elements.Select(e => e.Id) ?? [], errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -130,7 +131,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(uiUnchecked),
             uiRequired,
             Core.ToList(pobserve),
-            acceptanceChecks);
+            acceptanceChecks,
+            Core.ToList(invariants));
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
     }
@@ -413,6 +415,58 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); return none; }
         return errors.Count > before ? none : FSharpOption<Microsoft.FSharp.Collections.FSharpList<ElementAllows>>.Some(Core.ToList(result));
+    }
+
+    /// `invariants`: the derived invariants.json (designc.handover.invariants/1). Empty when handover.yaml has no `invariants` key (no taste rules);
+    /// any other schema, an unknown severity or rule kind (the menu is closed: see `Invariants`), a duplicate id or a scope naming an unknown element is refused.
+    private static List<ModelInvariant> ReadInvariants(Dictionary<string, object?> manifest, Dictionary<string, string> files, IEnumerable<string> modelElementIds, List<string> errors)
+    {
+        var result = new List<ModelInvariant>();
+        if (Str(manifest, "invariants") is not { } path) return result;
+        if (!files.TryGetValue(path, out var json)) { errors.Add($"handover.yaml: invariants '{path}' is not among the frozen files"); return result; }
+        var before = errors.Count;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.GetProperty("schema").GetString() != "designc.handover.invariants/1") { errors.Add($"{path}: schema is not designc.handover.invariants/1"); return result; }
+            // Scope names any element of elements.json (the resolved model), not only the code-backed ones the reader keeps as specs.
+            var known = modelElementIds.ToHashSet(StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var index = 0;
+            foreach (var entry in root.GetProperty("invariants").EnumerateArray())
+            {
+                index++;
+                // A required string: JSON null (or any non-string) is refused naming the field, never read as a missing value.
+                string? Field(string name, string at, bool allowEmpty = false)
+                {
+                    if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { } text && (allowEmpty || text.Length > 0)) return text;
+                    errors.Add($"{at} '{name}' must be {(allowEmpty ? "a string" : "a non-empty string")}");
+                    return null;
+                }
+                var id = Field("id", $"invariants.json: entry {index}");
+                var where = $"invariants.json: '{id ?? "#" + index}'";
+                if (id is not null && !seen.Add(id)) errors.Add($"{where} is listed twice");
+                var severity = Field("severity", where);
+                if (severity is not null && severity is not ("hard" or "soft")) errors.Add($"{where} severity '{severity}' is not hard or soft");
+                var rule = Field("rule", where);
+                if (rule is not null && rule != Factory.Core.Invariants.ruleName(InvariantRule.StructuredLogging)) errors.Add($"{where} rule '{rule}' is not on the menu ({string.Join(", ", Factory.Core.Invariants.ruleNames)})");
+                var why = Field("why", where, true);
+                var fix = Field("fix", where, true);
+                var scope = new List<string>();
+                foreach (var s in entry.GetProperty("scope").EnumerateArray())
+                {
+                    if (s.ValueKind != JsonValueKind.String || s.GetString() is not { Length: > 0 } name) { errors.Add($"{where} scope entries must be non-empty strings"); continue; }
+                    scope.Add(name);
+                    if (!known.Contains(name)) errors.Add($"{where} scope '{name}' is not an element of elements.json");
+                }
+                if (errors.Count == before)
+                    result.Add(new ModelInvariant(id!, severity == "hard" ? InvariantSeverity.Hard : InvariantSeverity.Soft, why!, fix!,
+                        Core.ToList(scope.Select(ElementId.NewElementId)), InvariantRule.StructuredLogging));
+            }
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { errors.Add($"{path}: {e.Message}"); return []; }
+        return errors.Count > before ? [] : result;
     }
 
     public static string Sha256(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));

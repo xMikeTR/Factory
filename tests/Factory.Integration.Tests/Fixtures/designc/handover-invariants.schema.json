@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "designc.handover.invariants/1",
+  "title": "Handover invariants",
+  "description": "invariants.json in a frozen handover (handovers/<id>/), written by Core.handoverPlan when the registry's invariants.yaml lists at least one invariant; absent otherwise (a consumer treats a missing file as no invariants). Listed and hashed in handover.yaml (named there as `invariants:`) and inside the handover id, so changing a rule is a new handover. Each invariant is a taste rule the design owns: a hard one fails the consumer's gate on a new breach, a soft one is advice. `rule` is one kind from a CLOSED menu (today only structured-logging: no string-built log calls); the consumer carries each kind out per language, and a kind it does not know is refused, never skipped. `scope` lists elements.json ids; empty means every element. Sorted by id. designc owns this contract; consumers conform to it. docs/handover-invariants.example.json is the shared fixture.",
+  "type": "object",
+  "required": ["schema", "invariants"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "designc.handover.invariants/1" },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "severity", "rule", "why", "fix", "scope"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "severity": { "enum": ["hard", "soft"] },
+          "rule": { "enum": ["structured-logging"] },
+          "why": { "type": "string" },
+          "fix": { "type": "string" },
+          "scope": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "elements.json ids, sorted; empty means every element." }
+        }
+      }
+    }
+  }
+}

@@ -142,6 +142,13 @@ let tests: (string * (unit -> unit)) list =
           let f file hard = { Rule = "R"; File = file; Hard = hard; ByFolder = false; Item = file }
           let findings = [ f "a.cs" true; f "b.cs" false; f "c.cs" true ]
           equal [ "a.cs" ] (TouchedClean.blocking (Set.ofList [ "a.cs"; "b.cs" ]) findings |> List.map (fun x -> x.Item)) "b is soft, c untouched"
+      "touched clean: an invariant finding becomes a debt finding, blocking only when hard and touched", fun () ->
+          let inv id sev : ModelInvariant = { Id = id; Severity = sev; Why = "w"; Fix = "f"; Scope = []; Rule = StructuredLogging }
+          let finding id sev file : InvariantFinding = { Invariant = inv id sev; File = file; Line = 1; Text = "t" }
+          let d = TouchedClean.ofInvariant (finding "INV-1" Hard "a.cs")
+          equal ("INV INV-1", "a.cs", true, false) (d.Rule, d.File, d.Hard, d.ByFolder) "fields"
+          let all = [ finding "INV-1" Hard "a.cs"; finding "INV-2" Soft "b.cs"; finding "INV-3" Hard "c.cs" ] |> List.map TouchedClean.ofInvariant
+          equal [ "INV-1" ] (TouchedClean.blocking (Set.ofList [ "a.cs"; "b.cs" ]) all |> List.map (fun x -> x.Item.Invariant.Id)) "soft and untouched dropped"
       "touched clean: only an assembly-use edge matches by project folder, a project reference needs its exact .csproj", fun () ->
           check (TouchedClean.isTouched (Set.ofList [ "src/Api/Foo.cs" ]) true "src/Api/Api.csproj") "by folder: inside the project folder"
           check (not (TouchedClean.isTouched (Set.ofList [ "src/Apix/Foo.cs" ]) true "src/Api/Api.csproj")) "a sibling folder is not it"

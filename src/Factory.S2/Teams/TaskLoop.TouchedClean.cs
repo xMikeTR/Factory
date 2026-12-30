@@ -38,18 +38,25 @@ internal sealed partial class TaskLoop
         _plannedDebtRead = true;
         // Both guards, as AllowListOutcomeAsync and DebtTooBigAsync: quality off globally skips enforcement even if the repo's allow list asks.
         if (Svc.Settings.QualityPolicy is not { } policy || policy.Mode == QualityMode.Off || (policy.AllowList?.ModeFor(Repo) ?? policy.Mode) == QualityMode.Off) return;
-        var found = new List<DebtFinding<AllowViolation>>();
+        var found = new List<DebtFinding<object>>();
         var kindOf = QualityGate.FsOption(Repo);
         // A write glob must cover the project file itself: a project reference is judged by its exact file, so a glob over only the
         // folder's sources (not the .csproj) plans no touch of it.
         foreach (var file in (await Svc.Git.RepoFilesAsync(Worktree, ct)).Where(p => (p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
             && task.Writes.Concat(task.TestWrites).Any(w => Core.Matches(w, p))))
             if (await Svc.Git.BaseFileAsync(Worktree, RunId, file, ct) is { } before)
-                found.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.ProjectReference, Core.ToList(CsprojEdges.Read(file, before))).Select(TouchedClean.ofEdge));
+                found.AddRange(AllowedEdges.violations(handover, kindOf, EdgeKind.ProjectReference, Core.ToList(CsprojEdges.Read(file, before))).Select(TouchedClean.ofEdge).Select(f => new DebtFinding<object>(f.Rule, f.File, f.Hard, f.ByFolder, f.Item)));
+        // Hard-invariant debt in the source files the task is planned to write, as the integration branch has them.
+        if (!handover.Invariants.IsEmpty)
+            foreach (var file in (await Svc.Git.RepoFilesAsync(Worktree, ct)).Where(p => Invariants.supports(p) && task.Writes.Concat(task.TestWrites).Any(w => Core.Matches(w, p))))
+                if (await Svc.Git.BaseFileAsync(Worktree, RunId, file, ct) is { } text)
+                    found.AddRange(Invariants.findings(handover, kindOf, Core.ToList([Tuple.Create(file, text)])).Select(TouchedClean.ofInvariant).Where(f => f.Hard)
+                        .Select(f => new DebtFinding<object>(f.Rule, f.File, f.Hard, f.ByFolder, f.Item)));
         var all = Core.ToList(found);
         _plannedDebt = [.. TouchedClean.perFile(all).Select(t => (t.Item1, t.Item2, t.Item3))];
         _tooBig = [.. TouchedClean.tooBig(all).Select(t => (t.Item1, t.Item2))];
-        _legacyDebt = _plannedDebt.Count == 0 ? null : [.. _plannedDebt.Select(d => TouchedClean.briefLine(d.File, d.Rule, d.Count))];
+        var advisory = (policy.AllowList?.ModeFor(Repo) ?? policy.Mode) == QualityMode.Report; // report mode blocks nothing: do not say the task must clear it
+        _legacyDebt = _plannedDebt.Count == 0 ? null : [.. _plannedDebt.Select(d => advisory ? TouchedClean.advisoryLine(d.File, d.Rule, d.Count) : TouchedClean.briefLine(d.File, d.Rule, d.Count))];
     }
 
     private IReadOnlyList<(string File, int Count)> _tooBig = [];

@@ -14,7 +14,7 @@ let private handover checks : Handover =
       Uncovered = []; ApiContracts = []; RequirementRisk = None; RequirementDataClass = None; Ui = []; Tests = None
       ScenarioTests = []; ScenarioSkipped = []; Interfaces = []; ApiContractTexts = []; Dependencies = None; ApiScenarios = []
       Entities = []; PropertyTests = []; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = []
-      AcceptanceChecks = checks }
+      AcceptanceChecks = checks; Invariants = [] }
 
 let private r title status : AcceptanceTestResult = { File = spec; Title = title; Status = status }
 

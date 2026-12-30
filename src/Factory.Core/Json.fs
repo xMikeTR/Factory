@@ -313,6 +313,15 @@ module Json =
                     { Spec = str p po "spec"
                       Events = strs p po "events"
                       Elements = strs p po "elements" })
+              Invariants =
+                collect (arr "$" o "invariants") (fun p n ->
+                    let io = obj p n
+                    { Id = str p io "id"
+                      Severity = (match str p io "severity" with "hard" -> Hard | "soft" -> Soft | other -> fail $"{p}.severity: unknown '{other}' (hard|soft)")
+                      Why = str p io "why"
+                      Fix = str p io "fix"
+                      Scope = strs p io "scope" |> List.map ElementId
+                      Rule = (match str p io "rule" with "structured-logging" -> StructuredLogging | other -> fail $"{p}.rule: unknown '{other}' (structured-logging)") })
               AcceptanceChecks =
                 match o.["acceptanceChecks"] with
                 | null -> None
@@ -590,6 +599,20 @@ module Json =
                    if h.UiRequired then "uiRequired", JsonValue.Create true
                    if not h.PObserve.IsEmpty then
                        "pobserve", JsonArray(h.PObserve |> List.map (fun p -> node [ "spec", JsonValue.Create p.Spec; "events", strArr p.Events; "elements", strArr p.Elements ]) |> Array.ofList)
+                   if not h.Invariants.IsEmpty then
+                       let sev = function Hard -> "hard" | Soft -> "soft"
+                       let rule = function StructuredLogging -> "structured-logging"
+                       "invariants",
+                       JsonArray(
+                           h.Invariants
+                           |> List.map (fun i ->
+                               node [ "id", JsonValue.Create i.Id
+                                      "severity", JsonValue.Create(sev i.Severity)
+                                      "why", JsonValue.Create i.Why
+                                      "fix", JsonValue.Create i.Fix
+                                      "scope", JsonArray(i.Scope |> List.map (fun e -> JsonValue.Create e.Value :> JsonNode) |> Array.ofList)
+                                      "rule", JsonValue.Create(rule i.Rule) ])
+                           |> Array.ofList)
                    match h.AcceptanceChecks with
                    | Some cs ->
                        let caseNode (c: AcceptanceCheckCase) = node [ "index", JsonValue.Create c.Index; "state", JsonValue.Create c.State; "test", JsonValue.Create c.Test; "assertions", JsonValue.Create c.Assertions ]

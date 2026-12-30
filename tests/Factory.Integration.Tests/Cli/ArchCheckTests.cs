@@ -166,6 +166,182 @@ public class ArchCheckTests : IDisposable
         Assert.Contains("debt: a -> b", output);
     }
 
+    private async Task<string> WriteInvariantHandoverAsync(params (string Id, string Severity, string[] Scope)[] invariants)
+    {
+        var b = await new DesigncHandoverReader().LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "handover"), S2Config.Default, CancellationToken.None);
+        var h = b.WithElements(El("a", "src/A/**"), El("b", "src/B/**")).WithDependencies(("a", []), ("b", [])).WithInvariants(invariants);
+        var path = Path.Combine(_root, "handover.json");
+        await File.WriteAllTextAsync(path, FsCore.HandoverJson(h));
+        return path;
+    }
+
+    private async Task CommitAsync(string message)
+    {
+        foreach (var args in new[] { new[] { "add", "-A" }, ["commit", "-q", "-m", message] })
+            Assert.Equal(0, (await ProcessRunner.RunAsync("git", args, Repo, TimeSpan.FromSeconds(30))).ExitCode);
+    }
+
+    private const string Built = "class Ship { void Run(string id) { _log.Info(\"Shipped \" + id); } }\n";
+    private const string Structured = "class Ship { void Run(string id) { _log.Info(\"Shipped {OrderId}\", id); } }\n";
+
+    [Fact]
+    public async Task A_new_hard_invariant_finding_exits_1_and_prints_the_invariant_template()
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        var handover = await WriteInvariantHandoverAsync(("INV-9", "hard", ["a"]));
+
+        var (code, output, _) = await RunAsync(Repo, "--handover", handover);
+
+        Assert.Equal(1, code);
+        Assert.Contains("[INV INV-9] src/A/Ship.cs:1 (hard) class Ship", output);
+        Assert.Contains("Why: Log lines built from strings cannot be searched by field (INV-9).", output);
+        Assert.Contains("Fix: Pass a constant message and the values as fields.", output);
+        Assert.Contains("Model: invariants.json INV-9; rule structured-logging; scope elements a", output);
+        Assert.Contains("arch check: 1 new violation, 0 debt", output);
+
+        var (_, json, _) = await RunAsync(Repo, "--handover", handover, "--json");
+        using var doc = JsonDocument.Parse(json);
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        var found = doc.RootElement.GetProperty("invariants").GetProperty("new")[0];
+        Assert.Equal("INV-9", found.GetProperty("invariant").GetString());
+        Assert.Equal("hard", found.GetProperty("severity").GetString());
+        Assert.Equal("src/A/Ship.cs", found.GetProperty("file").GetString());
+        Assert.Equal(1, found.GetProperty("line").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_finding_the_base_branch_already_had_is_debt_and_exits_0()
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        await CommitAsync("debt");
+        var handover = await WriteInvariantHandoverAsync(("INV-9", "hard", []));
+
+        var (code, output, _) = await RunAsync(Repo, "--handover", handover);
+        Assert.Equal(0, code);
+        Assert.Contains("debt: INV INV-9 src/A/Ship.cs:1 (already on the baseline)", output);
+        Assert.Contains("arch check: ok (1 debt)", output);
+
+        // a second string-built call is the task's, whatever the first one was
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built + Built.Replace("Ship", "Ship2"));
+        Assert.Equal(1, (await RunAsync(Repo, "--handover", handover)).Code);
+
+        // fixing it leaves nothing
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Structured);
+        var (fixedCode, fixedOut, _) = await RunAsync(Repo, "--handover", handover);
+        Assert.Equal(0, fixedCode);
+        Assert.Contains("arch check: ok (0 debt)", fixedOut);
+    }
+
+    [Theory]
+    [InlineData("hard", true, 1)]
+    [InlineData("hard", false, 0)]
+    [InlineData("soft", true, 0)]
+    public async Task Since_a_hard_invariant_debt_blocks_only_in_a_file_changed_since_then(string severity, bool touch, int expected)
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        await CommitAsync("debt");
+        var handover = await WriteInvariantHandoverAsync(("INV-9", severity, []));
+        var other = touch ? "Ship.cs" : "Other.cs";
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", other), touch ? Built + "// touched\n" : "// unrelated\n");
+
+        var (code, output, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
+
+        Assert.Equal(expected, code);
+        if (expected == 1)
+        {
+            Assert.Contains("Existing debt in a touched file: this task changed src/A/Ship.cs", output);
+            Assert.Contains("[INV INV-9] src/A/Ship.cs:1", output);
+            var (_, json, _) = await RunAsync(Repo, "--handover", handover, "--since", "main", "--json");
+            using var doc = JsonDocument.Parse(json);
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal("src/A/Ship.cs", doc.RootElement.GetProperty("invariants").GetProperty("touchedDebt")[0].GetProperty("file").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task A_soft_invariant_is_advisory_and_exits_0()
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        var (code, output, _) = await RunAsync(Repo, "--handover", await WriteInvariantHandoverAsync(("INV-5", "soft", [])));
+
+        Assert.Equal(0, code);
+        Assert.Contains("[INV INV-5] src/A/Ship.cs:1 (soft)", output);
+        Assert.Contains("arch check: ok (0 debt, 1 advisory)", output);
+    }
+
+    [Fact]
+    public async Task An_invariant_scoped_to_another_element_does_not_judge_this_code()
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        var (code, output, _) = await RunAsync(Repo, "--handover", await WriteInvariantHandoverAsync(("INV-9", "hard", ["b"])));
+        Assert.Equal(0, code);
+        Assert.DoesNotContain("INV-9", output);
+    }
+
+    [Fact]
+    public async Task A_baseline_file_lists_invariant_debt_and_a_handover_without_invariants_prints_nothing_new()
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        var handover = await WriteInvariantHandoverAsync(("INV-9", "hard", []));
+        var (_, first, _) = await RunAsync(Repo, "--handover", handover, "--json");
+        var baseline = Path.Combine(_root, "baseline.json");
+        // a saved --json output is a baseline: its new findings are not debt yet, so build the debt entry by hand
+        await File.WriteAllTextAsync(baseline, """{"debt":[],"invariants":{"debt":[{"invariant":"INV-9","file":"src/A/Ship.cs","text":"class Ship { void Run(string id) { _log.Info(\"Shipped \" + id); } }"}]}}""");
+
+        Assert.Contains("INV-9", first);
+        var (code, output, _) = await RunAsync(Repo, "--handover", handover, "--baseline", baseline);
+        Assert.Equal(0, code);
+        Assert.Contains("debt: INV INV-9", output);
+    }
+
+    [Fact]
+    public async Task Invariant_findings_are_judged_per_repo_and_the_saved_debt_names_the_repo()
+    {
+        // two repos, each with the same file path and the same line: one finding must not hide the other's
+        await SeedAsync(Proj());
+        var other = Path.Combine(_root, "other");
+        Directory.CreateDirectory(Path.Combine(other, "src", "A"));
+        await File.WriteAllTextAsync(Path.Combine(other, "src", "A", "A.csproj"), Proj());
+        foreach (var args in new[] { new[] { "init", "-q", "-b", "main" }, ["config", "user.name", "t"], ["config", "user.email", "t@localhost"], ["add", "-A"], ["commit", "-q", "-m", "base"] })
+            Assert.Equal(0, (await ProcessRunner.RunAsync("git", args, other, TimeSpan.FromSeconds(30))).ExitCode);
+        // Api already has the finding on its base; Web adds the identical one now
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        await CommitAsync("debt in Api");
+        await File.WriteAllTextAsync(Path.Combine(other, "src", "A", "Ship.cs"), Built);
+
+        var b = await new DesigncHandoverReader().LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "handover"), S2Config.Default, CancellationToken.None);
+        var h = b.WithElements(El("a", "src/A/**", "Api"), El("b", "src/B/**", "Web")).WithDependencies(("a", []), ("b", [])).WithInvariants(("INV-9", "hard", []));
+        var handover = Path.Combine(_root, "h-two.json");
+        await File.WriteAllTextAsync(handover, FsCore.HandoverJson(h));
+        var repos = RepoMap.Parse([$"Api={Repo}", $"Web={other}"]);
+
+        var (code, json, _) = await RunWithAsync(repos, ["--handover", handover, "--json"]);
+        Assert.Equal(1, code);
+        using var doc = JsonDocument.Parse(json);
+        var inv = doc.RootElement.GetProperty("invariants");
+        Assert.Equal("Web", Assert.Single(inv.GetProperty("new").EnumerateArray()).GetProperty("repo").GetString());
+        Assert.Equal("Api", Assert.Single(inv.GetProperty("debt").EnumerateArray()).GetProperty("repo").GetString());
+
+        var (_, text, _) = await RunWithAsync(repos, ["--handover", handover]);
+        Assert.Contains("(repo Web) [INV INV-9] src/A/Ship.cs:1", text);
+        Assert.Contains("debt: INV INV-9 [Api] src/A/Ship.cs:1", text);
+
+        // the saved output is a baseline: Api's debt is debt there, and Web's finding is still new
+        var baseline = Path.Combine(_root, "two-baseline.json");
+        await File.WriteAllTextAsync(baseline, json);
+        Assert.Equal(1, (await RunWithAsync(repos, ["--handover", handover, "--baseline", baseline])).Code);
+        // with Web's finding saved as debt too, it round-trips to a pass
+        var debtJson = JsonDocument.Parse(json).RootElement.GetProperty("invariants").GetProperty("new")[0].GetRawText();
+        await File.WriteAllTextAsync(baseline, "{\"debt\":[],\"invariants\":{\"debt\":[" + inv.GetProperty("debt")[0].GetRawText() + "," + debtJson + "]}}");
+        Assert.Equal(0, (await RunWithAsync(repos, ["--handover", handover, "--baseline", baseline])).Code);
+    }
+
     [Fact]
     public async Task A_missing_handover_exits_2()
     {

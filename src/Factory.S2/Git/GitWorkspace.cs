@@ -264,8 +264,8 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     /// integration branch (the TestAuthor's tests), plus what is changed in the worktree now.
     public async Task<List<string>> TaskPathsAsync(string worktree, string runId, CancellationToken ct)
     {
-        var committed = await GitAsync(worktree, ct, "diff", "--name-only", $"{IntegrationBranch(runId)}...HEAD");
-        return committed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(p => !IsBuildCache(p))
+        var committed = await GitAsync(worktree, ct, "diff", "--name-only", "-z", $"{IntegrationBranch(runId)}...HEAD"); // -z: git quotes a non-ASCII name otherwise
+        return committed.Output.TrimEnd('\n').Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(p => !IsBuildCache(p))
             .Concat(await ChangedPathsAsync(worktree, ct))
             .Distinct().ToList();
     }

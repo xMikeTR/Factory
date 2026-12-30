@@ -41,6 +41,10 @@ module TouchedClean =
     let ofEdge (v: AllowViolation) : DebtFinding<AllowViolation> =
         { Rule = $"EDGE {v.FromElement.Value}->{v.ToElement.Value}"; File = v.Edge.Source; Hard = true; ByFolder = v.Kind.IsAssemblyUse; Item = v }
 
+    /// An existing model-invariant finding as a finding: hard when the invariant's severity is hard (soft stays advisory), always matched by its exact file.
+    let ofInvariant (f: InvariantFinding) : DebtFinding<InvariantFinding> =
+        { Rule = $"INV {f.Invariant.Id}"; File = f.File; Hard = f.Invariant.Severity.IsHard; ByFolder = false; Item = f }
+
     /// The existing (baselined) edge violations the task must now clear: debt in files it touched.
     let blockingEdges (touched: Set<string>) (debt: AllowViolation list) : AllowViolation list =
         debt |> List.map ofEdge |> blocking touched |> List.map (fun f -> f.Item)
@@ -63,6 +67,11 @@ module TouchedClean =
     let briefLine (file: string, rule: string, count: int) =
         let noun, pronoun = if count = 1 then "violation", "it" else "violations", "them"
         $"file {file} has {count} existing {noun} of {rule}; this task must clear {pronoun}"
+
+    /// The same line in report mode: nothing is blocked there, so the debt is advice, never a requirement.
+    let advisoryLine (file: string, rule: string, count: int) =
+        let noun = if count = 1 then "violation" else "violations"
+        $"advisory: file {file} has {count} existing {noun} of {rule} (not required in report mode)"
 
     /// The stop for a file with too much debt for the task: a cleanup change goes first.
     let splitText (files: (string * int) list) =

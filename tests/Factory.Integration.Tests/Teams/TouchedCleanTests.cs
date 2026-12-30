@@ -88,6 +88,39 @@ public class TouchedCleanTests
     }
 
     [Fact]
+    public async Task The_brief_also_names_a_planned_file_carrying_hard_invariant_debt()
+    {
+        const string Ship = "src/Fares.Data/Ship.cs";
+        var model = new ScriptedChatClient(
+            Say("Approach: add BookingStatus.cs"), Call("declare_done", new { summary = "tests" }), Say("done"),
+            Call("write_file", new { path = NewFile, content = "public enum BookingStatus { Draft }\n" }), Call("declare_done", new { summary = "added" }), Say("done"));
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: Block,
+            seedRepo: r => File.WriteAllText(Path.Combine(r, Ship), "class Ship { void Run(string id) { _log.Info(\"Shipped \" + id); } }\n"),
+            shapeHandover: b => b.WithInvariants(("INV-9", "hard", [])));
+
+        await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
+
+        Assert.Contains(model.Requests.SelectMany(r => r), m => m.Text.Contains($"file {Ship} has 1 existing violation of INV INV-9; this task must clear it"));
+    }
+
+    [Fact]
+    public async Task In_report_mode_invariant_debt_in_a_planned_file_is_advisory_not_a_must()
+    {
+        const string Ship = "src/Fares.Data/Ship.cs";
+        var model = new ScriptedChatClient(
+            Say("Approach: add BookingStatus.cs"), Call("declare_done", new { summary = "tests" }), Say("done"),
+            Call("write_file", new { path = NewFile, content = "public enum BookingStatus { Draft }\n" }), Call("declare_done", new { summary = "added" }), Say("done"));
+        using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: Block with { Mode = QualityMode.Report },
+            seedRepo: r => File.WriteAllText(Path.Combine(r, Ship), "class Ship { void Run(string id) { _log.Info(\"Shipped \" + id); } }\n"),
+            shapeHandover: b => b.WithInvariants(("INV-9", "hard", [])));
+
+        await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
+
+        Assert.Contains(model.Requests.SelectMany(r => r), m => m.Text.Contains($"advisory: file {Ship} has 1 existing violation of INV INV-9 (not required in report mode)"));
+        Assert.DoesNotContain(model.Requests.SelectMany(r => r), m => m.Text.Contains("this task must clear it"));
+    }
+
+    [Fact]
     public async Task Debt_over_the_per_file_limit_stops_the_task_before_any_model_turn_and_asks_for_a_cleanup_change()
     {
         var model = new ScriptedChatClient();

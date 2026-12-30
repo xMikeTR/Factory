@@ -1,0 +1,23 @@
+{
+  "schema": "designc.handover.invariants/1",
+  "invariants": [
+    {
+      "id": "INV-003",
+      "severity": "hard",
+      "rule": "structured-logging",
+      "why": "Log lines built from strings cannot be searched or aggregated by field.",
+      "fix": "Pass a constant message and the values as structured fields: logger.LogInformation(\"Order shipped {OrderId}\", id).",
+      "scope": []
+    },
+    {
+      "id": "INV-004",
+      "severity": "soft",
+      "rule": "structured-logging",
+      "why": "The web tier should log through the shared logger.",
+      "fix": "Use log.info(message, { fields }) instead of building the message.",
+      "scope": [
+        "S/Web"
+      ]
+    }
+  ]
+}
