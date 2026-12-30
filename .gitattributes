@@ -8,3 +8,8 @@ scripts/*.js               text eol=lf
 # The preview kit is hashed byte for byte (kit/MANIFEST.sha256, `factory-s2 kit`), so it keeps LF in every checkout.
 kit/** text eol=lf
 tests/Factory.Integration.Tests/Fixtures/ui-preview-app/app/ui-contract/preview/** text eol=lf
+# The handover fixtures are verified against the hashes frozen in handover.yaml (DesigncHandoverReader), so they keep LF in every checkout.
+tests/Factory.Integration.Tests/Fixtures/handover/** text eol=lf
+tests/Factory.Integration.Tests/Fixtures/handover-refmap/** text eol=lf
+tests/Factory.Integration.Tests/Fixtures/handover-units/** text eol=lf
+tests/Factory.Integration.Tests/Fixtures/designc/** text eol=lf

@@ -24,8 +24,8 @@ internal sealed partial class TaskLoop
         var mode = policy.AllowList?.ModeFor(repo) ?? policy.Mode;
         if (mode == QualityMode.Off) return null;
         var found = await InvariantGate.TaskAsync(Svc.Git, Worktree, RunId, handover, repo, ct);
-        var block = mode == QualityMode.Block && found.Hard.Count > 0;
-        if (found.New.Count == 0)
+        var block = mode == QualityMode.Block && (found.Hard.Count > 0 || found.Legacy.Count > 0);
+        if (found.New.Count == 0 && found.Legacy.Count == 0)
         {
             if (mode == QualityMode.Report) await Svc.LogAsync(RunId, "invariants", LedgerKinds.Verify, "clean", JsonSerializer.Serialize(new { attempt, debt = found.Debt.Count }), _teamId, _taskId, ct);
             return null;
@@ -34,12 +34,13 @@ internal sealed partial class TaskLoop
             JsonSerializer.Serialize(new
             {
                 attempt, repo = repo ?? ".", mode = mode == QualityMode.Block ? "block" : "report", debt = found.Debt.Count,
-                violations = found.New.Select(f => new { invariant = f.Invariant.Id, severity = Invariants.severityName(f.Invariant.Severity), file = f.File, line = f.Line })
+                violations = found.New.Select(f => new { invariant = f.Invariant.Id, severity = Invariants.severityName(f.Invariant.Severity), file = f.File, line = f.Line, origin = "translation_error" })
+                    .Concat(found.Legacy.Select(f => new { invariant = f.Invariant.Id, severity = Invariants.severityName(f.Invariant.Severity), file = f.File, line = f.Line, origin = "existing_debt_in_touched_file" }))
             }), _teamId, _taskId, ct);
         return block
             ? new VerifyOutcome("invariants", 1, (long)(DateTime.UtcNow - started).TotalMilliseconds,
                 "The change breaks invariants the design owns (translation_error: the code must follow the design). Fix each one by its Fix line:\n"
-                + string.Join("\n\n", InvariantGate.Lines(found.Hard)))
+                + string.Join("\n\n", InvariantGate.BlockingLines(found)))
             : null;
     }
 
@@ -47,6 +48,6 @@ internal sealed partial class TaskLoop
     private async Task<List<string>> InvariantLinesAsync(CancellationToken ct)
     {
         var found = await InvariantGate.TaskAsync(Svc.Git, Worktree, RunId, handover, Repo, ct);
-        return [.. InvariantGate.Lines(found.Hard), .. InvariantGate.Lines(found.Soft).Select(l => "(advisory) " + l)];
+        return [.. InvariantGate.BlockingLines(found), .. InvariantGate.Lines(found.Soft).Select(l => "(advisory) " + l)];
     }
 }

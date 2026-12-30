@@ -30,6 +30,7 @@
     <Compile Include="Fitness.fs" />
     <Compile Include="AllowedEdges.fs" />
     <Compile Include="Invariants.fs" />
+    <Compile Include="TouchedClean.fs" />
     <Compile Include="UiGuard.fs" />
     <Compile Include="AssertionGuard.fs" />
     <Compile Include="Mutation.fs" />

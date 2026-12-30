@@ -17,6 +17,11 @@ public sealed record InvariantJudgement(IReadOnlyList<InvariantFinding> New, IRe
 
     /// New findings of soft invariants: advisory, never blocking.
     public IReadOnlyList<InvariantFinding> Soft => New.Where(f => f.Invariant.Severity.IsSoft).ToList();
+
+    /// IC7: hard-invariant debt. The task judge reads only the files the task changed, so every debt finding sits in a touched file;
+    /// it is no longer excused (soft debt stays advisory). Blocks like a new hard finding.
+    public IReadOnlyList<InvariantFinding> Legacy =>
+        TouchedClean.blocking(SetModule.OfSeq(Debt.Select(f => f.File)), Core.ToList(Debt.Select(TouchedClean.ofInvariant))).Select(f => f.Item).ToList();
 }
 
 /// The model's invariants (`invariants.json`) judged over source files, with the same ratchet as the allow list. Kept apart from QualityGate
@@ -79,6 +84,10 @@ public static class InvariantGate
         entries.Select(e => (e.Repo, Inv: handover.Invariants.FirstOrDefault(i => i.Id == e.Invariant), e.File, e.Text))
             .Where(x => x.Inv is not null)
             .Select(x => (x.Repo, new InvariantFinding(x.Inv!, x.File, 0, x.Text))).ToList();
+
+    /// The failure text per blocking finding of a task: new hard ones as the IC1 template, existing hard debt with the touched-file note.
+    public static List<string> BlockingLines(InvariantJudgement found) =>
+        [.. Lines(found.Hard), .. found.Legacy.Select(f => TouchedClean.explain(f.File, Invariants.explain(f)))];
 
     /// The explained findings, hard first then soft, one block each.
     public static List<string> Lines(IEnumerable<InvariantFinding> found) =>

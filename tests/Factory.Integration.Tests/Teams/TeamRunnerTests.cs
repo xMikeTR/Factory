@@ -449,7 +449,7 @@ public class TeamRunnerTests
     }
 
     [Fact]
-    public async Task A_disallowed_reference_the_baseline_already_had_passes_and_is_ledgered_as_an_asbuilt_edge()
+    public async Task A_disallowed_reference_the_baseline_already_had_is_ledgered_as_an_asbuilt_edge_and_must_be_cleared_when_the_file_is_touched()
     {
         const string csproj = "src/Fares.Data/Fares.Data.csproj";
         const string refsRating = "<Project><ItemGroup><ProjectReference Include=\"..\\Surcharge.Engine\\Surcharge.Engine.csproj\" /></ItemGroup></Project>\n";
@@ -457,7 +457,8 @@ public class TeamRunnerTests
             Say("Approach: add BookingStatus.cs"),
             Call("declare_done", new { summary = "tests" }), Say("done"),
             Call("write_file", new { path = NewFile, content = "public enum BookingStatus { Draft }\n" }),
-            Call("write_file", new { path = csproj, content = refsRating + "<!-- touched -->\n" }), Call("declare_done", new { summary = "kept the reference" }), Say("done"));
+            Call("write_file", new { path = csproj, content = refsRating + "<!-- touched -->\n" }), Call("declare_done", new { summary = "kept the reference" }), Say("done"),
+            Call("write_file", new { path = csproj, content = "<Project />\n" }), Call("declare_done", new { summary = "cleared the reference" }), Say("done"));
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: new QualityPolicy(QualityMode.Block, new QualityThresholds(50, 100.0, 500)));
         var integration = h.Services.Git.IntegrationPath(TeamHarness.RunId);
         await File.WriteAllTextAsync(Path.Combine(integration, csproj), refsRating);

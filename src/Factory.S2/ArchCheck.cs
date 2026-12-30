@@ -7,6 +7,7 @@ using Factory.Harness.Registry;
 using Factory.Harness.Sandbox;
 using Factory.S2.Git;
 using Factory.S2.Quality;
+using Microsoft.FSharp.Collections;
 
 namespace Factory.S2;
 
@@ -15,7 +16,7 @@ using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.C
 /// `factory-s2 arch check [--handover <dir>] [--repo <alias>=<path>] [--baseline <file>] [--json]`: the run's allow-list judge and ratchet
 /// (`AllowedEdges`) and the model's invariants (`Invariants`: `invariants.json`, hard fail, soft advisory) over the current working tree, against the last frozen handover. No run, no model, no container.
 /// Judged: project references (always) and TS/JS imports (when `depcruise` is on the PATH). Type use across assemblies needs a build,
-/// so only a run judges it. Exit 0 clean, debt or advisory only, 1 a new violation (an edge, or a hard invariant), 2 usage error or no handover.
+/// so only a run judges it. `--since <ref>` (IC7) also fails on debt in a file changed in the working tree since that ref: touched files leave clean. Exit 0 clean, debt or advisory only, 1 a new violation (an edge, or a hard invariant), 2 usage error or no handover.
 public static class ArchCheck
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
@@ -24,10 +25,10 @@ public static class ArchCheck
 
     public static async Task<int> RunAsync(string[] args, IReadOnlyDictionary<string, string> opts, RepoMap repos, TextWriter output, TextWriter error, CancellationToken ct, string? scratchRoot = null)
     {
-        const string Usage = "usage: factory-s2 arch check [--handover <dir>] [--repo [<alias>=]<path>] [--baseline <file>] [--base <branch>] [--json]";
+        const string Usage = "usage: factory-s2 arch check [--handover <dir>] [--repo [<alias>=]<path>] [--baseline <file>] [--base <branch>] [--since <ref>] [--json]";
         if (args.FirstOrDefault() != "check") { await error.WriteLineAsync(Usage); return 2; }
         // A value flag given without its value is a usage error, never a silent default.
-        foreach (var flag in new[] { "handover", "baseline", "base", "registry" })
+        foreach (var flag in new[] { "handover", "baseline", "base", "registry", "since" })
             if (opts.TryGetValue(flag, out var v) && (v is "true" or ""))
             { await error.WriteLineAsync($"--{flag} needs a value\n{Usage}"); return 2; }
         try { return await CheckAsync(opts, repos, output, error, scratchRoot, ct); }
@@ -97,6 +98,8 @@ public static class ArchCheck
         // Invariant findings are judged per repo (their files are relative to it), then pooled with the repo they came from.
         var invFresh = new List<(string? Repo, InvariantFinding Finding)>();
         var invDebt = new List<(string? Repo, InvariantFinding Finding)>();
+        var invLegacy = new List<(string? Repo, InvariantFinding Finding)>(); // IC7: hard-invariant debt in a touched file
+        var legacy = new List<AllowViolation>(); // IC7: debt in a file changed since --since, no longer excused
         // The baseline checkout lives in a scratch folder, so the check leaves nothing under <repo>/.factory.
         var scratch = (scratchRoot is null ? Directory.CreateTempSubdirectory("arch-check-") : Directory.CreateDirectory(Path.Combine(scratchRoot, "arch-check-" + Guid.NewGuid().ToString("N")))).FullName;
         try
@@ -109,6 +112,13 @@ public static class ArchCheck
                 var (ibl, inl) = (Core.ToList(ib), Core.ToList(inn));
                 invFresh.AddRange(Invariants.newSince(ibl, inl).Select(f => (alias, f)));
                 invDebt.AddRange(Invariants.debt(ibl, inl).Select(f => (alias, f)));
+                if (opts.GetValueOrDefault("since") is { } since)
+                {
+                    var touched = SetModule.OfSeq(await new GitWorkspace(path, scratch, alias).PathsSinceAsync(since, ct));
+                    legacy.AddRange(TouchedClean.blockingEdges(touched, AllowedEdges.debtViolations(Core.ToList(b), Core.ToList(n))));
+                    // hard-invariant debt in a touched file blocks too; soft never does
+                    invLegacy.AddRange(TouchedClean.blocking(touched, Core.ToList(Invariants.debt(ibl, inl).Select(TouchedClean.ofInvariant))).Select(f => (alias, f.Item)));
+                }
             }
         }
         finally { try { Directory.Delete(scratch, true); } catch (IOException) { } }
@@ -116,9 +126,9 @@ public static class ArchCheck
         var fresh = AllowedEdges.newSince(bl, cl).ToList();
         var debt = AllowedEdges.debt(bl, cl).Select(p => (p.Item1, p.Item2)).ToList();
 
-        var failing = fresh.Count > 0 || invFresh.Any(f => f.Finding.Invariant.Severity.IsHard);
+        var failing = fresh.Count > 0 || legacy.Count > 0 || invLegacy.Count > 0 || invFresh.Any(f => f.Finding.Invariant.Severity.IsHard);
 
-        await output.WriteAsync(json ? ToJson(handover, fresh, debt, invFresh, invDebt, source, hash, notes) + "\n" : ToText(handover, fresh, debt, invFresh, invDebt, notes));
+        await output.WriteAsync(json ? ToJson(handover, fresh, debt, invFresh, invDebt, source, hash, notes, legacy, invLegacy) + "\n" : ToText(handover, fresh, debt, invFresh, invDebt, notes, legacy, invLegacy));
         return failing ? 1 : 0;
     }
 
@@ -240,10 +250,12 @@ public static class ArchCheck
 
     private static string KindName(EdgeKind k) => k.IsProjectReference ? "project" : k.IsAssemblyUse ? "assembly" : "import";
 
-    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<(string? Repo, InvariantFinding Finding)> invFresh, List<(string? Repo, InvariantFinding Finding)> invDebt, List<string> notes)
+    private static string ToText(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<(string? Repo, InvariantFinding Finding)> invFresh, List<(string? Repo, InvariantFinding Finding)> invDebt, List<string> notes, List<AllowViolation> legacy, List<(string? Repo, InvariantFinding Finding)> invLegacy)
     {
         var sb = new StringBuilder();
         foreach (var v in fresh) sb.Append(AllowedEdges.explain(h, v)).Append("\n\n");
+        foreach (var v in legacy) sb.Append(TouchedClean.explain(v.Edge.Source, AllowedEdges.explain(h, v))).Append("\n\n");
+        foreach (var (repo, f) in invLegacy) sb.Append(repo is null ? "" : $"(repo {repo}) ").Append(TouchedClean.explain(f.File, Invariants.explain(f))).Append("\n\n");
         foreach (var (repo, f) in invFresh.OrderBy(x => x.Finding.Invariant.Severity.IsHard ? 0 : 1)) sb.Append(repo is null ? "" : $"(repo {repo}) ").Append(Invariants.explain(f)).Append("\n\n");
         foreach (var (from, to) in debt) sb.Append(CultureInfo.InvariantCulture, $"debt: {from.Value} -> {to.Value} (already crossed on the baseline)\n");
         foreach (var (repo, f) in invDebt) sb.Append(CultureInfo.InvariantCulture, $"debt: INV {f.Invariant.Id} {(repo is null ? "" : $"[{repo}] ")}{f.File}:{f.Line} (already on the baseline)\n");
@@ -253,14 +265,21 @@ public static class ArchCheck
         var debts = debt.Count + invDebt.Count;
         var advisory = invFresh.Count - hardNew;
         var tail = advisory > 0 ? $", {advisory} advisory" : "";
-        sb.Append(total == 0 ? $"arch check: ok ({debts} debt{tail})\n" : $"arch check: {total} new violation{(total == 1 ? "" : "s")}, {debts} debt{tail}\n");
+        var touchedCount = legacy.Count + invLegacy.Count;
+        var legacyNote = touchedCount == 0 ? "" : $", {touchedCount} existing in touched files";
+        sb.Append(total == 0 && touchedCount == 0 ? $"arch check: ok ({debts} debt{tail})\n" : $"arch check: {total} new violation{(total == 1 ? "" : "s")}{legacyNote}, {debts} debt{tail}\n");
         return sb.ToString();
     }
 
-    private static string ToJson(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<(string? Repo, InvariantFinding Finding)> invFresh, List<(string? Repo, InvariantFinding Finding)> invDebt, string source, string hash, List<string> notes) =>
+    private static string ToJson(Handover h, List<AllowViolation> fresh, List<(ElementId, ElementId)> debt, List<(string? Repo, InvariantFinding Finding)> invFresh, List<(string? Repo, InvariantFinding Finding)> invDebt, string source, string hash, List<string> notes, List<AllowViolation> legacy, List<(string? Repo, InvariantFinding Finding)> invLegacy) =>
         JsonSerializer.Serialize(new
         {
-            ok = fresh.Count == 0 && !invFresh.Any(f => f.Finding.Invariant.Severity.IsHard),
+            ok = fresh.Count == 0 && legacy.Count == 0 && invLegacy.Count == 0 && !invFresh.Any(f => f.Finding.Invariant.Severity.IsHard),
+            touchedDebt = legacy.Select(v => new
+            {
+                from = v.FromElement.Value, to = v.ToElement.Value, kind = KindName(v.Kind), source = v.Edge.Source, target = v.Edge.Target,
+                text = TouchedClean.explain(v.Edge.Source, AllowedEdges.explain(h, v)),
+            }),
             @new = fresh.Select(v => new
             {
                 from = v.FromElement.Value, to = v.ToElement.Value, kind = KindName(v.Kind), source = v.Edge.Source, target = v.Edge.Target,
@@ -269,6 +288,7 @@ public static class ArchCheck
             debt = debt.Select(p => new { from = p.Item1.Value, to = p.Item2.Value }),
             invariants = new
             {
+                touchedDebt = invLegacy.Select(x => new { repo = x.Repo, invariant = x.Finding.Invariant.Id, file = x.Finding.File, line = x.Finding.Line, text = TouchedClean.explain(x.Finding.File, Invariants.explain(x.Finding)) }),
                 @new = invFresh.Select(x => new { repo = x.Repo, invariant = x.Finding.Invariant.Id, severity = Invariants.severityName(x.Finding.Invariant.Severity), rule = Invariants.ruleName(x.Finding.Invariant.Rule), file = x.Finding.File, line = x.Finding.Line, text = x.Finding.Text, explain = Invariants.explain(x.Finding) }),
                 debt = invDebt.Select(x => new { repo = x.Repo, invariant = x.Finding.Invariant.Id, severity = Invariants.severityName(x.Finding.Invariant.Severity), file = x.Finding.File, line = x.Finding.Line, text = x.Finding.Text }),
             },

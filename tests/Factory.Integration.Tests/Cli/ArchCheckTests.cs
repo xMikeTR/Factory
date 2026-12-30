@@ -109,6 +109,50 @@ public class ArchCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task Since_a_ref_debt_in_a_file_changed_since_then_fails_and_debt_in_an_untouched_file_stays_excused()
+    {
+        await SeedAsync(Proj("../B/B.csproj"));
+        var handover = await WriteHandoverAsync();
+
+        var (plain, _, _) = await RunAsync(Repo, "--handover", handover);
+        var (unchanged, _, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "B", "Other.cs"), "// not the project that carries the debt\n");
+        var (otherFile, _, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "New.cs"), "// a new source file next to the project that carries the debt\n");
+        var (sameFolder, _, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
+        Assert.Equal((0, 0, 0, 0), (plain, unchanged, otherFile, sameFolder)); // a project reference is touched only by its own .csproj
+
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "A.csproj"), Proj("../B/B.csproj").Replace("<ItemGroup>", "<!-- changed --><ItemGroup>"));
+        var (code, output, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
+
+        Assert.Equal(1, code);
+        Assert.Contains("Existing debt in a touched file: this task changed src/A/A.csproj", output);
+        Assert.Contains("[EDGE a->b] src/A/A.csproj project reference to src/B/B.csproj", output);
+        Assert.Contains("Fix: ", output);
+        Assert.Contains("arch check: 0 new violations, 1 existing in touched files", output);
+        var (plainAfter, _, _) = await RunAsync(Repo, "--handover", handover);
+        Assert.Equal(0, plainAfter); // without --since the same tree is debt only
+
+        var (_, json, _) = await RunAsync(Repo, "--handover", handover, "--since", "main", "--json");
+        using var doc = JsonDocument.Parse(json);
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal("src/A/A.csproj", doc.RootElement.GetProperty("touchedDebt")[0].GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task Since_needs_a_ref_that_resolves()
+    {
+        await SeedAsync(Proj());
+        var (missing, _, err) = await RunAsync(Repo, "--handover", await WriteHandoverAsync(), "--since");
+        Assert.Equal(2, missing);
+        Assert.Contains("--since needs a value", err);
+
+        var (bad, _, failed) = await RunAsync(Repo, "--handover", await WriteHandoverAsync(), "--since", "no-such-ref");
+        Assert.Equal(2, bad);
+        Assert.Contains("arch check failed", failed);
+    }
+
+    [Fact]
     public async Task A_baseline_file_turns_a_new_pair_into_debt()
     {
         await SeedAsync(Proj());
@@ -188,6 +232,33 @@ public class ArchCheckTests : IDisposable
         var (fixedCode, fixedOut, _) = await RunAsync(Repo, "--handover", handover);
         Assert.Equal(0, fixedCode);
         Assert.Contains("arch check: ok (0 debt)", fixedOut);
+    }
+
+    [Theory]
+    [InlineData("hard", true, 1)]
+    [InlineData("hard", false, 0)]
+    [InlineData("soft", true, 0)]
+    public async Task Since_a_hard_invariant_debt_blocks_only_in_a_file_changed_since_then(string severity, bool touch, int expected)
+    {
+        await SeedAsync(Proj());
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", "Ship.cs"), Built);
+        await CommitAsync("debt");
+        var handover = await WriteInvariantHandoverAsync(("INV-9", severity, []));
+        var other = touch ? "Ship.cs" : "Other.cs";
+        await File.WriteAllTextAsync(Path.Combine(Repo, "src", "A", other), touch ? Built + "// touched\n" : "// unrelated\n");
+
+        var (code, output, _) = await RunAsync(Repo, "--handover", handover, "--since", "main");
+
+        Assert.Equal(expected, code);
+        if (expected == 1)
+        {
+            Assert.Contains("Existing debt in a touched file: this task changed src/A/Ship.cs", output);
+            Assert.Contains("[INV INV-9] src/A/Ship.cs:1", output);
+            var (_, json, _) = await RunAsync(Repo, "--handover", handover, "--since", "main", "--json");
+            using var doc = JsonDocument.Parse(json);
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal("src/A/Ship.cs", doc.RootElement.GetProperty("invariants").GetProperty("touchedDebt")[0].GetProperty("file").GetString());
+        }
     }
 
     [Fact]
