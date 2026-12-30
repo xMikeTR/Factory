@@ -55,6 +55,13 @@ public sealed class CommitGuardTests : IDisposable
     }
 
     [Fact]
+    public void A_ledger_record_never_blocks_even_when_the_registry_path_does_not_match()
+    {
+        var left = CommitGuard.Filter(["designs/reg/ledger/checks.jsonl", "ledger/pipeline.jsonl", "src/App.cs", "ledger/notes.md"], "/repo", "/elsewhere");
+        Assert.Equal(["src/App.cs", "ledger/notes.md"], left);
+    }
+
+    [Fact]
     public async Task A_ledger_change_plus_a_code_file_blocks_and_the_message_names_the_code_file()
     {
         var repo = NewRepo("reg");
@@ -70,13 +77,15 @@ public sealed class CommitGuardTests : IDisposable
     }
 
     [Fact]
-    public async Task A_registry_outside_the_repo_filters_nothing()
+    public async Task A_ledger_record_does_not_block_even_with_a_mismatched_or_missing_registry_but_code_still_does()
     {
         var repo = NewRepo("reg");
         File.AppendAllText(Path.Combine(repo, "reg", "ledger", "checks.jsonl"), "{\"a\":1}\n");
+        Assert.Empty(await BlockedAsync(repo, Path.Combine(_root, "elsewhere")));
+        Assert.Empty(await BlockedAsync(repo, null));
 
-        Assert.Equal(["reg/ledger/checks.jsonl"], await BlockedAsync(repo, Path.Combine(_root, "elsewhere")));
-        Assert.Equal(["reg/ledger/checks.jsonl"], await BlockedAsync(repo, null));
+        File.AppendAllText(Path.Combine(repo, "App.cs"), "// edit\n");
+        Assert.Equal(["App.cs"], await BlockedAsync(repo, null));
     }
 
     [Fact]
