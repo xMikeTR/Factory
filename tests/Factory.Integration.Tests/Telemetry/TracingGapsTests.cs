@@ -376,16 +376,17 @@ public class DoctorTracingTests : SetupTestBase
     }
 
     [Fact]
-    public async Task An_unreachable_langfuse_is_reported_with_a_fix()
+    public async Task An_unreachable_langfuse_is_a_note_that_does_not_fail_doctor()
     {
         var port = ((IPEndPoint)((Func<EndPoint>)(() => { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); var e = l.LocalEndpoint; l.Stop(); return e; }))()).Port;
         Env["LANGFUSE_HOST"] = $"http://127.0.0.1:{port}";
         Env["LANGFUSE_PUBLIC_KEY"] = "p";
         Env["LANGFUSE_SECRET_KEY"] = "s";
         var (exit, o) = await Doctor();
-        Assert.Equal(1, exit);
-        Assert.Contains("is unreachable", o);
-        Assert.Contains("fix: check LANGFUSE_HOST", o);
+        Assert.Equal(0, exit);
+        Assert.Contains("note     Langfuse at", o);
+        Assert.Contains("is not answering", o);
+        Assert.Contains("runs are not affected", o);
     }
 
     [Fact]
@@ -401,9 +402,9 @@ public class DoctorTracingTests : SetupTestBase
 
         Env["OTEL_EXPORTER_OTLP_ENDPOINT"] = $"http://127.0.0.1:{((IPEndPoint)open.LocalEndpoint).Port}";
         var (exit2, o2) = await Doctor();
-        Assert.Equal(1, exit2);
-        Assert.Contains("trace endpoint", o2);
-        Assert.Contains("is unreachable", o2);
+        Assert.Equal(0, exit2);
+        Assert.Contains("note     trace endpoint", o2);
+        Assert.Contains("is not answering", o2);
     }
 
     [Fact]

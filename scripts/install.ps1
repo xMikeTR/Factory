@@ -1,4 +1,4 @@
-# Installs a `factory-s2` command on Windows: factory-s2.cmd runs this clone from source, so `git pull` updates it.
+# Installs `factory` and `factory-s2` (the same command) on Windows: factory-s2.cmd runs this clone from source, so `git pull` updates it.
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\install.ps1 [-BinDir <dir>]
 param([string]$BinDir)
 $ErrorActionPreference = 'Stop'
@@ -20,6 +20,10 @@ if (Test-Path $target) { Write-Host "replacing existing $target" }
 
 Set-Content -Path $target -Encoding ASCII -Value "@dotnet run --project `"$project`" -- %*"
 Write-Host "installed $target -> $project"
+# the short name: `factory` does the same as `factory-s2`
+$short = Join-Path $BinDir 'factory.cmd'
+Set-Content -Path $short -Encoding ASCII -Value "@dotnet run --project `"$project`" -- %*"
+Write-Host "installed $short (same command, shorter name)"
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $entries = @($userPath -split ';' | Where-Object { $_ })
@@ -32,4 +36,4 @@ if ($entries -notcontains $BinDir) {
 
 Write-Host ""
 Write-Host "If PowerShell refused to run this script, use: powershell -ExecutionPolicy Bypass -File scripts\install.ps1"
-Write-Host "Next: factory-s2 setup"
+Write-Host "Next: factory setup"

@@ -39,7 +39,10 @@ public class InstallScriptTests : IDisposable
         Assert.Contains($"exec dotnet run --project {Path.Combine(RepoRoot(), "src", "Factory.S2")} -- \"$@\"", File.ReadAllText(wrapper));
         Assert.True(File.GetUnixFileMode(wrapper).HasFlag(UnixFileMode.UserExecute));
         Assert.Contains("export PATH=", first.Out);
-        Assert.Contains("factory-s2 setup", first.Out);
+        Assert.Contains("factory setup", first.Out);
+        var shortName = Path.Combine(_bin, "factory");
+        Assert.Equal(File.ReadAllText(wrapper), File.ReadAllText(shortName));
+        Assert.True(File.GetUnixFileMode(shortName).HasFlag(UnixFileMode.UserExecute));
 
         var second = Run();
         Assert.Equal(0, second.Code);
