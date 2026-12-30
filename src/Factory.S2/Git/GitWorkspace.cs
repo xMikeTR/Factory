@@ -237,9 +237,12 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     private static readonly string[] Work = [".", .. BuildCaches.Select(d => $":(exclude,glob)**/{d}/**")];
 
     /// Paths changed in the worktree since its last commit, tracked and untracked, build output left out.
-    public async Task<List<string>> ChangedPathsAsync(string worktree, CancellationToken ct)
+    /// With `noRenames`, a move is reported as a deletion and an addition, so both ends are seen.
+    public async Task<List<string>> ChangedPathsAsync(string worktree, CancellationToken ct, bool noRenames = false)
     {
-        var r = await GitAsync(worktree, ct, "status", "--porcelain=v1", "-uall", "-z");
+        var r = await GitAsync(worktree, ct, noRenames
+            ? ["status", "--porcelain=v1", "-uall", "-z", "--no-renames"]
+            : ["status", "--porcelain=v1", "-uall", "-z"]);
         // -z: entries separated by NUL; a rename entry is followed by its source path as its own entry.
         var entries = r.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var paths = new List<string>();
@@ -252,6 +255,10 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         }
         return paths;
     }
+
+    /// The worktree's top-level folder: git status paths are relative to it, whichever subfolder git runs in.
+    public async Task<string> TopLevelAsync(string dir, CancellationToken ct) =>
+        Path.GetFullPath((await GitAsync(dir, ct, "rev-parse", "--show-toplevel")).Output.Trim());
 
     /// Every file git knows in the worktree (tracked, plus untracked that are not ignored).
     public async Task<List<string>> RepoFilesAsync(string worktree, CancellationToken ct)

@@ -80,11 +80,31 @@ public sealed class CommitGuardTests : IDisposable
     }
 
     [Fact]
-    public void Only_the_ledger_folder_is_dropped_and_backslashes_are_understood()
+    public void Only_the_ledger_folder_is_dropped_and_git_paths_are_compared_as_given()
     {
         var repo = Path.Combine(_root, "r");
         var reg = Path.Combine(repo, "reg");
-        Assert.Equal(["reg/other.json", "reg/ledgerish/x"], CommitGuard.Filter(["reg/ledger/a.jsonl", "reg\\ledger\\b.jsonl", "reg/other.json", "reg/ledgerish/x"], repo, reg));
+        // git prints `/`; a `\` in its output is part of a file name (Unix), so that file is not in the ledger and still blocks.
+        Assert.Equal(["reg\\ledger\\b.jsonl", "reg/other.json", "reg/ledgerish/x"], CommitGuard.Filter(["reg/ledger/a.jsonl", "reg\\ledger\\b.jsonl", "reg/other.json", "reg/ledgerish/x"], repo, reg));
+    }
+
+    [Fact]
+    public async Task A_file_moved_into_the_ledger_still_blocks_through_its_deleted_source()
+    {
+        var repo = NewRepo("reg");
+        Git(repo, "mv", "App.cs", Path.Combine("reg", "ledger", "App.cs"));
+
+        Assert.Equal(["App.cs"], await BlockedAsync(repo, Path.Combine(repo, "reg")));
+    }
+
+    [Fact]
+    public async Task A_repo_folder_below_the_git_top_level_still_ignores_its_ledger()
+    {
+        var top = NewRepo(Path.Combine("app", "reg"));
+        var app = Path.Combine(top, "app");
+        File.AppendAllText(Path.Combine(app, "reg", "ledger", "checks.jsonl"), "{\"a\":1}\n");
+
+        Assert.Empty(await BlockedAsync(app, Path.Combine(app, "reg")));
     }
 
     [Fact]

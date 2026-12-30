@@ -6,14 +6,17 @@ namespace Factory.S2.Git;
 public static class CommitGuard
 {
     /// Changed paths that should block: everything git reports except files under `<registry>/ledger/` when the registry is the repo or inside it.
+    /// Git reports paths from the worktree's top level, so the ledger prefix is worked out from there, not from `repo`, which may be a
+    /// subfolder. Renames are off: a file moved into the ledger shows its deleted source too, and that source still blocks.
     public static async Task<List<string>> BlockingPathsAsync(GitWorkspace git, string repo, string? registry, CancellationToken ct) =>
-        Filter(await git.ChangedPathsAsync(repo, ct), repo, registry);
+        Filter(await git.ChangedPathsAsync(repo, ct, noRenames: true), await git.TopLevelAsync(repo, ct), registry);
 
-    /// Pure filter (paths as git prints them: relative to the repo, `/` separators).
-    public static List<string> Filter(IEnumerable<string> changed, string repo, string? registry)
+    /// Pure filter. `changed` are paths exactly as git prints them (relative to `root`, `/` separators); they are compared as given,
+    /// since a `\` in a git path is part of a file name on Unix. Only the prefix, built from file-system paths, is normalised.
+    public static List<string> Filter(IEnumerable<string> changed, string root, string? registry)
     {
-        var prefix = LedgerPrefix(repo, registry);
-        return prefix is null ? changed.ToList() : changed.Where(p => !Norm(p).StartsWith(prefix, Comparison)).ToList();
+        var prefix = LedgerPrefix(root, registry);
+        return prefix is null ? changed.ToList() : changed.Where(p => !p.StartsWith(prefix, Comparison)).ToList();
     }
 
     /// "<lead>: <up to 5 paths>[ and N more]" so the person can see what blocks.
@@ -25,13 +28,13 @@ public static class CommitGuard
 
     private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private static string Norm(string p) => p.Replace('\\', '/');
+    private static string Norm(string p) => Path.DirectorySeparatorChar == '/' ? p : p.Replace(Path.DirectorySeparatorChar, '/');
 
     /// "ledger/" or "sub/dir/ledger/" relative to the repo; null when there is no registry or it is outside the repo.
-    private static string? LedgerPrefix(string repo, string? registry)
+    private static string? LedgerPrefix(string root, string? registry)
     {
         if (registry is null) return null;
-        var rel = Path.GetRelativePath(Path.GetFullPath(repo), Path.GetFullPath(registry));
+        var rel = Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(registry));
         if (Path.IsPathRooted(rel)) return null; // another drive
         rel = Norm(rel).Trim('/');
         if (rel == ".." || rel.StartsWith("../", StringComparison.Ordinal)) return null;
