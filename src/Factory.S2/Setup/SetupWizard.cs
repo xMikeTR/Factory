@@ -235,7 +235,7 @@ public static class SetupWizard
             if (v is not null) after.Env[k] = v;
             else after.Env.Remove(k);
         var diff = Diff(file.Env, after.Env);
-        if (diff.Count == 0) o.WriteLine("No changes: the file already says this.");
+        if (diff.Count == 0) o.WriteLine(sandboxFailed ? "Nothing saved: the sandbox section did not finish." : "No changes: the file already says this.");
         else
         {
             o.WriteLine($"Changes to {ctx.ConfigPath}:");

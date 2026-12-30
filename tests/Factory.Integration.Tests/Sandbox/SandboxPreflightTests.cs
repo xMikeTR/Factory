@@ -52,6 +52,30 @@ public class SandboxPreflightTests
         SandboxPreflight.ProblemAsync(Docker, false, true, _ => true, engine, run, "factory-s2-runner:latest", CancellationToken.None);
 
     [Fact]
+    public async Task A_running_machine_that_does_not_answer_points_at_setup_first_and_restarts_nothing()
+    {
+        var asked = new List<string>();
+        SandboxPreflight.EngineRun run = (args, _) =>
+        {
+            asked.Add(string.Join(' ', args));
+            return Task.FromResult(args[0] == "machine" ? (0, "[{\"Name\":\"podman-machine-default\",\"Running\":true}]") : (1, "cannot connect"));
+        };
+        var problem = await OnWindows(run);
+        Assert.NotNull(problem);
+        Assert.Equal("the podman machine is running but not answering", problem!.What);
+        Assert.StartsWith("factory-s2 setup --section sandbox", problem.Fixes[0]);
+        Assert.Contains("podman machine stop, then podman machine start", problem.Fixes[1]);
+        Assert.DoesNotContain(asked, a => a.Contains("stop") || a.Contains("start"));
+    }
+
+    [Fact]
+    public async Task A_stopped_machine_still_says_not_running()
+    {
+        SandboxPreflight.EngineRun run = (args, _) => Task.FromResult(args[0] == "machine" ? (0, "[{\"Name\":\"m\",\"Running\":false}]") : (1, "x"));
+        Assert.StartsWith("the podman machine is not running", (await OnWindows(run))!.What);
+    }
+
+    [Fact]
     public async Task Windows_reports_cgroup_limits_that_cannot_apply_using_the_sandboxs_own_flags()
     {
         var asked = new List<string>();

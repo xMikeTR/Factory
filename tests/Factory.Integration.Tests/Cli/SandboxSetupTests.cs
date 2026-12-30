@@ -147,6 +147,104 @@ public class SandboxSetupTests : SetupTestBase
         Assert.Contains("the podman machine did not start", o);
     }
 
+    private const string RunningJson = "[{\"Name\":\"podman-machine-default\",\"Running\":true}]";
+    private bool _restarted;
+
+    /// A machine that is running while `podman info` fails until it has been stopped and started again.
+    private void StaleMachine(bool restartWorks = true)
+    {
+        _restarted = false;
+        _engine = c => c.Contains("machine list") ? (c.Contains("json") ? Ok(RunningJson) : Ok("podman-machine-default*\n"))
+            : c.Contains("machine stop") ? Ok("")
+            : c.Contains("machine start") ? (restartWorks ? Do(() => _restarted = true) : Bad("Error: boom"))
+            : c.Contains("info") ? (_restarted ? Ok("8589934592") : Bad("cannot connect")) : Healthy(c);
+    }
+
+    private static ProcessResult Do(Action a) { a(); return Ok(""); }
+
+    [Fact]
+    public async Task A_running_machine_that_does_not_answer_is_stopped_then_started_after_a_yes()
+    {
+        StaleMachine();
+        var (exit, o) = await SectionAsync(Wired(), "y\n\n");
+        Assert.Equal(0, exit);
+        var machine = _calls.Where(c => c.Contains("machine stop") || c.Contains("machine start")).ToList();
+        Assert.Equal(["podman machine stop", "podman machine start"], machine);
+        Assert.True(_calls.FindLastIndex(c => c.Contains("info")) > _calls.IndexOf("podman machine start"));
+        Assert.Contains("Restart it now (podman machine stop, then start)? This stops every container running in it, Langfuse included.", o);
+    }
+
+    [Fact]
+    public async Task Under_yes_a_stale_machine_is_restarted_by_the_default_and_the_output_says_so()
+    {
+        StaleMachine();
+        var (exit, o) = await SectionAsync(Wired(), "", "--yes");
+        Assert.Equal(0, exit);
+        Assert.Contains("--yes: The podman machine is running but not answering (often after sleep or a VPN change). Restart it now", o);
+        Assert.Contains("-> yes (the default)", o);
+    }
+
+    [Fact]
+    public async Task A_stale_machine_is_left_alone_after_a_no_and_the_fix_is_printed()
+    {
+        StaleMachine();
+        var (exit, o) = await SectionAsync(Wired(), "n\n");
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain(_calls, c => c.Contains("machine stop"));
+        Assert.Contains("podman reports the machine as running, but its socket does not answer", o);
+        Assert.Contains("podman machine stop, then podman machine start, then this setup again", o);
+        Assert.Contains("wsl --shutdown (stops every WSL distro), then podman machine start", o);
+    }
+
+    [Fact]
+    public async Task A_restart_that_does_not_help_keeps_the_cause_and_the_fixes()
+    {
+        StaleMachine(restartWorks: false);
+        var (exit, o) = await SectionAsync(Wired(), "y\n\n");
+        Assert.Equal(1, exit);
+        Assert.Contains("cause: podman reports the machine as running, but its socket does not answer", o);
+        Assert.Contains("fix: if stop hangs: wsl --shutdown", o);
+    }
+
+    [Fact]
+    public async Task A_start_that_says_already_running_is_treated_as_a_stale_machine()
+    {
+        // the json list is unreadable, so only the start's own message reveals the stale case
+        var stops = 0;
+        _engine = c => c.Contains("machine list") ? Ok("m\n") : c.Contains("machine stop") ? Do(() => stops++)
+            : c.Contains("machine start") ? (stops == 0 ? Bad("Error: unable to start \"m\": already running") : Do(() => _restarted = true))
+            : c.Contains("info") ? (_restarted ? Ok("8589934592") : Bad("x")) : Healthy(c);
+        _restarted = false;
+        var (exit, _) = await SectionAsync(Wired(), "y\n\ny\n");
+        Assert.Equal(0, exit);
+        Assert.Equal(1, stops);
+    }
+
+    [Fact]
+    public async Task A_running_machine_that_is_not_the_default_connection_is_made_the_default_instead_of_restarted()
+    {
+        var switched = false;
+        _engine = c => c.Contains("machine list") ? (c.Contains("json") ? Ok("[{\"Name\":\"b\",\"Running\":true},{\"Name\":\"a\",\"Running\":false}]") : Ok("a\nb*\n"))
+            : c.Contains("connection list") ? Ok("[{\"Name\":\"a\",\"Default\":true},{\"Name\":\"b\",\"Default\":false}]")
+            : c.Contains("connection default b") ? Do(() => switched = true)
+            : c.Contains("info") ? (switched ? Ok("8589934592") : Bad("x")) : Healthy(c);
+        var (exit, o) = await SectionAsync(Wired(), "y\n\n");
+        Assert.Equal(0, exit);
+        Assert.Contains("podman system connection default b", o);
+        Assert.Contains(_calls, c => c == "podman system connection default b");
+        Assert.DoesNotContain(_calls, c => c.Contains("machine stop"));
+    }
+
+    [Fact]
+    public async Task A_failed_sandbox_section_does_not_say_the_file_already_says_this()
+    {
+        StaleMachine();
+        var (exit, o) = await SectionAsync(Wired(), "n\n");
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain("No changes: the file already says this.", o);
+        Assert.Contains("Nothing saved: the sandbox section did not finish.", o);
+    }
+
     [Fact]
     public async Task Under_yes_a_stopped_machine_is_started_by_the_default_and_the_output_says_so()
     {
