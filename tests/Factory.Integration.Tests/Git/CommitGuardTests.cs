@@ -1,0 +1,98 @@
+using System.Diagnostics;
+using Factory.S2.Git;
+using Xunit;
+
+namespace Factory.Integration.Tests.Git;
+
+/// The "commit first" guard ignores the registry's append-only ledger/ when the registry is inside the repo, and still names real changes.
+public sealed class CommitGuardTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "cg-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose() { try { Directory.Delete(_root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+
+    private static readonly string[] Identity = ["-c", "user.name=t", "-c", "user.email=t@example.test"];
+
+    private static void Git(string dir, params string[] args)
+    {
+        var psi = new ProcessStartInfo("git") { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in Identity.Concat(args)) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        Assert.Equal(0, p.ExitCode);
+    }
+
+    private string NewRepo(string registryRel)
+    {
+        var repo = Path.Combine(_root, "repo");
+        var ledger = Path.Combine(repo, registryRel, "ledger");
+        Directory.CreateDirectory(ledger);
+        File.WriteAllText(Path.Combine(ledger, "checks.jsonl"), "{}\n");
+        File.WriteAllText(Path.Combine(repo, "App.cs"), "class App {}\n");
+        Git(repo, "init", "-q");
+        Git(repo, "add", "-A");
+        Git(repo, "commit", "-q", "-m", "init");
+        return repo;
+    }
+
+    private static Task<List<string>> BlockedAsync(string repo, string? registry)
+    {
+        using var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
+        return CommitGuard.BlockingPathsAsync(git, repo, registry, default);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("reg")]
+    public async Task A_ledger_only_change_does_not_block_when_the_registry_is_the_repo_or_inside_it(string registryRel)
+    {
+        var repo = NewRepo(registryRel);
+        File.AppendAllText(Path.Combine(repo, registryRel, "ledger", "checks.jsonl"), "{\"a\":1}\n");
+        File.WriteAllText(Path.Combine(repo, registryRel, "ledger", "new.jsonl"), "{}\n");
+
+        Assert.Empty(await BlockedAsync(repo, Path.Combine(repo, registryRel)));
+    }
+
+    [Fact]
+    public async Task A_ledger_change_plus_a_code_file_blocks_and_the_message_names_the_code_file()
+    {
+        var repo = NewRepo("reg");
+        File.AppendAllText(Path.Combine(repo, "reg", "ledger", "checks.jsonl"), "{\"a\":1}\n");
+        File.AppendAllText(Path.Combine(repo, "App.cs"), "// edit\n");
+
+        var blocked = await BlockedAsync(repo, Path.Combine(repo, "reg"));
+
+        Assert.Equal(["App.cs"], blocked);
+        var message = CommitGuard.Describe("the repo has uncommitted changes", blocked);
+        Assert.Contains("App.cs", message);
+        Assert.DoesNotContain("checks.jsonl", message);
+    }
+
+    [Fact]
+    public async Task A_registry_outside_the_repo_filters_nothing()
+    {
+        var repo = NewRepo("reg");
+        File.AppendAllText(Path.Combine(repo, "reg", "ledger", "checks.jsonl"), "{\"a\":1}\n");
+
+        Assert.Equal(["reg/ledger/checks.jsonl"], await BlockedAsync(repo, Path.Combine(_root, "elsewhere")));
+        Assert.Equal(["reg/ledger/checks.jsonl"], await BlockedAsync(repo, null));
+    }
+
+    [Fact]
+    public void Only_the_ledger_folder_is_dropped_and_backslashes_are_understood()
+    {
+        var repo = Path.Combine(_root, "r");
+        var reg = Path.Combine(repo, "reg");
+        Assert.Equal(["reg/other.json", "reg/ledgerish/x"], CommitGuard.Filter(["reg/ledger/a.jsonl", "reg\\ledger\\b.jsonl", "reg/other.json", "reg/ledgerish/x"], repo, reg));
+    }
+
+    [Fact]
+    public void The_message_lists_at_most_five_paths()
+    {
+        var m = CommitGuard.Describe("dirty", Enumerable.Range(1, 7).Select(i => $"f{i}.cs").ToList());
+        Assert.Contains("f5.cs", m);
+        Assert.DoesNotContain("f6.cs", m);
+        Assert.Contains("2 more", m);
+    }
+}
