@@ -136,8 +136,9 @@ public static class FeaturesCommand
         if (tokenReason is not null) { stderr.WriteLine($"could not get a token from auth-save: {tokenReason}"); stderr.WriteLine("nothing recorded"); return 3; }
 
         using var git = new GitWorkspace(repo, Path.Combine(repo, ".factory"));
-        if ((await git.ChangedPathsAsync(repo, ct)).Count > 0)
-        { stderr.WriteLine("the repo has uncommitted changes: features are recorded against a commit, so commit first"); return 2; }
+        var dirty = await CommitGuard.BlockingPathsAsync(git, repo, registry, ct);
+        if (dirty.Count > 0)
+        { stderr.WriteLine(CommitGuard.Describe("the repo has uncommitted changes", dirty) + ": features are recorded against a commit, so commit first"); return 2; }
         var commit = await git.HeadAsync(repo, ct);
 
         if (handover is not null)
