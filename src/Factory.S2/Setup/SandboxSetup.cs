@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Factory.Harness;
 using Factory.Harness.Sandbox;
@@ -87,6 +88,65 @@ public static class SandboxSetup
             if (clean.Length > 0) o.WriteLine("      " + (clean.Length > 110 ? clean[..110] + "..." : clean));
         };
 
+        // the name of a machine that podman lists as running (null when none, or the list cannot be read)
+        async Task<string?> RunningMachineAsync()
+        {
+            var json = await Engine(["machine", "list", "--format", "json"], TimeSpan.FromSeconds(60));
+            if (!json.Succeeded) return null;
+            try
+            {
+                using var doc = JsonDocument.Parse(json.Output);
+                foreach (var m in doc.RootElement.EnumerateArray())
+                    if (m.TryGetProperty("Running", out var r) && r.ValueKind == JsonValueKind.True)
+                        return m.TryGetProperty("Name", out var n) ? n.GetString()?.TrimEnd('*') ?? "" : "";
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException) { }
+            return null;
+        }
+
+        // another tool (a Langfuse stack, say) left a different machine running: true when podman's default connection is not the running machine's
+        async Task<bool> OtherMachineIsDefaultAsync(string running)
+        {
+            var json = await Engine(["system", "connection", "list", "--format", "json"], TimeSpan.FromSeconds(60));
+            if (!json.Succeeded) return false;
+            try
+            {
+                using var doc = JsonDocument.Parse(json.Output);
+                string? def = null; var hasRunning = false;
+                foreach (var c in doc.RootElement.EnumerateArray())
+                {
+                    var name = c.TryGetProperty("Name", out var n) ? n.GetString() : null;
+                    if (name == running) hasRunning = true;
+                    if (c.TryGetProperty("Default", out var d) && d.ValueKind == JsonValueKind.True) def = name;
+                }
+                return hasRunning && def is not null && def != running && def != running + "-root";
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException) { return false; }
+        }
+
+        // null when podman answers again; otherwise the failed result. `running` is null when the name is not known.
+        async Task<SandboxSetupResult?> RecoverStaleAsync(string? running)
+        {
+            var sw2 = Stopwatch.StartNew();
+            const string cause = "podman reports the machine as running, but its socket does not answer";
+            if (running is { Length: > 0 } && await OtherMachineIsDefaultAsync(running)
+                && confirm($"Podman's default connection is a different machine than the one running ({running}). Make {running} the default (podman system connection default {running})?", true))
+            {
+                await o.WriteLineAsync($"      switching the default connection to {running}");
+                await Engine(["system", "connection", "default", running], TimeSpan.FromSeconds(60));
+                if ((await Engine(["info", "--format", Info()], TimeSpan.FromSeconds(60))).Succeeded) return null;
+            }
+            if (!confirm("The podman machine is running but not answering (often after sleep or a VPN change). Restart it now (podman machine stop, then start)? This stops every container running in it, Langfuse included.", true))
+                return Fail("the podman machine was not restarted", sw2.Elapsed, $"cause: {cause}", "fix: podman machine stop, then podman machine start, then this setup again",
+                    "fix: if stop hangs: wsl --shutdown (stops every WSL distro), then podman machine start");
+            await o.WriteLineAsync("      restarting the machine (podman machine stop, then podman machine start)");
+            var stop = await Engine(["machine", "stop"], TimeSpan.FromMinutes(2));
+            var start2 = stop.TimedOut ? stop : await Engine(["machine", "start"], TimeSpan.FromMinutes(10));
+            if ((await Engine(["info", "--format", Info()], TimeSpan.FromSeconds(60))).Succeeded) return null;
+            return Fail("the podman machine did not come back after a restart", sw2.Elapsed, $"cause: {cause}", "fix: podman machine stop, then podman machine start, then this setup again",
+                "fix: if stop hangs: wsl --shutdown (stops every WSL distro), then podman machine start");
+        }
+
         o.WriteLine($"Sandbox setup for {engine}. Safe to run again; nothing is installed.");
 
         // 1. the engine
@@ -125,18 +185,38 @@ public static class SandboxSetup
                 var init = await Engine(["machine", "init"], TimeSpan.FromMinutes(30), Stream());
                 if (!init.Succeeded) return Fail("podman machine init failed", sw.Elapsed, Diagnose(init.Output, null, engineStage: true, machineInit: true).ToArray());
             }
-            else if (!confirm("The podman machine is not running. Start it now (podman machine start)?", true))
-                return Stop("the podman machine was not started", "run: podman machine start   then this setup again");
+            else
+            {
+                // a machine that is running while podman cannot reach it: its socket or ssh forward went stale (sleep, VPN change, WSL restart)
+                var running = await RunningMachineAsync();
+                if (running is not null)
+                {
+                    var stale = await RecoverStaleAsync(running);
+                    if (stale is not null) return stale;
+                    info = new ProcessResult(0, "", TimeSpan.Zero, false);
+                }
+                else if (!confirm("The podman machine is not running. Start it now (podman machine start)?", true))
+                    return Stop("the podman machine was not started", "run: podman machine start   then this setup again");
+            }
+            if (!info.Succeeded)
+            {
             o.WriteLine("      starting the machine (podman machine start)");
             // podman prints a page of progress and WSL noise while it starts: it is captured and shown only when the machine does not come up.
             var start = await Engine(["machine", "start"], TimeSpan.FromMinutes(10));
-            // podman says so when it is already started; the info call below is what decides.
+            // podman says "already running" when the machine is up but its socket is stale; the info call below is what decides.
             info = await Engine(["info", "--format", Info()], TimeSpan.FromSeconds(60));
+            if (!info.Succeeded && start.Output.Contains("already running", StringComparison.OrdinalIgnoreCase))
+            {
+                var stale = await RecoverStaleAsync(null);
+                if (stale is not null) return stale;
+                info = await Engine(["info", "--format", Info()], TimeSpan.FromSeconds(60));
+            }
             if (!info.Succeeded)
             {
                 foreach (var l in start.Output.Split('\n').Select(l => new string(l.Where(c => c >= ' ' && c < 127).ToArray()).Trim()).Where(l => l.Length > 0).TakeLast(15))
                     await o.WriteLineAsync("      " + (l.Length > 110 ? l[..110] + "..." : l));
                 return Fail("the podman machine did not start", sw.Elapsed, Diagnose(start.Output, null, engineStage: true).ToArray());
+            }
             }
         }
         Ok($"{engine} is running", sw.Elapsed);

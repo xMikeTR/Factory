@@ -59,6 +59,18 @@ public static class SandboxPreflight
 
     public static string SafeReason(string output) => KnownPhrase(output) ?? "unknown engine error, details not shown";
 
+    private static async Task<bool> MachineRunningAsync(EngineRun run, CancellationToken ct)
+    {
+        var (exit, text) = await run(["machine", "list", "--format", "json"], ct);
+        if (exit != 0) return false;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(text);
+            return doc.RootElement.EnumerateArray().Any(m => m.TryGetProperty("Running", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.True);
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { return false; }
+    }
+
     public const long SandboxMemoryBytes = 4L * 1024 * 1024 * 1024;
 
     /// The same checks as Problem, then on native Windows what only the engine can tell: the podman machine (a VM) is running, the runner image is in it,
@@ -76,10 +88,15 @@ public static class SandboxPreflight
         var podman = engine == "podman";
         var (exit, memText) = await run(podman ? ["info", "--format", "{{.Host.MemTotal}}"] : ["info", "--format", "{{.MemTotal}}"], ct);
         if (exit != 0)
+        {
+            if (podman && await MachineRunningAsync(run, ct))
+                return new("the podman machine is running but not answering",
+                    ["factory-s2 setup --section sandbox   (it restarts the machine for you)", "or by hand: podman machine stop, then podman machine start", "if stop hangs: wsl --shutdown (stops every WSL distro), then podman machine start", UseLocal]);
             return podman
                 ? new("the podman machine is not running (podman cannot reach its VM)",
                     ["podman machine start", "no machine yet: factory-s2 setup --section sandbox   (it offers to create and start one)", UseLocal])
                 : new($"{engine} cannot reach its engine", ["start Docker Desktop (or the engine's service) and try again", UseLocal]);
+        }
 
         var (imageExit, _) = await run(["image", "inspect", "--format", "{{.Id}}", image], ct);
         if (imageExit != 0)
