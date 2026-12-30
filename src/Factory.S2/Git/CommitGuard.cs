@@ -22,7 +22,15 @@ public static class CommitGuard
     public static List<string> Filter(IEnumerable<string> changed, string root, string? registry)
     {
         var prefix = LedgerPrefix(root, registry);
-        return prefix is null ? changed.ToList() : changed.Where(p => !p.StartsWith(prefix, Comparison)).ToList();
+        return changed.Where(p => !IsLedgerRecord(p) && (prefix is null || !p.StartsWith(prefix, Comparison))).ToList();
+    }
+
+    /// A `.jsonl` file directly in a folder named `ledger` is a registry record wherever it sits, so it never blocks, even when the
+    /// registry path given does not match the repo (another casing, a mapped drive, a junction).
+    private static bool IsLedgerRecord(string p)
+    {
+        var parts = p.Split('/');
+        return parts.Length >= 2 && parts[^2].Equals("ledger", Comparison) && parts[^1].EndsWith(".jsonl", Comparison);
     }
 
     /// "<lead>: <up to 5 paths>[ and N more]" so the person can see what blocks.
