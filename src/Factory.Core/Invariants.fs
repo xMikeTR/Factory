@@ -22,7 +22,7 @@ module Invariants =
     // A log call is `logger`/`_logger`/`log`/`_log` (any case of the first letter) with a level method. The first argument, after an optional
     // level or exception, is the message: it is "string-built" when it is an interpolated string with a hole, a literal followed by `+`,
     // a name followed by `+ "..."`, or string.Format. Message templates (`"x {Id}", id`) never match, so a correct call is never flagged.
-    let private dotnetReceiver = """\b(?:_?[Ll]ogger|_?[Ll]og)\s*\.\s*(?:Log(?:Trace|Debug|Information|Warning|Error|Critical)?|Trace|Debug|Info|Information|Warn|Warning|Error|Fatal|Verbose)\s*(?:\(\s*|\s+)(?:LogLevel\.\w+\s*,\s*)?(?:(?:\d+|(?:new\s+)?EventId\s*\([^()]*\)|\w*EventId\w*)\s*,\s*)?(?:(?:\w*[Ee]xception|ex|exc|err|e)\s*,\s*)?"""
+    let private dotnetReceiver = """\b(?:_?[Ll]ogger|_?[Ll]og)\s*\.\s*(?:Log(?:Trace|Debug|Information|Warning|Error|Critical)?|Trace|Debug|Info|Information|Warn|Warning|Error|Fatal|Verbose)\s*(?:\(\s*|\s+)(?:LogLevel\.\w+\s*,\s*)?(?:(?:\d+|(?:new\s+)?EventId\s*\([^()]*\)|\w*EventId\w*)\s*,\s*)?(?:(?:\w*[Ee]xception|\w*Ex|ex|exc|e)\s*,\s*)?"""
     let private dotnetBuilt = """(?:(?:\$@?|@\$)"(?:[^"{]|\{\{)*\{(?!\{)|"(?:[^"\\]|\\.)*"\s*\+|[A-Za-z_][\w.]*\s*\+\s*"|[Ss]tring\.Format\s*\()"""
     let private csharp = Regex(dotnetReceiver + dotnetBuilt, opts)
     let private fsharp = Regex(dotnetReceiver + """(?:sprintf\b|""" + dotnetBuilt.Substring 3, opts)
@@ -50,6 +50,8 @@ module Invariants =
         let mutable j = i - 1
         while j >= 0 && line.[j] = ' ' do j <- j - 1
         if j < 0 then true
+        // `count! / d`: a `!` straight after a name or a closing bracket is TypeScript's non-null assertion, so the `/` is a division.
+        elif line.[j] = '!' && j > 0 && (System.Char.IsLetterOrDigit line.[j - 1] || "_)]".IndexOf line.[j - 1] >= 0) then false
         elif "(,=:[!&|?{};".IndexOf line.[j] >= 0 then true
         else
             let mutable k = j

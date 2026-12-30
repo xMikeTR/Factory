@@ -74,6 +74,9 @@ let tests: (string * (unit -> unit)) list =
           equal [] (lines "src/Api/a.cs" "logger.LogError(ex, ErrorText, $\"customer {id}\");") "ex, template name, args"
           equal [] (lines "src/Api/a.cs" "logger.LogError(ErrorText, $\"customer {id}\");") "template name only"
           equal [ 1 ] (lines "src/Api/a.cs" "logger.LogError(LogLevel.Error, 42, ex, $\"customer {id}\");") "level, event id, exception, message"
+          equal [ 1 ] (lines "src/Api/a.cs" "logger.LogError(caughtEx, $\"Failed {id}\");") "an Ex-suffixed exception name"
+          equal [] (lines "src/Api/a.cs" "logger.LogError(err, $\"customer {id}\");") "err may be a template, not an exception"
+          equal [] (lines "web/a.ts" "const ratio = count! / divisor; // console.log('x' + id);") "postfix ! then division: the comment stays a comment"
       "invariants: quotes inside interpolation holes and regex literals do not hide a later call", fun () ->
           equal [ 1 ] (lines "src/Api/a.cs" "var url = $\"{item ?? \"http://example\"}\"; logger.LogInformation(\"x \" + id);") "cs hole with nested quotes"
           equal [ 1 ] (lines "src/Api/a.cs" "logger.LogInformation($\"a {(x ? \"y\" : \"z\")} {id}\");") "a call whose message has nested quotes in a hole"
