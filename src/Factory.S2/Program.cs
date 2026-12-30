@@ -510,12 +510,13 @@ try
             var designc = opts.GetValueOrDefault("designc") ?? Environment.GetEnvironmentVariable("FACTORY_DESIGNC_DIR")
                 ?? throw new ArgumentException("--designc <designc app dir> (or FACTORY_DESIGNC_DIR) is required");
             var git = new Factory.S2.Git.GitWorkspace(repo, Path.Combine(repo, ".factory"));
-            if ((await git.ChangedPathsAsync(repo, CancellationToken.None)).Count > 0)
+            var registry = Path.GetFullPath(Required(opts, "registry"));
+            var dirty = await Factory.S2.Git.CommitGuard.BlockingPathsAsync(git, repo, registry, CancellationToken.None);
+            if (dirty.Count > 0)
             {
-                Console.Error.WriteLine("the repo has uncommitted changes: parity is recorded against a commit, so commit first");
+                Console.Error.WriteLine(Factory.S2.Git.CommitGuard.Describe("the repo has uncommitted changes", dirty) + ": parity is recorded against a commit, so commit first");
                 return 2;
             }
-            var registry = Path.GetFullPath(Required(opts, "registry"));
             var check = new Factory.Harness.Registry.ParityCheck(registry, await git.HeadAsync(repo, CancellationToken.None),
                 Required(opts, "item"), opts.GetValueOrDefault("base-url"), opts.GetValueOrDefault("adapter"));
             var (recorded, output) = await Factory.Harness.Registry.ParityRecorder.RecordAsync(designc, check, CancellationToken.None);

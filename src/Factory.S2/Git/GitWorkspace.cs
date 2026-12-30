@@ -237,9 +237,12 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
     private static readonly string[] Work = [".", .. BuildCaches.Select(d => $":(exclude,glob)**/{d}/**")];
 
     /// Paths changed in the worktree since its last commit, tracked and untracked, build output left out.
-    public async Task<List<string>> ChangedPathsAsync(string worktree, CancellationToken ct)
+    /// With `noRenames`, a move is reported as a deletion and an addition, so both ends are seen.
+    public async Task<List<string>> ChangedPathsAsync(string worktree, CancellationToken ct, bool noRenames = false)
     {
-        var r = await GitAsync(worktree, ct, "status", "--porcelain=v1", "-uall", "-z");
+        var r = await GitAsync(worktree, ct, noRenames
+            ? ["status", "--porcelain=v1", "-uall", "-z", "--no-renames"]
+            : ["status", "--porcelain=v1", "-uall", "-z"]);
         // -z: entries separated by NUL; a rename entry is followed by its source path as its own entry.
         var entries = r.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var paths = new List<string>();
@@ -252,6 +255,23 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
         }
         return paths;
     }
+
+    /// The worktree's top-level folder: git status paths are relative to it, whichever subfolder git runs in.
+    public async Task<string> TopLevelAsync(string dir, CancellationToken ct) =>
+        Path.GetFullPath(Line((await GitAsync(dir, ct, "rev-parse", "--show-toplevel")).Output));
+
+    /// A folder as git sees it (symlinks resolved): its top level and its path below it, or null when it is not in a git worktree.
+    public static async Task<(string Top, string Prefix)?> RealFolderAsync(string dir, CancellationToken ct)
+    {
+        if (!Directory.Exists(dir)) return null;
+        var r = await RawGitAsync(dir, ct, check: false, "rev-parse", "--show-toplevel", "--show-prefix");
+        if (!r.Succeeded) return null;
+        var lines = r.Output.Split('\n');
+        return lines.Length < 2 ? null : (Path.GetFullPath(lines[0].TrimEnd('\r')), lines[1].TrimEnd('\r'));
+    }
+
+    /// Only git's line terminator goes: a folder name may end in a space.
+    private static string Line(string output) => output.Split('\n')[0].TrimEnd('\r');
 
     /// Every file git knows in the worktree (tracked, plus untracked that are not ignored).
     public async Task<List<string>> RepoFilesAsync(string worktree, CancellationToken ct)
