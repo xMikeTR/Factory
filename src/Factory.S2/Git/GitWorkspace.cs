@@ -258,7 +258,20 @@ public sealed class GitWorkspace(string repoPath, string stateDir, string? repoN
 
     /// The worktree's top-level folder: git status paths are relative to it, whichever subfolder git runs in.
     public async Task<string> TopLevelAsync(string dir, CancellationToken ct) =>
-        Path.GetFullPath((await GitAsync(dir, ct, "rev-parse", "--show-toplevel")).Output.Trim());
+        Path.GetFullPath(Line((await GitAsync(dir, ct, "rev-parse", "--show-toplevel")).Output));
+
+    /// A folder as git sees it (symlinks resolved): its top level and its path below it, or null when it is not in a git worktree.
+    public static async Task<(string Top, string Prefix)?> RealFolderAsync(string dir, CancellationToken ct)
+    {
+        if (!Directory.Exists(dir)) return null;
+        var r = await RawGitAsync(dir, ct, check: false, "rev-parse", "--show-toplevel", "--show-prefix");
+        if (!r.Succeeded) return null;
+        var lines = r.Output.Split('\n');
+        return lines.Length < 2 ? null : (Path.GetFullPath(lines[0].TrimEnd('\r')), lines[1].TrimEnd('\r'));
+    }
+
+    /// Only git's line terminator goes: a folder name may end in a space.
+    private static string Line(string output) => output.Split('\n')[0].TrimEnd('\r');
 
     /// Every file git knows in the worktree (tracked, plus untracked that are not ignored).
     public async Task<List<string>> RepoFilesAsync(string worktree, CancellationToken ct)

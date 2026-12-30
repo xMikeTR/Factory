@@ -8,8 +8,14 @@ public static class CommitGuard
     /// Changed paths that should block: everything git reports except files under `<registry>/ledger/` when the registry is the repo or inside it.
     /// Git reports paths from the worktree's top level, so the ledger prefix is worked out from there, not from `repo`, which may be a
     /// subfolder. Renames are off: a file moved into the ledger shows its deleted source too, and that source still blocks.
-    public static async Task<List<string>> BlockingPathsAsync(GitWorkspace git, string repo, string? registry, CancellationToken ct) =>
-        Filter(await git.ChangedPathsAsync(repo, ct, noRenames: true), await git.TopLevelAsync(repo, ct), registry);
+    /// A registry reached through a symlink is resolved the way git sees it, so its ledger is still recognised.
+    public static async Task<List<string>> BlockingPathsAsync(GitWorkspace git, string repo, string? registry, CancellationToken ct)
+    {
+        var top = await git.TopLevelAsync(repo, ct);
+        if (registry is not null && await GitWorkspace.RealFolderAsync(registry, ct) is { } real)
+            registry = Path.Combine(real.Top, real.Prefix);
+        return Filter(await git.ChangedPathsAsync(repo, ct, noRenames: true), top, registry);
+    }
 
     /// Pure filter. `changed` are paths exactly as git prints them (relative to `root`, `/` separators); they are compared as given,
     /// since a `\` in a git path is part of a file name on Unix. Only the prefix, built from file-system paths, is normalised.
@@ -22,9 +28,13 @@ public static class CommitGuard
     /// "<lead>: <up to 5 paths>[ and N more]" so the person can see what blocks.
     public static string Describe(string lead, IReadOnlyList<string> paths)
     {
-        var shown = string.Join(", ", paths.Take(5));
+        var shown = string.Join(", ", paths.Take(5).Select(Printable));
         return paths.Count > 5 ? $"{lead} ({shown} and {paths.Count - 5} more)" : $"{lead} ({shown})";
     }
+
+    /// Control characters in a file name are shown escaped, so one name cannot split or hide the message.
+    private static string Printable(string p) =>
+        p.Any(char.IsControl) ? string.Concat(p.Select(c => char.IsControl(c) ? $"\\x{(int)c:x2}" : c.ToString())) : p;
 
     private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 

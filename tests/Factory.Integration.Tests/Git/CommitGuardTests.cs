@@ -115,4 +115,22 @@ public sealed class CommitGuardTests : IDisposable
         Assert.DoesNotContain("f6.cs", m);
         Assert.Contains("2 more", m);
     }
+
+    [Fact]
+    public async Task A_registry_reached_through_a_symlink_still_ignores_its_ledger()
+    {
+        if (OperatingSystem.IsWindows()) return; // symlinks need extra rights there
+        var repo = NewRepo("reg");
+        var link = Path.Combine(_root, "reg-link");
+        Directory.CreateSymbolicLink(link, Path.Combine(repo, "reg"));
+        File.AppendAllText(Path.Combine(repo, "reg", "ledger", "checks.jsonl"), "{\"a\":1}\n");
+        Assert.Empty(await BlockedAsync(repo, link));
+    }
+
+    [Fact]
+    public void Control_characters_in_a_path_are_shown_escaped()
+    {
+        var text = CommitGuard.Describe("commit first", ["a\nb.cs", "c\u001b[2Jd.cs"]);
+        Assert.Equal("commit first (a\\x0ab.cs, c\\x1b[2Jd.cs)", text);
+    }
 }
