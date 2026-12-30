@@ -87,7 +87,7 @@ Langfuse's `langfuse.trace.tags=[designc]` and `langfuse.session.id=<run id>`. E
 
 **Export failures.** If the OTLP exporter reports an error (collector down, wrong keys), one warning line per run says so and points to `factory-s2 doctor`.
 
-**doctor.** With tracing off, `doctor` prints one note saying how to turn it on (exit code unchanged). With tracing configured it tests the connection with a 4 second limit: for Langfuse one authenticated read-only request (`GET /api/public/projects`, which needs project keys), for another OTLP endpoint a TCP connection to its host and port. It reports ok, wrong keys or unreachable, each with its fix, and names the missing variables when only some `LANGFUSE_*` settings are set.
+**doctor.** With tracing off, `doctor` prints one note saying how to turn it on (exit code unchanged). With tracing configured it tests the connection with a 4 second limit: for Langfuse one authenticated read-only request (`GET /api/public/projects`, which needs project keys), for another OTLP endpoint a TCP connection to its host and port. It reports ok or wrong keys, each with its fix, and an endpoint that is not answering as a note (exit code unchanged; a self-hosted Langfuse stops with its podman machine), and names the missing variables when only some `LANGFUSE_*` settings are set.
 
 Prompts and replies stay off spans unless `FACTORY_OTEL_CAPTURE_CONTENT=1`.
 Opt-in check against langfuse-local (v4; read back through `/api/public/v2/observations`):

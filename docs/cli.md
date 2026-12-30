@@ -86,7 +86,7 @@ factory-s2 doctor
 
 Exit codes: 0 all fine, 1 problems found.
 
-Never makes a model call. When the newest frozen handover lists acceptance specs, it also checks that they can start in the repo (the spec files are beside the handover, and the runner, its config and the packages the specs import are declared on the base branch) and names each thing missing with its install command; it installs nothing. With tracing off it prints one note on how to turn it on. With Langfuse or another OTLP endpoint configured it tests the connection (a short, read-only request; no trace is sent) and reports ok, wrong keys or unreachable with the fix. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
+Never makes a model call. When the newest frozen handover lists acceptance specs, it also checks that they can start in the repo (the spec files are beside the handover, and the runner, its config and the packages the specs import are declared on the base branch) and names each thing missing with its install command; it installs nothing. With tracing off it prints one note on how to turn it on. With Langfuse or another OTLP endpoint configured it tests the connection (a short, read-only request; no trace is sent) and reports ok or wrong keys with the fix; an endpoint that is not answering is a note (exit code unchanged), since runs never wait on tracing. Tracing is off unless configured, see [configuration.md](configuration.md#traces).
 
 ### `kit`
 

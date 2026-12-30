@@ -195,8 +195,9 @@ public static class Doctor
                         "check LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are the pair of one project, and from the same Langfuse region or server as LANGFUSE_HOST");
                     break;
                 case LangfuseTarget.ProbeResult.Unreachable:
-                    Problem($"Langfuse at {langfuse.Host} is unreachable ({detail}), so traces will not arrive",
-                        "check LANGFUSE_HOST (factory-s2 config set LANGFUSE_HOST <url>), your network or proxy, and that a self-hosted Langfuse is running");
+                    // tracing is optional and a run never waits on it: a Langfuse that is simply not up (stopped with its podman machine, say) is a note, not a problem
+                    Note($"Langfuse at {langfuse.Host} is not answering ({detail}), so this run's traces will not arrive; runs are not affected. " +
+                        "If you host it yourself, start it again (a podman machine restart stops it); otherwise check LANGFUSE_HOST (factory config set LANGFUSE_HOST <url>) and your network or proxy");
                     break;
                 default:
                     Problem($"Langfuse at {langfuse.Host} answered {detail} to a read-only check",
@@ -208,8 +209,8 @@ public static class Doctor
         {
             var (reachable, detail) = await LangfuseTarget.ReachAsync(otlp, probeTimeout, ct);
             if (reachable) Ok($"trace endpoint {detail} accepts connections (OTEL_EXPORTER_OTLP_ENDPOINT; keys and headers are not checked)");
-            else Problem($"trace endpoint {otlp} is unreachable ({detail}), so traces will not arrive",
-                "check OTEL_EXPORTER_OTLP_ENDPOINT is an http(s) URL of a running collector (factory-s2 config set OTEL_EXPORTER_OTLP_ENDPOINT <url>), or unset it to turn tracing off");
+            else Note($"trace endpoint {otlp} is not answering ({detail}), so this run's traces will not arrive; runs are not affected. " +
+                "Start the collector, or check OTEL_EXPORTER_OTLP_ENDPOINT (factory config set OTEL_EXPORTER_OTLP_ENDPOINT <url>), or unset it to turn tracing off");
         }
         else Note("tracing is off (optional). To turn it on: factory-s2 setup --section langfuse, then set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in your shell; or set OTEL_EXPORTER_OTLP_ENDPOINT for another collector");
 

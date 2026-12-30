@@ -29,6 +29,10 @@ target="$bin_dir/factory-s2"
 printf '#!/usr/bin/env bash\nexec dotnet run --project %q -- "$@"\n' "$project" > "$target"
 chmod +x "$target"
 echo "installed $target -> $project"
+# the short name: `factory` does the same as `factory-s2`
+short="$bin_dir/factory"
+cp "$target" "$short" && chmod +x "$short"
+echo "installed $short (same command, shorter name)"
 
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
@@ -38,4 +42,4 @@ case ":$PATH:" in
 esac
 
 echo
-echo "Next: factory-s2 setup"
+echo "Next: factory setup"
