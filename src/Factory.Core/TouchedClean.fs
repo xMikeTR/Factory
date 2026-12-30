@@ -68,6 +68,11 @@ module TouchedClean =
         let noun, pronoun = if count = 1 then "violation", "it" else "violations", "them"
         $"file {file} has {count} existing {noun} of {rule}; this task must clear {pronoun}"
 
+    /// The same line in report mode: nothing is blocked there, so the debt is advice, never a requirement.
+    let advisoryLine (file: string, rule: string, count: int) =
+        let noun = if count = 1 then "violation" else "violations"
+        $"advisory: file {file} has {count} existing {noun} of {rule} (not required in report mode)"
+
     /// The stop for a file with too much debt for the task: a cleanup change goes first.
     let splitText (files: (string * int) list) =
         let list = files |> List.map (fun (f, n) -> $"{f} ({n})") |> String.concat ", "

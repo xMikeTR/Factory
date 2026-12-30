@@ -23,13 +23,13 @@ module Invariants =
     // level or exception, is the message: it is "string-built" when it is an interpolated string with a hole, a literal followed by `+`,
     // a name followed by `+ "..."`, or string.Format. Message templates (`"x {Id}", id`) never match, so a correct call is never flagged.
     let private dotnetReceiver = """\b(?:_?[Ll]ogger|_?[Ll]og)\s*\.\s*(?:Log(?:Trace|Debug|Information|Warning|Error|Critical)?|Trace|Debug|Info|Information|Warn|Warning|Error|Fatal|Verbose)\s*(?:\(\s*|\s+)(?:LogLevel\.\w+\s*,\s*)?(?:(?:\d+|(?:new\s+)?EventId\s*\([^()]*\)|\w*EventId\w*)\s*,\s*)?(?:(?:\w*[Ee]xception|\w*Ex|ex|exc|e)\s*,\s*)?"""
-    let private dotnetBuilt = """(?:(?:\$@?|@\$)"(?:[^"{]|\{\{)*\{(?!\{)|"(?:[^"\\]|\\.)*"\s*\+|[A-Za-z_][\w.]*\s*\+\s*"|[Ss]tring\.Format\s*\()"""
+    let private dotnetBuilt = """(?:(?:\$@?|@\$)"(?:[^"{]|\{\{)*\{(?!\{)|@?"(?:[^"\\]|\\.)*"\s*\+|(?:\$@?|@\$)"(?:[^"]|"")*"\s*\+|[A-Za-z_][\w.]*\s*\+\s*"|[Ss]tring\.Format\s*\()"""
     let private csharp = Regex(dotnetReceiver + dotnetBuilt, opts)
     let private fsharp = Regex(dotnetReceiver + """(?:sprintf\b|""" + dotnetBuilt.Substring 3, opts)
 
     // console / logger / log with a level method; a template literal with `${`, a quoted literal followed by `+`, or a name followed by `+ "..."`.
     let private ts =
-        Regex("""\b(?:console|_?logger|_?log)\s*\.\s*(?:log|debug|info|warn|error|trace|fatal)\s*\(\s*(?:`(?:[^`\\\n]|\\.)*\$\{|"(?:[^"\\]|\\.)*"\s*\+|'(?:[^'\\]|\\.)*'\s*\+|[A-Za-z_$][\w.$]*\s*\+\s*["'`])""", opts)
+        Regex("""\b(?:console|_?logger|_?log)\s*\.\s*(?:log|debug|info|warn|error|trace|fatal)\s*\(\s*(?:`(?:[^`\\\n]|\\.)*\$\{|"(?:[^"\\]|\\.)*"\s*\+|'(?:[^'\\]|\\.)*'\s*\+|`(?:[^`\\\n]|\\.)*`\s*\+|[A-Za-z_$][\w.$]*\s*\+\s*["'`])""", opts)
 
     let private tsExtensions = set [ ".ts"; ".tsx"; ".mts"; ".cts"; ".js"; ".jsx"; ".mjs"; ".cjs" ]
 
@@ -42,8 +42,6 @@ module Invariants =
 
     /// Is there a rule for this file's language?
     let supports (file: string) = (patternFor file).IsSome
-
-    let private isComment (trimmed: string) = trimmed.StartsWith "//" || trimmed.StartsWith "/*" || trimmed.StartsWith "*"
 
     // Does a `/` at `i` start a regex literal (not a division)? Yes after an operator or opening punctuation, at the start of the line, or after return/typeof.
     let private regexMayStart (line: string) (i: int) : bool =
@@ -59,16 +57,23 @@ module Invariants =
             let word = line.Substring(k + 1, j - k)
             word = "return" || word = "typeof"
 
-    /// A simple line-level lexer: the line without its trailing `//` comment (and any single-line F# `(* *)` comment, blanked), and for each
-    /// character whether it sits inside a string literal. A call named inside a string or a comment is not a call.
-    let private lex (ext: string) (line: string) : string * bool[] =
+    /// What a line leaves open for the next: inside a block comment (`/* */`, F# `(* *)`), or inside a string that may span lines
+    /// (C# verbatim, a JS template literal, an F# string): (in comment, quote, verbatim, interpolated).
+    type private Carry = bool * char * bool * bool
+
+    /// A simple lexer: the line without its trailing `//` comment (block comments, on one line or opened on an earlier one, blanked), and for each
+    /// character whether it sits inside a string literal. A call named inside a string or a comment is not a call. Takes what the previous
+    /// line left open and returns what this one leaves open.
+    let private lex (ext: string) ((inComment0, quote0, verbatim0, interp0): Carry) (line: string) : string * bool[] * Carry =
         let fs = ext = ".fs" || ext = ".fsx"
         let ts = tsExtensions.Contains ext
         let buf = line.ToCharArray()
         let inStr = Array.zeroCreate<bool> line.Length
-        let mutable quote = '\000'
-        let mutable verbatim = false
-        let mutable interp = false
+        let mutable quote = quote0
+        let mutable verbatim = verbatim0
+        let mutable interp = interp0
+        let mutable inComment = inComment0
+        let closer = if fs then "*)" else "*/"
         // an interpolation hole suspends the string around it: (quote, verbatim, interp, brace depth of the code before the hole)
         let mutable holes: (char * bool * bool * int) list = []
         let mutable depth = 0
@@ -77,7 +82,16 @@ module Invariants =
         while i < cut do
             let c = line.[i]
             let next = if i + 1 < line.Length then line.[i + 1] else '\000'
-            if quote <> '\000' then
+            if inComment then
+                match line.IndexOf(closer, i, System.StringComparison.Ordinal) with
+                | -1 ->
+                    for k in i .. line.Length - 1 do buf.[k] <- ' '
+                    cut <- i
+                | j ->
+                    for k in i .. j + 1 do buf.[k] <- ' '
+                    inComment <- false
+                    i <- j + 2
+            elif quote <> '\000' then
                 inStr.[i] <- true
                 if c = '\\' && not verbatim && i + 1 < line.Length then
                     inStr.[i + 1] <- true
@@ -97,6 +111,15 @@ module Invariants =
                     if c = quote then quote <- '\000'
                     i <- i + 1
             elif c = '/' && next = '/' then cut <- i
+            elif not fs && c = '/' && next = '*' then
+                match line.IndexOf("*/", i + 2, System.StringComparison.Ordinal) with
+                | -1 ->
+                    inComment <- true
+                    for k in i .. line.Length - 1 do buf.[k] <- ' '
+                    cut <- i
+                | j ->
+                    for k in i .. j + 1 do buf.[k] <- ' '
+                    i <- j + 2
             elif ts && c = '/' && regexMayStart line i then
                 // a regex literal: its quotes are not strings. Skip to the closing unescaped `/`, outside a [...] class.
                 let mutable j = i + 1
@@ -126,7 +149,10 @@ module Invariants =
                 i <- i + 1
             elif fs && c = '(' && next = '*' && not (i + 2 < line.Length && line.[i + 2] = ')') then
                 match line.IndexOf("*)", i + 2, System.StringComparison.Ordinal) with
-                | -1 -> cut <- i
+                | -1 ->
+                    inComment <- true
+                    for k in i .. line.Length - 1 do buf.[k] <- ' '
+                    cut <- i
                 | j ->
                     for k in i .. j + 1 do buf.[k] <- ' '
                     i <- j + 2
@@ -138,22 +164,20 @@ module Invariants =
                 i <- i + 1
             elif fs && c = '\'' && i + 2 < line.Length && line.[i + 2] = '\'' then i <- i + 3 // a char literal such as '"'
             else i <- i + 1
-        System.String(buf, 0, cut).TrimEnd(), inStr
+        // a string left open by the line's end carries over only when its language lets it span lines, and not from inside an interpolation hole
+        let spans = holes.IsEmpty && quote <> '\000' && (verbatim || quote = '`' || (fs && quote = '"'))
+        System.String(buf, 0, cut).TrimEnd(), inStr, (inComment, (if spans then quote else '\000'), spans && verbatim, spans && interp)
 
     /// The lines of `text` (file name picks the language) that break the rule: (1-based line, trimmed text). Comments and other languages find nothing.
     let scan (rule: InvariantRule) (file: string) (text: string) : (int * string) list =
         match rule, patternFor file with
         | StructuredLogging, Some re ->
             let ext = Path.GetExtension(file).ToLowerInvariant()
-            text.Split('\n')
-            |> Array.mapi (fun i l -> i + 1, l.Trim())
-            |> Array.choose (fun (n, l) ->
-                if l = "" || isComment l then None
-                else
-                    let code, inStr = lex ext l
-                    if re.Matches(code) |> Seq.exists (fun m -> m.Index < inStr.Length && not inStr.[m.Index]) then Some(n, Regex.Replace(code, @"\s+", " "))
-                    else None)
-            |> List.ofArray
+            let mutable carry: Carry = (false, '\000', false, false)
+            [ for n, l in text.Split('\n') |> Array.mapi (fun i l -> i + 1, l.Trim()) do
+                let code, inStr, next = lex ext carry l
+                carry <- next
+                if l <> "" && re.Matches(code) |> Seq.exists (fun m -> m.Index < inStr.Length && not inStr.[m.Index]) then yield n, Regex.Replace(code, @"\s+", " ") ]
         | StructuredLogging, None -> []
 
     /// Does the invariant cover this file? Empty scope covers all code; otherwise the file must belong to one of the named elements.

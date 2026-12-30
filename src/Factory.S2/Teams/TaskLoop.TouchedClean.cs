@@ -55,7 +55,8 @@ internal sealed partial class TaskLoop
         var all = Core.ToList(found);
         _plannedDebt = [.. TouchedClean.perFile(all).Select(t => (t.Item1, t.Item2, t.Item3))];
         _tooBig = [.. TouchedClean.tooBig(all).Select(t => (t.Item1, t.Item2))];
-        _legacyDebt = _plannedDebt.Count == 0 ? null : [.. _plannedDebt.Select(d => TouchedClean.briefLine(d.File, d.Rule, d.Count))];
+        var advisory = (policy.AllowList?.ModeFor(Repo) ?? policy.Mode) == QualityMode.Report; // report mode blocks nothing: do not say the task must clear it
+        _legacyDebt = _plannedDebt.Count == 0 ? null : [.. _plannedDebt.Select(d => advisory ? TouchedClean.advisoryLine(d.File, d.Rule, d.Count) : TouchedClean.briefLine(d.File, d.Rule, d.Count))];
     }
 
     private IReadOnlyList<(string File, int Count)> _tooBig = [];

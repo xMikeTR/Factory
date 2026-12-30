@@ -121,6 +121,18 @@ public class GitWorkspaceTests
         Assert.Equal(["src/Fares.Data/Booking.cs", "tests/Fares.Data.Tests/new_test.sh"], paths.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task TaskPaths_keeps_a_committed_non_ascii_name_unquoted()
+    {
+        using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(3, 2));
+        var git = h.Services.Git;
+        var wt = await git.EnsureTeamAsync(TeamHarness.RunId, "team-x", CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(wt, "src/Fares.Data/Caf\u00e9.cs"), "class Cafe { }\n");
+        await git.CommitPathsAsync(wt, ["src/Fares.Data/Caf\u00e9.cs"], "cafe", CancellationToken.None);
+
+        Assert.Equal(["src/Fares.Data/Caf\u00e9.cs"], await git.TaskPathsAsync(wt, TeamHarness.RunId, CancellationToken.None));
+    }
+
     /// live run 20261015-161547: the tests commit held obj/ (the new repo had no .gitignore), every
     /// `dotnet test` then changed those tracked files, scope enforcement reverted them and done never counted.
     /// Build output (bin, obj, node_modules) is never a changed path, never committed and never work.

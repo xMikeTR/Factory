@@ -57,6 +57,20 @@ let tests: (string * (unit -> unit)) list =
           equal [ 1 ] (lines "web/a.ts" "log.info('a' + b); // x\nlog.info('x'); // log.info('a' + b)" ) "ts"
           equal [ 2 ] (lines "src/a.fs" "log.Info \"x\" (* logger.Info(sprintf \"a %d\" b) *)\nlog.Info (sprintf \"a %d\" b) (* c *)") "fs block comment"
           equal [] (lines "src/a.fs" "log.Info \"x\" // logger.Info(sprintf \"a %d\" b)") "fs line comment"
+      "invariants: block comments (one line or many, C# TS and F#) are not code", fun () ->
+          let cs = String.concat "\n" [ "Save(); /* logger.LogInformation(\"Order \" + id); */"; "/* start"; "logger.LogInformation($\"Shipped {id}\");"; "end */ logger.Info(\"a\" + b);"; "logger.Info(\"c\" + d);" ]
+          equal [ 4; 5 ] (lines "src/a.cs" cs) "cs: only code outside the comments"
+          equal [ 4 ] (lines "web/a.ts" "/*\n log.info('a' + b);\n*/\nlog.info('c' + d);\n") "ts multi-line"
+          equal [ 4 ] (lines "src/a.fs" "(* a\nlog.Info (sprintf \"a %d\" b)\n*)\nlog.Info (sprintf \"c %d\" d)") "fs multi-line"
+      "invariants: a log call inside a multi-line string is not a call", fun () ->
+          let cs = String.concat "\n" [ "var s = @\"line one"; "logger.Info(\"\"a\"\" + b);"; "end\"; logger.Info(\"c\" + d);" ]
+          equal [ 3 ] (lines "src/a.cs" cs) "cs verbatim"
+          equal [ 3 ] (lines "web/a.ts" "const s = `x\nlog.info('a' + b)\n`; log.info('c' + d);") "ts template literal"
+      "invariants: verbatim, interpolated and template-literal constants joined with plus are string-built", fun () ->
+          equal [ 1; 2; 3 ] (lines "src/a.cs" "logger.LogInformation(@\"Order \" + id);\nlogger.LogInformation($\"Order \" + id);\nlogger.LogInformation($@\"Order \" + id);") "cs"
+          equal [ 1 ] (lines "web/a.ts" "console.log(`Order ` + id);") "ts"
+          equal [] (lines "src/a.cs" "logger.LogInformation(@\"Order shipped\");\nlogger.LogInformation($\"Order shipped\");") "cs constants"
+          equal [] (lines "web/a.ts" "console.log(`Order shipped`);") "ts constant"
       "invariants: an event id before the message does not hide a string-built call", fun () ->
           let src =
               String.concat "\n"
