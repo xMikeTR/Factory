@@ -94,6 +94,10 @@ public static class CliHelp
             "factory-s2 kit status --app . --json", "0 ok, 1 add refused (a file differs and no --update, or a link under the preview folder), 2 usage error (or status found a link)"),
 
         // ---- Debug
+        C("self-ratchet", "Debug", "Factory's own size and CRAP ratchet on its own src/: a file over 1000 lines may not grow, a function over CRAP 30 may not get worse, a new one may not start over. No model, no container. scripts/self-ratchet.sh runs the coverage and calls it.",
+            "factory-s2 self-ratchet [--repo <dir>] [--baseline <file>] [--coverage <dir>] [--update [--allow-raise]]",
+            ["--baseline <file>   the committed baseline (default quality/self-ratchet-baseline.json)", "--coverage <dir>   Cobertura reports to join (without them every function is uncovered: existing ones are skipped, new ones judged at 0%)", "--update   lower the baseline to the current numbers; refuses when one is higher", "--allow-raise   with --update: write the baseline as it is now (first run, or an agreed raise)"],
+            "factory-s2 self-ratchet --coverage .factory/self-ratchet/coverage", "0, 1 a file or function grew, 2 cannot run"),
         C("arch", "Debug", "Judge the working tree against the design's allowed edges (project references, TS imports) with the run's own rules. No run, no model, no container.",
             "factory-s2 arch check [--handover <dir | handover.json>] [--repo [<alias>=]<dir>] [--baseline <file>] [--base <branch>] [--since <ref>] [--json]",
             ["--handover <path>   the frozen handover (default: the newest in <registry>/handovers)", "--repo <dir>   the code repo (default .); `--repo Ui=<dir>` judges only the elements of repo Ui",

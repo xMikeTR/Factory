@@ -423,6 +423,27 @@ factory-s2 arch check --handover ../registry/handovers/fares-v3 || exit 1
 
 Model-owned taste rules (`invariants.json` in the handover, from designc) are judged by the same command. The only rule on the menu is `structured-logging`: a log call whose message is built from a string (an interpolated string with a value, a `+` concatenation, `string.Format`, F# `sprintf`, a JS template literal with `${}`) is a finding; a constant message with the values as arguments is not. Each finding prints as `[INV <id>] file:line (hard|soft)` with Why, Fix and Model lines. Hard findings that are new fail the check; soft ones are advisory (`N advisory` in the summary); findings already on the base branch are debt (`debt: INV <id> file:line`). `--baseline` may also carry `invariants.debt` (`[{invariant, file, text}]`), so a saved `--json` output round-trips. In a run, the same judge runs at the verify gate (stage `invariants`, same off/report/block mode as `quality.allowList`) and in `check_quality`.
 
+### `self-ratchet`
+
+Factory's own size and CRAP ratchet on its own `src/`: a file over 1000 lines may not grow, a function over CRAP 30 may not get worse, a new one may not start over. No model, no container. `scripts/self-ratchet.sh` collects coverage and calls it (`--update` there lowers the baseline).
+
+```
+factory-s2 self-ratchet [--repo <dir>] [--baseline <file>] [--coverage <dir>] [--update [--allow-raise]]
+```
+
+- `--baseline <file>`: the committed baseline (default `quality/self-ratchet-baseline.json`)
+- `--coverage <dir>`: Cobertura reports to join (without them every function is uncovered: existing ones are skipped, new ones judged at 0%)
+- `--update`: lower the baseline to the current numbers; refuses when one is higher
+- `--allow-raise`: with `--update`, write the baseline as it is now (first run, or an agreed raise)
+
+Example:
+
+```bash
+factory-s2 self-ratchet --coverage .factory/self-ratchet/coverage
+```
+
+Exit codes: 0 pass, 1 a file or function grew, 2 cannot run.
+
 ### `explain`
 
 Why a run ended the way it did, and what to do next. Read-only.
