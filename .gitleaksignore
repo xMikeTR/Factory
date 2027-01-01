@@ -1,0 +1,5 @@
+# Invented test credentials (tok-invented-*, sk-canary-*), not real secrets.
+08991bde7f441b8bead37730a37ccc22e6c71dbf:tests/Factory.Integration.Tests/Sandbox/RestoreGateFeedTests.cs:generic-api-key:14
+08991bde7f441b8bead37730a37ccc22e6c71dbf:tests/Factory.Integration.Tests/Sandbox/PrivateNpmFeedDockerTests.cs:generic-api-key:17
+08991bde7f441b8bead37730a37ccc22e6c71dbf:tests/Factory.Integration.Tests/Sandbox/NpmFeedTests.cs:generic-api-key:13
+358ec2a966cce02f6fb596cf30cde49f000c931f:tests/Factory.Integration.Tests/Agents/GatewayOptionsTests.cs:generic-api-key:10
