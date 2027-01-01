@@ -9,6 +9,7 @@ let private size path n : SelfSize = { FilePath = path; LineCount = n }
 let private fns ms = SelfRatchet.functions ms
 let private empty : SelfBaseline = { FrozenFiles = []; Functions = [] }
 let private baselineOf ms : SelfBaseline = { FrozenFiles = []; Functions = fns ms }
+let private round2 (x: float) = System.Math.Round(x, 2)
 let private rules vs = vs |> List.map (fun (v: SelfViolation) -> v.Where, v.Rule)
 
 let tests: (string * (unit -> unit)) list =
@@ -57,11 +58,28 @@ let tests: (string * (unit -> unit)) list =
           let f = fns [ m "a.cs" "T.new" 1 12 (Some cov) ]
           let c = (List.head f).CrapValue.Value
           check (c > 30.0 && c < 30.005) "about 30.004"
-          // the per-function rule judges it exactly; the per-file count compares rounded values on both sides so it cannot flap
-          equal [ "a.cs", "crap" ] (rules (SelfRatchet.check empty [] f)) "new function at 30.004 fails"
-          // an unchanged function stored at 2 decimals does not flap
+          equal [ "a.cs", "crap"; "a.cs", "crap-count" ] (rules (SelfRatchet.check empty [] f)) "new function at 30.004 fails"
+          // stored rounded up (30.01), so an unchanged function never fails against it
           let stored = SelfRatchet.update empty [] f
-          equal [] (rules (SelfRatchet.check stored [] f)) "unchanged vs its rounded baseline"
+          equal (Some 30.01) (List.head stored.Functions).CrapValue "stored rounded up"
+          equal [] (rules (SelfRatchet.check stored [] f)) "unchanged vs its rounded-up baseline"
+      "self-ratchet crap: an exact 30 passes despite floating-point error", fun () ->
+          // complexity 18, 1/3 uncovered: 324 / 27 + 18 = 30 exactly, computed as 30.000000000000004
+          let f = fns [ m "a.cs" "T.edge" 1 18 (Some (2.0 / 3.0)) ]
+          equal [] (rules (SelfRatchet.check empty [] f)) "exactly 30 is not over"
+      "self-ratchet crap: a plain update cannot raise a stored value", fun () ->
+          // 34.125 now, stored 34.12 (rounded down by an older update): a rise, so it fails and a plain --update refuses it
+          let now = fns [ m "a.cs" "T.mid" 1 13 (Some 0.5) ]
+          let scored = (List.head now).CrapValue.Value
+          let b = { empty with Functions = [ { (List.head now) with CrapValue = Some(round2 (scored - 0.005)) } ] }
+          check (scored > (List.head b.Functions).CrapValue.Value) "now is above the stored value"
+          equal [ "a.cs", "crap" ] (rules (SelfRatchet.check b [] now)) "a rise, however small, fails"
+      "self-ratchet update: an agreed raise of a function without coverage is recorded", fun () ->
+          let b = baselineOf [ m "a.cs" "T.old" 1 6 None ] // stored worst case 42
+          let now = fns [ m "a.cs" "T.old" 1 50 None ]
+          equal [ "a.cs", "crap" ] (rules (SelfRatchet.check b [] now)) "cc 50 > 42 fails"
+          let next = SelfRatchet.update b [] now
+          equal [] (rules (SelfRatchet.check next [] now)) "after --update --allow-raise the same check passes"
       "self-ratchet crap: an existing over-30 function may not get worse", fun () ->
           let b = baselineOf [ m "a.cs" "T.old" 1 12 (Some 0.1) ] // 116.98
           equal [] (rules (SelfRatchet.check b [] (fns [ m "a.cs" "T.old" 1 12 (Some 0.1) ]))) "same"

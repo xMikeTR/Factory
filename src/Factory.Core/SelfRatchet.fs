@@ -22,17 +22,21 @@ module SelfRatchet =
 
     let private round2 (x: float) = System.Math.Round(x, 2)
 
+    /// Rounded up to 2 decimals for storage: a stored CRAP is never below the score it came from, so an unchanged function
+    /// cannot fail against it, an update cannot raise it, and any real rise fails (no tolerance band).
+    let private ceil2 (x: float) = System.Math.Ceiling(x * 100.0 - 1e-9) / 100.0
+
     /// CRAP with no coverage at all: the worst a function of this complexity can score.
     let private crapAtZero (cc: int) = float cc * float cc + float cc
 
     /// A function with a complexity below this can never pass the limit, even uncovered: it is not tracked.
     let private atRisk (f: SelfFn) = crapAtZero f.Cc > crapLimit
 
-    /// A stored baseline has 2 decimals: "now" counts as grown only when it is more than this above the baseline.
-    let private tolerance = 0.005
+    /// Floating-point error only: an exact 30 computes as 30.000000000000004 and must pass.
+    let private eps = 1e-9
 
     /// Keys functions by file, qualified name and their order among same-named ones (overloads): a function that moves
-    /// down its file keeps its key. CRAP stays unrounded here so it is judged exactly; `update` rounds it for storage.
+    /// down its file keeps its key. CRAP stays unrounded here so it is judged exactly; `update` rounds it up for storage.
     /// Known limit: the `#n` suffix on overloads is source order, so adding or removing an overload shifts the keys of the
     /// ones after it (they are then judged against a neighbour's baseline, or as new).
     let functions (ms: FunctionMetrics list) : SelfFn list =
@@ -81,11 +85,11 @@ module SelfRatchet =
         let each =
             [ for f in current do
                 match judged before f with
-                | c, None when c > crapLimit ->
+                | c, None when c > crapLimit + eps ->
                     yield { Where = f.FnFile; Rule = "crap"
-                            Text = $"{f.FnFile}: new function {f.FnName} CRAP {round2 c} > limit {crapLimit} (CRAP ratchet; complexity {f.Cc}{cov f})" }
-                | c, Some b when c > max crapLimit (baselineValue b) + tolerance ->
-                    let now = if f.CrapValue.IsSome then string (round2 c) else $"at least {c} (no coverage data, complexity as lower bound)"
+                            Text = $"{f.FnFile}: new function {f.FnName} CRAP {ceil2 c} > limit {crapLimit} (CRAP ratchet; complexity {f.Cc}{cov f})" }
+                | c, Some b when c > max crapLimit (baselineValue b) + eps ->
+                    let now = if f.CrapValue.IsSome then string (ceil2 c) else $"at least {c} (no coverage data, complexity as lower bound)"
                     yield { Where = f.FnFile; Rule = "crap"
                             Text = $"{f.FnFile}: {f.FnName} CRAP {now} > baseline {baselineValue b} (CRAP ratchet; complexity {f.Cc}, was {b.Cc})" }
                 | _ -> () ]
@@ -93,9 +97,9 @@ module SelfRatchet =
         let valueNow (f: SelfFn) =
             match Map.tryFind f.FnKey before, f.CrapValue with
             | Some b, None -> max (baselineValue b) (float f.Cc)
-            | _, Some c -> round2 c
+            | _, Some c -> c
             | None, None -> crapAtZero f.Cc
-        let over (fs: (SelfFn * float) list) = fs |> List.filter (fun (_, v) -> v > crapLimit) |> List.groupBy (fun (f, _) -> f.FnFile) |> Map.ofList |> Map.map (fun _ l -> l.Length)
+        let over (fs: (SelfFn * float) list) = fs |> List.filter (fun (_, v) -> v > crapLimit + eps) |> List.groupBy (fun (f, _) -> f.FnFile) |> Map.ofList |> Map.map (fun _ l -> l.Length)
         let now = over (current |> List.map (fun f -> f, valueNow f))
         let was = over (baseline.Functions |> List.map (fun f -> f, baselineValue f))
         let counts =
@@ -111,15 +115,17 @@ module SelfRatchet =
         sizeViolations baseline sizes @ functionViolations baseline current
 
     /// The baseline after a lowering update: what `check` accepted, as it is now. A function with no coverage data keeps
-    /// its baseline entry (so a run without coverage never forgets a debt); a frozen file that shrank below the limit drops out.
+    /// its baseline entry (so a run without coverage never forgets a debt), raised to its complexity when that is now higher
+    /// (so an agreed raise is recorded); a frozen file that shrank below the limit drops out.
     let update (baseline: SelfBaseline) (sizes: SelfSize list) (current: SelfFn list) : SelfBaseline =
         let before = baseline.Functions |> List.map (fun f -> f.FnKey, f) |> Map.ofList
         let fns =
             current
             |> List.map (fun f ->
                 match Map.tryFind f.FnKey before, f.CrapValue with
+                | Some b, None when float f.Cc > baselineValue b -> { f with CrapValue = Some(float f.Cc) }
                 | Some b, None -> b
-                | _ -> { f with CrapValue = f.CrapValue |> Option.map round2 })
+                | _ -> { f with CrapValue = f.CrapValue |> Option.map ceil2 })
             |> List.sortBy (fun f -> f.FnKey)
         { FrozenFiles = sizes |> List.filter (fun s -> s.LineCount > FileSize.defaultLimit) |> List.sortBy (fun s -> s.FilePath)
           Functions = fns }

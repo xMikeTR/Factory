@@ -7,7 +7,7 @@
 #   scripts/self-ratchet.sh --coverage <dir> use Cobertura reports already in <dir> instead of running the tests
 #   scripts/self-ratchet.sh --no-coverage    size rule only, functions all uncovered (existing ones skipped, new ones at 0%)
 # Rules (growth only): a new file over 1000 lines fails, a file over it is frozen at its line count; a new function over
-# CRAP 30 fails (uncovered counts as 0%), an existing one may not get worse, existing uncovered ones are skipped.
+# CRAP 30 fails (uncovered counts as 0%), an existing one may not get worse, an existing uncovered one is judged at its complexity.
 # Coverage: Core.Tests (plain runner) and the non-Docker Integration tests run under coverlet.console. It is used from
 # PATH, else installed once into .factory/self-ratchet/tools (needs nuget.org that one time). No container, no model call.
 # Needs: the .NET 9 SDK and bash. Exit 0 pass, 1 a file or function grew, 2 could not run.

@@ -31,15 +31,15 @@
     },
     "src/Factory.Core/ApiScenarios.fs::ApiScenarios.csString": {
       "cc": 9,
-      "crap": 12.89
+      "crap": 12.9
     },
     "src/Factory.Core/ApiScenarios.fs::ApiScenarios.files": {
       "cc": 14,
-      "crap": 14.02
+      "crap": 14.03
     },
     "src/Factory.Core/Board.fs::Board.candidates": {
       "cc": 15,
-      "crap": 15.08
+      "crap": 15.09
     },
     "src/Factory.Core/Budget.fs::BudgetImport.parseAll": {
       "cc": 9,
@@ -83,7 +83,7 @@
     },
     "src/Factory.Core/DesignTokens.fs::DesignTokens.parse": {
       "cc": 17,
-      "crap": 19.61
+      "crap": 19.62
     },
     "src/Factory.Core/Digest.fs::Digest.acceptanceOf": {
       "cc": 7,
@@ -99,7 +99,7 @@
     },
     "src/Factory.Core/Dispatcher.fs::Dispatcher.dispatch": {
       "cc": 25,
-      "crap": 25
+      "crap": 25.01
     },
     "src/Factory.Core/Dispatcher.fs::Dispatcher.topoBy": {
       "cc": 10,
@@ -111,7 +111,7 @@
     },
     "src/Factory.Core/FileSize.fs::FileSize.message": {
       "cc": 7,
-      "crap": 7.02
+      "crap": 7.03
     },
     "src/Factory.Core/GeneratedBoundary.fs::GeneratedBoundary.findings": {
       "cc": 13,
@@ -119,7 +119,7 @@
     },
     "src/Factory.Core/HarReplay.fs::HarReplay.groups": {
       "cc": 14,
-      "crap": 14.07
+      "crap": 14.08
     },
     "src/Factory.Core/Interop.fs::Core.TaskProgress": {
       "cc": 10,
@@ -135,7 +135,7 @@
     },
     "src/Factory.Core/Invariants.fs::Invariants.regexMayStart": {
       "cc": 12,
-      "crap": 24.64
+      "crap": 24.65
     },
     "src/Factory.Core/Invariants.fs::Invariants.scan": {
       "cc": 7,
@@ -151,7 +151,7 @@
     },
     "src/Factory.Core/Json.fs::Json.categoryOf": {
       "cc": 8,
-      "crap": 10.37
+      "crap": 10.38
     },
     "src/Factory.Core/Json.fs::Json.collect": {
       "cc": 7,
@@ -167,7 +167,7 @@
     },
     "src/Factory.Core/Json.fs::Json.decodeVerify": {
       "cc": 6,
-      "crap": 6.01
+      "crap": 6.02
     },
     "src/Factory.Core/Json.fs::Json.encodeTaskEvent": {
       "cc": 17,
@@ -175,11 +175,11 @@
     },
     "src/Factory.Core/Json.fs::Json.parseHandover": {
       "cc": 23,
-      "crap": 23
+      "crap": 23.01
     },
     "src/Factory.Core/Json.fs::Json.run": {
       "cc": 6,
-      "crap": 6.07
+      "crap": 6.08
     },
     "src/Factory.Core/Json.fs::Json.writeHandover": {
       "cc": 80,
@@ -207,7 +207,7 @@
     },
     "src/Factory.Core/Mutation.fs::Mutation.check": {
       "cc": 7,
-      "crap": 7.02
+      "crap": 7.03
     },
     "src/Factory.Core/NpmRc.fs::NpmRc.secrets": {
       "cc": 19,
@@ -299,7 +299,7 @@
     },
     "src/Factory.Core/PlanValidator.fs::PlanValidator.taskLevel": {
       "cc": 31,
-      "crap": 31.02
+      "crap": 31.03
     },
     "src/Factory.Core/PlanValidator.fs::PlanValidator.verifyErrors": {
       "cc": 13,
@@ -323,11 +323,11 @@
     },
     "src/Factory.Core/PopupTasks.fs::PopupTasks.describe": {
       "cc": 6,
-      "crap": 8.3
+      "crap": 8.31
     },
     "src/Factory.Core/PopupTasks.fs::PopupTasks.writable": {
       "cc": 7,
-      "crap": 7.39
+      "crap": 7.4
     },
     "src/Factory.Core/Probe.fs::Probe.briefSection": {
       "cc": 7,
@@ -355,7 +355,7 @@
     },
     "src/Factory.Core/ProjectFileChange.fs::ProjectFileChange.elementErrors": {
       "cc": 22,
-      "crap": 22.02
+      "crap": 22.03
     },
     "src/Factory.Core/ProjectFileChange.fs::ProjectFileChange.review": {
       "cc": 9,
@@ -383,7 +383,7 @@
     },
     "src/Factory.Core/RequestParity.fs::JsonShapes.ofBody": {
       "cc": 6,
-      "crap": 6.1
+      "crap": 6.11
     },
     "src/Factory.Core/RequestParity.fs::JsonShapes.ofElement": {
       "cc": 6,
@@ -411,11 +411,11 @@
     },
     "src/Factory.Core/Review.fs::Diff.unquote": {
       "cc": 17,
-      "crap": 17.04
+      "crap": 17.05
     },
     "src/Factory.Core/Review.fs::Diff.walk": {
       "cc": 13,
-      "crap": 13.01
+      "crap": 13.02
     },
     "src/Factory.Core/Router.fs::Router.eligible": {
       "cc": 10,
@@ -427,7 +427,7 @@
     },
     "src/Factory.Core/Router.fs::Router.taskSpec": {
       "cc": 15,
-      "crap": 15.1
+      "crap": 15.11
     },
     "src/Factory.Core/RunnableChecks.fs::RunnableChecks.declared": {
       "cc": 7,
@@ -479,7 +479,7 @@
     },
     "src/Factory.Core/TaskState.fs::TaskState.eventName": {
       "cc": 14,
-      "crap": 18.57
+      "crap": 18.58
     },
     "src/Factory.Core/TaskState.fs::TaskState.fromReady": {
       "cc": 16,
@@ -567,11 +567,11 @@
     },
     "src/Factory.Core/UiMachineFile.fs::UiMachineFile.generate": {
       "cc": 14,
-      "crap": 14.01
+      "crap": 14.02
     },
     "src/Factory.Core/UiMachineFile.fs::UiMachineFile.regions": {
       "cc": 9,
-      "crap": 9.11
+      "crap": 9.12
     },
     "src/Factory.Core/UiMachineFile.fs::UiMachineFile.strip": {
       "cc": 29,
@@ -579,7 +579,7 @@
     },
     "src/Factory.Core/UiMachineFile.fs::UiMachineFile.walk": {
       "cc": 9,
-      "crap": 9.01
+      "crap": 9.02
     },
     "src/Factory.Core/UiMutants.fs::UiMutants.apply": {
       "cc": 20,
@@ -587,7 +587,7 @@
     },
     "src/Factory.Core/UiMutants.fs::UiMutants.generate": {
       "cc": 20,
-      "crap": 20.05
+      "crap": 20.06
     },
     "src/Factory.Core/UiMutants.fs::UiMutants.openingEnd": {
       "cc": 15,
@@ -659,7 +659,7 @@
     },
     "src/Factory.Core/UiRegistry.fs::UiBrief.withDismiss": {
       "cc": 11,
-      "crap": 15.48
+      "crap": 15.49
     },
     "src/Factory.Core/UiRegistry.fs::UiRegistryGen.forSpecs": {
       "cc": 10,
@@ -675,7 +675,7 @@
     },
     "src/Factory.Core/UiRegistry.fs::UiRegistryGen.parseTemplate": {
       "cc": 16,
-      "crap": 16.22
+      "crap": 16.23
     },
     "src/Factory.Core/UiRegistry.fs::UiRegistryGen.quote": {
       "cc": 11,
@@ -735,7 +735,7 @@
     },
     "src/Factory.Core/UiSpec.fs::UiDrive.reachWith": {
       "cc": 15,
-      "crap": 15.1
+      "crap": 15.11
     },
     "src/Factory.Core/UiSpec.fs::UiHoldoutReport.read": {
       "cc": 21,
@@ -759,11 +759,11 @@
     },
     "src/Factory.Core/UiSpec.fs::UiPathTest.textForWith": {
       "cc": 6,
-      "crap": 6.01
+      "crap": 6.02
     },
     "src/Factory.Core/UiSpec.fs::UiPlanned.unbuilt": {
       "cc": 6,
-      "crap": 6.02
+      "crap": 6.03
     },
     "src/Factory.Core/UiSpec.fs::UiReport.failures": {
       "cc": 7,
@@ -791,11 +791,11 @@
     },
     "src/Factory.Core/Work.fs::WorkError.describe": {
       "cc": 16,
-      "crap": 91.85
+      "crap": 91.86
     },
     "src/Factory.Core/Work.fs::WorkItem.create": {
       "cc": 44,
-      "crap": 44.23
+      "crap": 44.24
     },
     "src/Factory.Core/Work.fs::WorkState.apply": {
       "cc": 10,
@@ -855,7 +855,7 @@
     },
     "src/Factory.Harness/Configurator.cs::Factory.Harness.HttpConfigurator.DecideAsync": {
       "cc": 11,
-      "crap": 11.09
+      "crap": 11.1
     },
     "src/Factory.Harness/ExecutableLookup.cs::Factory.Harness.ExecutableLookup.Find": {
       "cc": 10,
@@ -959,7 +959,7 @@
     },
     "src/Factory.Harness/Policy/RoutingPolicyFile.cs::Factory.Harness.Policy.RoutingPolicyFile.Load": {
       "cc": 35,
-      "crap": 35.14
+      "crap": 35.15
     },
     "src/Factory.Harness/Policy/UiContractFile.cs::Factory.Harness.Policy.UiContractFile.Load": {
       "cc": 6,
@@ -1003,7 +1003,7 @@
     },
     "src/Factory.Harness/Registry/ContextBundle.cs::Factory.Harness.Registry.ContextBundle.Booking": {
       "cc": 17,
-      "crap": 19.31
+      "crap": 19.32
     },
     "src/Factory.Harness/Registry/ContextBundle.cs::Factory.Harness.Registry.ContextBundle.Canonical": {
       "cc": 9,
@@ -1051,7 +1051,7 @@
     },
     "src/Factory.Harness/Registry/DesigncHandoverReader.cs::Factory.Harness.Registry.DesigncHandoverReader.Elements": {
       "cc": 24,
-      "crap": 24.88
+      "crap": 24.89
     },
     "src/Factory.Harness/Registry/DesigncHandoverReader.cs::Factory.Harness.Registry.DesigncHandoverReader.Interfaces": {
       "cc": 18,
@@ -1059,7 +1059,7 @@
     },
     "src/Factory.Harness/Registry/DesigncHandoverReader.cs::Factory.Harness.Registry.DesigncHandoverReader.LoadAsync": {
       "cc": 29,
-      "crap": 29.02
+      "crap": 29.03
     },
     "src/Factory.Harness/Registry/DesigncHandoverReader.cs::Factory.Harness.Registry.DesigncHandoverReader.PObserve": {
       "cc": 7,
@@ -1083,7 +1083,7 @@
     },
     "src/Factory.Harness/Registry/DesigncHandoverReader.cs::Factory.Harness.Registry.DesigncHandoverReader.ScenarioTests": {
       "cc": 20,
-      "crap": 20
+      "crap": 20.01
     },
     "src/Factory.Harness/Registry/DesigncHandoverReader.cs::Factory.Harness.Registry.DesigncHandoverReader.Tests": {
       "cc": 7,
@@ -1115,7 +1115,7 @@
     },
     "src/Factory.Harness/Registry/EffectReadBack.cs::Factory.Harness.Registry.EffectReadBack.ReadAsync": {
       "cc": 8,
-      "crap": 8.25
+      "crap": 8.26
     },
     "src/Factory.Harness/Registry/EffectReadBack.cs::Factory.Harness.Registry.EffectReadBack.Walk": {
       "cc": 12,
@@ -1155,7 +1155,7 @@
     },
     "src/Factory.Harness/Registry/ParityDecisionReport.cs::Factory.Harness.Registry.ParityDecisionReport.ReadAsync": {
       "cc": 16,
-      "crap": 16.02
+      "crap": 16.03
     },
     "src/Factory.Harness/Registry/ReferenceBindings.cs::Factory.Harness.Registry.ReferenceBindings.Check": {
       "cc": 8,
@@ -1167,7 +1167,7 @@
     },
     "src/Factory.Harness/Registry/ReferenceBindings.cs::Factory.Harness.Registry.ReferenceBindings.Text": {
       "cc": 6,
-      "crap": 6.1
+      "crap": 6.11
     },
     "src/Factory.Harness/Registry/ReferenceMaps.cs::Factory.Harness.Registry.ReferenceMaps.TryRead": {
       "cc": 9,
@@ -1191,7 +1191,7 @@
     },
     "src/Factory.Harness/Registry/RegistryLedgerProjector.StageVerdicts.cs::Factory.Harness.Registry.RegistryLedgerProjector.ScenarioVerdicts": {
       "cc": 35,
-      "crap": 35.86
+      "crap": 35.87
     },
     "src/Factory.Harness/Registry/RegistryLedgerProjector.StageVerdicts.cs::Factory.Harness.Registry.RegistryLedgerProjector.StageVerdicts": {
       "cc": 17,
@@ -1319,7 +1319,7 @@
     },
     "src/Factory.Harness/Registry/RunLedgerFold.cs::Factory.Harness.Registry.RunLedgerStream.Parse": {
       "cc": 11,
-      "crap": 11.07
+      "crap": 11.08
     },
     "src/Factory.Harness/Registry/StaleHandover.cs::Factory.Harness.Registry.StaleHandover.NewerThan": {
       "cc": 11,
@@ -1343,7 +1343,7 @@
     },
     "src/Factory.Harness/Registry/UiPreview.cs::Factory.Harness.Registry.UiPreview.Interpret": {
       "cc": 12,
-      "crap": 12.04
+      "crap": 12.05
     },
     "src/Factory.Harness/Registry/UiPreview.cs::Factory.Harness.Registry.UiPreview.SpecRefusals": {
       "cc": 22,
@@ -1351,11 +1351,11 @@
     },
     "src/Factory.Harness/Registry/WorkDigestReport.cs::Factory.Harness.Registry.WorkDigestReport.IsOnAsync": {
       "cc": 8,
-      "crap": 8.38
+      "crap": 8.39
     },
     "src/Factory.Harness/Registry/WorkDigestReport.cs::Factory.Harness.Registry.WorkDigestReport.Why": {
       "cc": 6,
-      "crap": 12.17
+      "crap": 12.18
     },
     "src/Factory.Harness/Registry/WorkRegistryReader.cs::Factory.Harness.Registry.WorkRegistryReader.Check": {
       "cc": 10,
@@ -1395,7 +1395,7 @@
     },
     "src/Factory.Harness/Routing/LearningReader.cs::Factory.Harness.Routing.LearningReader.AttemptsAsync": {
       "cc": 9,
-      "crap": 9.01
+      "crap": 9.02
     },
     "src/Factory.Harness/Routing/LearningReader.cs::Factory.Harness.Routing.LearningReader.Map": {
       "cc": 19,
@@ -1411,11 +1411,11 @@
     },
     "src/Factory.Harness/Routing/LearningReader.cs::Factory.Harness.Routing.LearningReader.Str": {
       "cc": 6,
-      "crap": 6.1
+      "crap": 6.11
     },
     "src/Factory.Harness/Routing/RegistryParity.cs::Factory.Harness.Routing.RegistryParity.JudgeAsync": {
       "cc": 28,
-      "crap": 28.01
+      "crap": 28.02
     },
     "src/Factory.Harness/Routing/RouterStatsReport.cs::Factory.Harness.Routing.RouterStatsReport.Rows": {
       "cc": 7,
@@ -1563,7 +1563,7 @@
     },
     "src/Factory.Harness/Sandbox/RestoreGate.cs::Factory.Harness.Sandbox.RestoreGate.PlanAsync": {
       "cc": 20,
-      "crap": 20
+      "crap": 20.01
     },
     "src/Factory.Harness/Sandbox/RestoreGate.cs::Factory.Harness.Sandbox.RestoreGate.RealPath": {
       "cc": 6,
@@ -1647,7 +1647,7 @@
     },
     "src/Factory.Harness/Telemetry/LangfuseTarget.cs::Factory.Harness.Telemetry.LangfuseTarget.ProbeAsync": {
       "cc": 6,
-      "crap": 6.01
+      "crap": 6.02
     },
     "src/Factory.Harness/Telemetry/LangfuseTarget.cs::Factory.Harness.Telemetry.LangfuseTarget.ReachAsync": {
       "cc": 6,
@@ -1711,7 +1711,7 @@
     },
     "src/Factory.S2/AcceptanceBaseline.cs::Factory.S2.AcceptanceBaseline.CompareAsync": {
       "cc": 7,
-      "crap": 7.01
+      "crap": 7.02
     },
     "src/Factory.S2/AcceptanceBaseline.cs::Factory.S2.AcceptanceBaseline.RunAsync": {
       "cc": 10,
@@ -1727,15 +1727,15 @@
     },
     "src/Factory.S2/AcceptanceSeed.cs::Factory.S2.AcceptanceSeed.SeedAsync": {
       "cc": 14,
-      "crap": 14
+      "crap": 14.01
     },
     "src/Factory.S2/AnsweredQuestions.cs::Factory.S2.AnsweredQuestions.Section": {
       "cc": 19,
-      "crap": 19.01
+      "crap": 19.02
     },
     "src/Factory.S2/AnsweredQuestions.cs::Factory.S2.AnsweredQuestions.SectionAsync": {
       "cc": 6,
-      "crap": 8.3
+      "crap": 8.31
     },
     "src/Factory.S2/AnsweredQuestions.cs::Factory.S2.AnsweredQuestions.Text": {
       "cc": 6,
@@ -1751,7 +1751,7 @@
     },
     "src/Factory.S2/ArchCheck.cs::Factory.S2.ArchCheck.CheckAsync": {
       "cc": 24,
-      "crap": 24
+      "crap": 24.01
     },
     "src/Factory.S2/ArchCheck.cs::Factory.S2.ArchCheck.JudgeAsync": {
       "cc": 18,
@@ -1783,7 +1783,7 @@
     },
     "src/Factory.S2/BaselineProbe.cs::Factory.S2.BaselineProbe.Seed": {
       "cc": 8,
-      "crap": 26.96
+      "crap": 26.97
     },
     "src/Factory.S2/Checkpoint.cs::Factory.S2.Checkpoint.RebasePlanAsync": {
       "cc": 8,
@@ -1811,7 +1811,7 @@
     },
     "src/Factory.S2/Codegen/CodegenPhase.cs::Factory.S2.CodegenPhase.GenerateAsync": {
       "cc": 27,
-      "crap": 27.01
+      "crap": 27.02
     },
     "src/Factory.S2/Codegen/CodegenPhase.cs::Factory.S2.CodegenPhase.SeedAsync": {
       "cc": 6,
@@ -1827,7 +1827,7 @@
     },
     "src/Factory.S2/CommandList.cs::Factory.S2.CommandList.Detect": {
       "cc": 8,
-      "crap": 8.02
+      "crap": 8.03
     },
     "src/Factory.S2/DevSessionCommand.cs::Factory.S2.DevSessionCommand.ReadSnapshot": {
       "cc": 10,
@@ -1835,7 +1835,7 @@
     },
     "src/Factory.S2/DevSessionCommand.cs::Factory.S2.DevSessionCommand.RunApplicationAsync": {
       "cc": 15,
-      "crap": 21.26
+      "crap": 21.27
     },
     "src/Factory.S2/DevSessionCommand.cs::Factory.S2.DevSessionCommand.StartAsync": {
       "cc": 34,
@@ -1847,7 +1847,7 @@
     },
     "src/Factory.S2/DevSessionCommand.cs::Factory.S2.DevSessionCommand.Stop": {
       "cc": 6,
-      "crap": 9.01
+      "crap": 9.02
     },
     "src/Factory.S2/DevSessionCommand.cs::Factory.S2.DevSessionCommand.WaitForReadyAsync": {
       "cc": 6,
@@ -1855,7 +1855,7 @@
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.IsPlainPath": {
       "cc": 6,
-      "crap": 6.07
+      "crap": 6.08
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.IsWindowsDevice": {
       "cc": 6,
@@ -1863,11 +1863,11 @@
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.LoadAsync": {
       "cc": 27,
-      "crap": 30.67
+      "crap": 30.68
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.MonitorAsync": {
       "cc": 19,
-      "crap": 19.28
+      "crap": 19.29
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.OpenInput": {
       "cc": 6,
@@ -1879,7 +1879,7 @@
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.RunAsync": {
       "cc": 11,
-      "crap": 12.89
+      "crap": 12.9
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.SampleAsync": {
       "cc": 9,
@@ -1887,7 +1887,7 @@
     },
     "src/Factory.S2/DevSessionValidation.cs::Factory.S2.DevSessionCheckProfile.ValidateInput": {
       "cc": 13,
-      "crap": 13.23
+      "crap": 13.24
     },
     "src/Factory.S2/Executors/PlanningExecutors.cs::Factory.S2.Executors.DispatchExecutor.HandleAcceptedAsync": {
       "cc": 12,
@@ -1895,7 +1895,7 @@
     },
     "src/Factory.S2/Executors/PlanningExecutors.cs::Factory.S2.Executors.PlanValidatorExecutor.HandleAsync": {
       "cc": 7,
-      "crap": 7.19
+      "crap": 7.2
     },
     "src/Factory.S2/Executors/PlanningExecutors.cs::Factory.S2.Executors.PlannerExecutor.DraftAsync": {
       "cc": 15,
@@ -1915,7 +1915,7 @@
     },
     "src/Factory.S2/Executors/RunExecutors.cs::Factory.S2.Executors.IntegrationVerifyExecutor.DecisionChecksAsync": {
       "cc": 11,
-      "crap": 21.39
+      "crap": 21.4
     },
     "src/Factory.S2/Executors/RunExecutors.cs::Factory.S2.Executors.IntegrationVerifyExecutor.FullCheckAsync": {
       "cc": 11,
@@ -1943,7 +1943,7 @@
     },
     "src/Factory.S2/Executors/RunExecutors.cs::Factory.S2.Executors.MergeExecutor.MergeVerifiedAsync": {
       "cc": 14,
-      "crap": 14.17
+      "crap": 14.18
     },
     "src/Factory.S2/Executors/RunExecutors.cs::Factory.S2.Executors.MergeExecutor.PullRequestBody": {
       "cc": 10,
@@ -1951,7 +1951,7 @@
     },
     "src/Factory.S2/Executors/RunExecutors.cs::Factory.S2.Executors.MergeExecutor.ReviewSectionAsync": {
       "cc": 11,
-      "crap": 11.1
+      "crap": 11.11
     },
     "src/Factory.S2/Executors/RunExecutors.cs::Factory.S2.Executors.WaveExecutor.NeedsDecisionIdsAsync": {
       "cc": 12,
@@ -1991,7 +1991,7 @@
     },
     "src/Factory.S2/FactoryServices.cs::Factory.S2.FactoryServices.EnsureRoutedAsync": {
       "cc": 6,
-      "crap": 6.02
+      "crap": 6.03
     },
     "src/Factory.S2/FactoryServices.cs::Factory.S2.FactoryServices.PopupFilesToBuildAsync": {
       "cc": 7,
@@ -2007,7 +2007,7 @@
     },
     "src/Factory.S2/FeaturesCommand.cs::Factory.S2.FeaturesCommand.CheckHandoverAsync": {
       "cc": 14,
-      "crap": 14.01
+      "crap": 14.02
     },
     "src/Factory.S2/FeaturesCommand.cs::Factory.S2.FeaturesCommand.ComposeView": {
       "cc": 7,
@@ -2059,11 +2059,11 @@
     },
     "src/Factory.S2/Git/GitWorkspace.cs::Factory.S2.Git.GitWorkspace.RestoreStashAsync": {
       "cc": 6,
-      "crap": 6
+      "crap": 6.01
     },
     "src/Factory.S2/Git/GitWorkspace.cs::Factory.S2.Git.GitWorkspace.SeededCopyAsync": {
       "cc": 20,
-      "crap": 20.91
+      "crap": 20.92
     },
     "src/Factory.S2/Git/GitWorkspace.cs::Factory.S2.Git.GitWorkspace.TaskChangesAsync": {
       "cc": 7,
@@ -2127,7 +2127,7 @@
     },
     "src/Factory.S2/KitCommand.cs::Factory.S2.KitCommand.Shipped": {
       "cc": 10,
-      "crap": 10.01
+      "crap": 10.02
     },
     "src/Factory.S2/ManualChecks.cs::Factory.S2.ManualChecks.RecordAsync": {
       "cc": 10,
@@ -2135,7 +2135,7 @@
     },
     "src/Factory.S2/PairedMerge.cs::Factory.S2.PairedMerge.CodeMergedAsync": {
       "cc": 8,
-      "crap": 8.01
+      "crap": 8.02
     },
     "src/Factory.S2/PairedMerge.cs::Factory.S2.PairedMerge.FinishAsync": {
       "cc": 16,
@@ -2203,7 +2203,7 @@
     },
     "src/Factory.S2/Quality/IQaRunner.cs::Factory.S2.Quality.QaGate.Brief": {
       "cc": 6,
-      "crap": 8.6
+      "crap": 8.61
     },
     "src/Factory.S2/Quality/InvariantGate.cs::Factory.S2.Quality.InvariantGate.TaskAsync": {
       "cc": 7,
@@ -2215,11 +2215,11 @@
     },
     "src/Factory.S2/Quality/NamespaceGate.cs::Factory.S2.Quality.NamespaceGate.AllowedAsync": {
       "cc": 6,
-      "crap": 6.07
+      "crap": 6.08
     },
     "src/Factory.S2/Quality/NamespaceGate.cs::Factory.S2.Quality.NamespaceGate.Touches": {
       "cc": 11,
-      "crap": 11.02
+      "crap": 11.03
     },
     "src/Factory.S2/Quality/QualityGate.cs::Factory.S2.Quality.QualityGate.EvaluateAsync": {
       "cc": 10,
@@ -2263,7 +2263,7 @@
     },
     "src/Factory.S2/RegistryApproval.cs::Factory.S2.RegistryApproval.ChangeOf": {
       "cc": 6,
-      "crap": 6.07
+      "crap": 6.08
     },
     "src/Factory.S2/RegistryApproval.cs::Factory.S2.RegistryApproval.CheckoutAsync": {
       "cc": 8,
@@ -2283,7 +2283,7 @@
     },
     "src/Factory.S2/RegistryApproval.cs::Factory.S2.RegistryApproval.SentAsync": {
       "cc": 15,
-      "crap": 15.01
+      "crap": 15.02
     },
     "src/Factory.S2/RegistryApproval.cs::Factory.S2.RegistryApproval.StartAsync": {
       "cc": 17,
@@ -2327,11 +2327,11 @@
     },
     "src/Factory.S2/RunControl/StopCommand.cs::Factory.S2.StopCommand.RunAsync": {
       "cc": 13,
-      "crap": 13.23
+      "crap": 13.24
     },
     "src/Factory.S2/RunOutcome.cs::Factory.S2.RunOutcomeFile.RecordAsync": {
       "cc": 10,
-      "crap": 10
+      "crap": 10.01
     },
     "src/Factory.S2/RunnableChecksPreflight.cs::Factory.S2.RunnableChecksPreflight.RefusalAsync": {
       "cc": 9,
@@ -2367,11 +2367,11 @@
     },
     "src/Factory.S2/Setup/SandboxSetup.cs::Factory.S2.Setup.SandboxSetup.Diagnose": {
       "cc": 21,
-      "crap": 21.01
+      "crap": 21.02
     },
     "src/Factory.S2/Setup/SandboxSetup.cs::Factory.S2.Setup.SandboxSetup.RunAsync": {
       "cc": 91,
-      "crap": 91.85
+      "crap": 91.86
     },
     "src/Factory.S2/Setup/SandboxSetup.cs::Factory.S2.Setup.SandboxSetupEnv.HashInputs": {
       "cc": 6,
@@ -2395,7 +2395,7 @@
     },
     "src/Factory.S2/Setup/SetupCommands.cs::Factory.S2.Setup.SetupCommands.RunAsync": {
       "cc": 6,
-      "crap": 6.02
+      "crap": 6.03
     },
     "src/Factory.S2/Setup/SetupCommands.cs::Factory.S2.Setup.SetupCommands.Show": {
       "cc": 10,
@@ -2439,7 +2439,7 @@
     },
     "src/Factory.S2/Teams/ResumeContext.cs::Factory.S2.Teams.ResumeContext.Derive": {
       "cc": 11,
-      "crap": 11.46
+      "crap": 11.47
     },
     "src/Factory.S2/Teams/StashCheckReuse.cs::Factory.S2.Teams.StashCheckReuse.IdentityAsync": {
       "cc": 7,
@@ -2463,7 +2463,7 @@
     },
     "src/Factory.S2/Teams/TaskLoop.PageCode.cs::Factory.S2.Teams.TaskLoop.OwnerOfAsync": {
       "cc": 13,
-      "crap": 13.06
+      "crap": 13.07
     },
     "src/Factory.S2/Teams/TaskLoop.PageCode.cs::Factory.S2.Teams.TaskLoop.PageCodeAsync": {
       "cc": 6,
@@ -2475,7 +2475,7 @@
     },
     "src/Factory.S2/Teams/TaskLoop.Quality.cs::Factory.S2.Teams.TaskLoop.DepthReportAsync": {
       "cc": 6,
-      "crap": 6.56
+      "crap": 6.57
     },
     "src/Factory.S2/Teams/TaskLoop.Quality.cs::Factory.S2.Teams.TaskLoop.FileSizeOutcomeAsync": {
       "cc": 7,
@@ -2503,7 +2503,7 @@
     },
     "src/Factory.S2/Teams/TaskRerun.cs::Factory.S2.Teams.TaskRerun.AttemptAsync": {
       "cc": 9,
-      "crap": 9.01
+      "crap": 9.02
     },
     "src/Factory.S2/Teams/TeamRunner.cs::Factory.S2.Teams.TaskLoop.ActTurnAsync": {
       "cc": 12,
@@ -2547,7 +2547,7 @@
     },
     "src/Factory.S2/Teams/TeamRunner.cs::Factory.S2.Teams.TaskLoop.PlanTurnAsync": {
       "cc": 6,
-      "crap": 6.07
+      "crap": 6.08
     },
     "src/Factory.S2/Teams/TeamRunner.cs::Factory.S2.Teams.TaskLoop.ReviewAnswer": {
       "cc": 6,
@@ -2559,7 +2559,7 @@
     },
     "src/Factory.S2/Teams/TeamRunner.cs::Factory.S2.Teams.TaskLoop.RunActAsync": {
       "cc": 11,
-      "crap": 11.12
+      "crap": 11.13
     },
     "src/Factory.S2/Teams/TeamRunner.cs::Factory.S2.Teams.TaskLoop.RunAsync": {
       "cc": 25,
@@ -2575,7 +2575,7 @@
     },
     "src/Factory.S2/Teams/TeamRunner.cs::Factory.S2.Teams.TaskLoop.VerifyingAsync": {
       "cc": 42,
-      "crap": 42.24
+      "crap": 42.25
     },
     "src/Factory.S2/Teams/TeamRunner.cs::Factory.S2.Teams.TeamRunner.RunAsync": {
       "cc": 9,
@@ -2619,7 +2619,7 @@
     },
     "src/Factory.S2/UiHoldoutCheck.cs::Factory.S2.UiHoldoutCheck.RunAsync": {
       "cc": 30,
-      "crap": 30.01
+      "crap": 30.02
     },
     "src/Factory.S2/UiLayoutCheck.cs::Factory.S2.UiLayoutCheck.Check": {
       "cc": 34,
@@ -2675,7 +2675,7 @@
     },
     "src/Factory.S2/UiRequestCheck.cs::Factory.S2.UiRequestCheck.Legacy": {
       "cc": 12,
-      "crap": 78.44
+      "crap": 78.45
     },
     "src/Factory.S2/UiRequestCheck.cs::Factory.S2.UiRequestCheck.Sources": {
       "cc": 7,
@@ -2731,11 +2731,11 @@
     },
     "src/Factory.S2/Verify/UiPreviewRunner.cs::Factory.S2.Verify.UiPreviewRunner.RenderAsync": {
       "cc": 22,
-      "crap": 120.51
+      "crap": 120.52
     },
     "src/Factory.S2/Verify/UiPreviewRunner.cs::Factory.S2.Verify.UiPreviewRunner.RunAsync": {
       "cc": 9,
-      "crap": 9
+      "crap": 9.01
     },
     "src/Factory.S2/Verify/UiPreviewRunner.cs::Factory.S2.Verify.UiPreviewRunner.SuiteFailures": {
       "cc": 7,
@@ -2783,7 +2783,7 @@
     },
     "src/Factory.S2/Verify/VerifyRunner.cs::Factory.S2.Verify.VerifyRunner.AcceptanceAsync": {
       "cc": 12,
-      "crap": 12
+      "crap": 12.01
     },
     "src/Factory.S2/Verify/VerifyRunner.cs::Factory.S2.Verify.VerifyRunner.BaselineAsync": {
       "cc": 8,
@@ -2791,7 +2791,7 @@
     },
     "src/Factory.S2/Verify/VerifyRunner.cs::Factory.S2.Verify.VerifyRunner.RegressionAsync": {
       "cc": 6,
-      "crap": 6.56
+      "crap": 6.57
     },
     "src/Factory.S2/Verify/VerifyRunner.cs::Factory.S2.Verify.VerifyRunner.RunCommandAsync": {
       "cc": 14,
@@ -2807,7 +2807,7 @@
     },
     "src/Factory.S2/Workflow.cs::Factory.S2.WorkflowHost.RunCoreAsync": {
       "cc": 11,
-      "crap": 11.06
+      "crap": 11.07
     }
   }
 }
