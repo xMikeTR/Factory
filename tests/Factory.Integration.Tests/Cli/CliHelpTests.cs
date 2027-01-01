@@ -4,8 +4,9 @@ using Xunit;
 
 namespace Factory.Integration.Tests.Cli;
 
-/// The command list lives in three places: the `case` labels in Program.cs (what runs), CliHelp.All (`factory-s2 help`) and docs/cli.md.
-/// These tests fail when they disagree, so a new command cannot ship undocumented and a removed one cannot linger in the docs.
+/// The command list lives in CliHelp.All (help, needs and entry point) and docs/cli.md. A command whose entry has no Run yet still
+/// runs from a `case` label in Program.cs. These tests fail when they disagree, so a new command cannot ship undocumented, a
+/// removed one cannot linger in the docs, and a command cannot run from both the table and the switch.
 public class CliHelpTests
 {
     private static string RepoRoot()
@@ -16,9 +17,14 @@ public class CliHelpTests
     }
 
     // `        case "name":` at the switch's own indent (8 spaces); `help` is the help command itself
-    private static string[] Dispatched() =>
+    private static string[] SwitchCases() =>
         Regex.Matches(File.ReadAllText(Path.Combine(RepoRoot(), "src", "Factory.S2", "Program.cs")), @"^        case ""([a-z][a-z-]*)"":", RegexOptions.Multiline)
             .Select(m => m.Groups[1].Value).Where(n => n != "help").Distinct().Order().ToArray();
+
+    private static string[] TableRuns() => CliHelp.All.Where(c => c.Run is not null).Select(c => c.Name).Order().ToArray();
+
+    // What runs: the table's entries, then the switch's cases.
+    private static string[] Dispatched() => TableRuns().Concat(SwitchCases()).Distinct().Order().ToArray();
 
     private static string[] Documented() =>
         Regex.Matches(File.ReadAllText(Path.Combine(RepoRoot(), "docs", "cli.md")), @"^### `([a-z][a-z-]*)`", RegexOptions.Multiline)
@@ -33,6 +39,37 @@ public class CliHelpTests
         var helped = CliHelp.All.Select(c => c.Name).Order().ToArray();
         Assert.True(dispatched.Length > 20, "found too few `case` labels in Program.cs; did the dispatch change shape?");
         Assert.True(dispatched.SequenceEqual(helped), "Program.cs vs CliHelp.All: " + Diff(dispatched, helped));
+    }
+
+    [Fact]
+    public void A_command_runs_from_the_table_or_the_switch_never_both()
+    {
+        var both = TableRuns().Intersect(SwitchCases()).ToArray();
+        Assert.True(both.Length == 0, "in the table (Run) and in a Program.cs `case`: [" + string.Join(", ", both) + "]; remove the case");
+        Assert.True(TableRuns().Length > 20, "found too few table entries with a Run; did the table change shape?");
+    }
+
+    [Fact]
+    public void The_commands_that_read_the_config_file_themselves_and_the_sandbox_commands_declare_it()
+    {
+        // setup, config and doctor read factory.json themselves (to say where each value comes from); everything else gets it applied first.
+        Assert.Equal(["config", "doctor", "setup"], CliHelp.All.Where(c => !c.Needs.HasFlag(CommandNeeds.Config)).Select(c => c.Name).Order().ToArray());
+        Assert.Equal(["preview", "replay"], CliHelp.All.Where(c => c.Needs.HasFlag(CommandNeeds.Sandbox)).Select(c => c.Name).Order().ToArray());
+        Assert.Equal(["run"], CliHelp.All.Where(c => c.Needs.HasFlag(CommandNeeds.RunSandbox)).Select(c => c.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task A_table_entry_runs_in_process_with_its_own_arguments_and_writers()
+    {
+        var example = Path.Combine(RepoRoot(), "examples", "fares-v3");
+        var args = new[] { "--handover", Path.Combine(example, "handover.json"), "--plan", Path.Combine(example, "plan.json") };
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var exit = await CliHelp.Find("validate")!.Run!(new CommandInput("validate", args, CliOptions.ParseOptions(args), RepoMap.FromArgs(args),
+            TextReader.Null, output, error, CancellationToken.None));
+        Assert.Equal(0, exit);
+        Assert.Equal("plan is valid" + Environment.NewLine, output.ToString());
+        Assert.Equal("", error.ToString());
     }
 
     [Fact]
