@@ -114,7 +114,7 @@ public static class CliHelp
             ["--repo <app>", "--command <command>   a foreground command that binds to loopback", "--port <port>   app port", "--base <revision>   default HEAD", "--ready-path <path>   default /", "--ready-timeout <seconds>   default 60", "--check-profile <path>   optional JSON check profile for trusted local mode"],
             "factory-s2 dev-session --repo . --command 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort' --port 5173", "0 stopped, 1 failed, 2 usage error",
             run: i => { SafeConsole.Install(); return DevSessionCommand.StartAsync(Required(i.Opts, "repo"), Required(i.Opts, "command"), Required(i.Opts, "port"),
-                i.Opts.GetValueOrDefault("ready-path") ?? "/", i.Opts.GetValueOrDefault("ready-timeout") ?? "60", i.Opts.GetValueOrDefault("base") ?? "HEAD", i.Out, i.Error, i.Opts.GetValueOrDefault("check-profile")); }),
+                i.Opts.GetValueOrDefault("ready-path") ?? "/", i.Opts.GetValueOrDefault("ready-timeout") ?? "60", i.Opts.GetValueOrDefault("base") ?? "HEAD", SafeConsole.Protect(i.Out), SafeConsole.Protect(i.Error), i.Opts.GetValueOrDefault("check-profile")); }),
         C("dev-session-status", "Run", "Read the development session's latest state as JSON.",
             "factory-s2 dev-session-status --repo <app> --session <id> [--json]",
             ["--repo <app>", "--session <id>   from dev-session"], "factory-s2 dev-session-status --repo . --session <id> --json", "0 state found, 2 invalid or unknown session",
