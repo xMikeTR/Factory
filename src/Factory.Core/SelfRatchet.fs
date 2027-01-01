@@ -22,9 +22,9 @@ module SelfRatchet =
 
     let private round2 (x: float) = System.Math.Round(x, 2)
 
-    /// Rounded up to 2 decimals for storage: a stored CRAP is never below the score it came from, so an unchanged function
-    /// cannot fail against it, an update cannot raise it, and any real rise fails (no tolerance band).
-    let private ceil2 (x: float) = System.Math.Ceiling(x * 100.0 - 1e-9) / 100.0
+    /// For messages only: 2 decimals, or 6 when 2 would make a real rise look like no change. Stored values are exact.
+    let private show (x: float) (other: float) =
+        if round2 x = round2 other && x <> other then string (System.Math.Round(x, 6)) else string (round2 x)
 
     /// CRAP with no coverage at all: the worst a function of this complexity can score.
     let private crapAtZero (cc: int) = float cc * float cc + float cc
@@ -36,7 +36,7 @@ module SelfRatchet =
     let private eps = 1e-9
 
     /// Keys functions by file, qualified name and their order among same-named ones (overloads): a function that moves
-    /// down its file keeps its key. CRAP stays unrounded here so it is judged exactly; `update` rounds it up for storage.
+    /// down its file keeps its key. CRAP stays unrounded here, and in the baseline, so it is judged exactly.
     /// Known limit: the `#n` suffix on overloads is source order, so adding or removing an overload shifts the keys of the
     /// ones after it (they are then judged against a neighbour's baseline, or as new).
     let functions (ms: FunctionMetrics list) : SelfFn list =
@@ -54,7 +54,7 @@ module SelfRatchet =
         |> List.filter atRisk
 
     /// What the baseline says the function scored: its CRAP, or the worst case when the baseline had no coverage for it.
-    let private baselineValue (b: SelfFn) = defaultArg (b.CrapValue |> Option.map round2) (crapAtZero b.Cc)
+    let private baselineValue (b: SelfFn) = defaultArg b.CrapValue (crapAtZero b.Cc)
 
     /// The files over the limit, for the size rule (paths already filtered to hand-written source by the caller).
     let private sizeViolations (baseline: SelfBaseline) (sizes: SelfSize list) =
@@ -87,11 +87,11 @@ module SelfRatchet =
                 match judged before f with
                 | c, None when c > crapLimit + eps ->
                     yield { Where = f.FnFile; Rule = "crap"
-                            Text = $"{f.FnFile}: new function {f.FnName} CRAP {ceil2 c} > limit {crapLimit} (CRAP ratchet; complexity {f.Cc}{cov f})" }
+                            Text = $"{f.FnFile}: new function {f.FnName} CRAP {show c crapLimit} > limit {crapLimit} (CRAP ratchet; complexity {f.Cc}{cov f})" }
                 | c, Some b when c > max crapLimit (baselineValue b) + eps ->
-                    let now = if f.CrapValue.IsSome then string (ceil2 c) else $"at least {c} (no coverage data, complexity as lower bound)"
+                    let now = if f.CrapValue.IsSome then show c (baselineValue b) else $"at least {c} (no coverage data, complexity as lower bound)"
                     yield { Where = f.FnFile; Rule = "crap"
-                            Text = $"{f.FnFile}: {f.FnName} CRAP {now} > baseline {baselineValue b} (CRAP ratchet; complexity {f.Cc}, was {b.Cc})" }
+                            Text = $"{f.FnFile}: {f.FnName} CRAP {now} > baseline {show (baselineValue b) c} (CRAP ratchet; complexity {f.Cc}, was {b.Cc})" }
                 | _ -> () ]
         // The count of over-limit functions per file may not rise. An uncovered existing function counts at the larger of its baseline value and its complexity.
         let valueNow (f: SelfFn) =
@@ -114,18 +114,20 @@ module SelfRatchet =
     let check (baseline: SelfBaseline) (sizes: SelfSize list) (current: SelfFn list) : SelfViolation list =
         sizeViolations baseline sizes @ functionViolations baseline current
 
-    /// The baseline after a lowering update: what `check` accepted, as it is now. A function with no coverage data keeps
-    /// its baseline entry (so a run without coverage never forgets a debt), raised to its complexity when that is now higher
-    /// (so an agreed raise is recorded); a frozen file that shrank below the limit drops out.
-    let update (baseline: SelfBaseline) (sizes: SelfSize list) (current: SelfFn list) : SelfBaseline =
+    /// The baseline after an update, values exact. Without `allowRaise` it only lowers: an existing function keeps
+    /// min(now, stored), so float noise or growth under the limit never raises a stored value. A function with no coverage
+    /// data keeps its baseline entry (a run without coverage never forgets a debt); with `allowRaise` it is raised to its
+    /// complexity when that is higher (an agreed raise is recorded). A frozen file that shrank below the limit drops out.
+    let update (allowRaise: bool) (baseline: SelfBaseline) (sizes: SelfSize list) (current: SelfFn list) : SelfBaseline =
         let before = baseline.Functions |> List.map (fun f -> f.FnKey, f) |> Map.ofList
         let fns =
             current
             |> List.map (fun f ->
                 match Map.tryFind f.FnKey before, f.CrapValue with
-                | Some b, None when float f.Cc > baselineValue b -> { f with CrapValue = Some(float f.Cc) }
+                | Some b, None when allowRaise && float f.Cc > baselineValue b -> { f with CrapValue = Some(float f.Cc) }
                 | Some b, None -> b
-                | _ -> { f with CrapValue = f.CrapValue |> Option.map ceil2 })
+                | Some b, Some c when not allowRaise && c > baselineValue b -> { f with CrapValue = Some(baselineValue b) }
+                | _ -> f)
             |> List.sortBy (fun f -> f.FnKey)
         { FrozenFiles = sizes |> List.filter (fun s -> s.LineCount > FileSize.defaultLimit) |> List.sortBy (fun s -> s.FilePath)
           Functions = fns }

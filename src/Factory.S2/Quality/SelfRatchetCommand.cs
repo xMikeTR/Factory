@@ -97,7 +97,7 @@ public static class SelfRatchetCommand
             return 1;
         }
         var from = allowRaise ? new SelfBaseline(FSharpList<SelfSize>.Empty, i.Baseline.Functions) : i.Baseline;
-        var next = SelfRatchet.update(from, ListModule.OfSeq(i.Sizes), ListModule.OfSeq(i.Functions));
+        var next = SelfRatchet.update(allowRaise, from, ListModule.OfSeq(i.Sizes), ListModule.OfSeq(i.Functions));
         Directory.CreateDirectory(Path.GetDirectoryName(baselinePath)!);
         File.WriteAllText(baselinePath, WriteBaseline(next));
         output.WriteLine($"self-ratchet: wrote {baselinePath} ({next.FrozenFiles.Length} frozen file(s), {next.Functions.Length} tracked function(s))");
