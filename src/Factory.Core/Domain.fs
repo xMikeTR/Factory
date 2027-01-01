@@ -75,6 +75,17 @@ type BoundDecision =
       Binds: ElementId list
       Checks: DecisionCheck list }
 
+/// One drawn arrow's design values (handover.yaml `relationships`, designc.handover.relationships/1): the ends are elements.json ids
+/// as drawn (not lifted to code owners; either end may be external), `Label` is the arrow's description ("" when it has none), and
+/// `Properties` are its carried `d.*` values as (name, JSON text of the value), in file order: `"backoff"`, `3`, `["Quote"]`.
+/// Only what the design declares; nothing is defaulted. Several arrows between one pair are separate entries.
+/// Declared before `Relationship` so a `{ From = ..; To = .. }` literal still infers `Relationship`.
+type RelationshipDesign =
+    { From: string
+      To: string
+      Label: string
+      Properties: (string * string) list }
+
 /// A modelled dependency: `From` may call or reference `To`. Anything else crossing between two elements'
 /// code areas is a fitness violation. Directed.
 type Relationship = { From: ElementId; To: ElementId }
@@ -347,7 +358,10 @@ type Handover =
       /// unknown, not zero (every older handover, and older handover JSON).
       AcceptanceChecks: AcceptanceCheckCriterion list option
       /// The design's taste rules (handover.yaml `invariants`); empty when the handover has none, and for older handover JSON.
-      Invariants: ModelInvariant list }
+      Invariants: ModelInvariant list
+      /// What the design decided on each arrow (handover.yaml `relationships`): retry, timeout, delivery, ...; empty when the handover has
+      /// no relationships.json, and for older handover JSON. Briefs only: `Relationships` (the allowed edges) is unchanged by it.
+      RelationshipDesigns: RelationshipDesign list }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 

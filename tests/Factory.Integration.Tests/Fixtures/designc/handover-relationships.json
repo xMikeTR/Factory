@@ -1,0 +1,23 @@
+{
+  "schema": "designc.handover.relationships/1",
+  "relationships": [
+    {
+      "from": "Fares Platform/Pricing",
+      "to": "Fares Platform/Weather Feed Adapter",
+      "label": "Publishes fare changes",
+      "properties": { "d.delivery": "at-least-once", "d.interaction": "async" }
+    },
+    {
+      "from": "Fares Platform/Weather Feed Adapter",
+      "to": "Weather Vendor",
+      "label": "Fetches forecasts",
+      "properties": { "d.interaction": "sync", "d.retry": "backoff", "d.retry.max": 3, "d.timeout": 2000, "d.why": "The vendor is slow at peak times." }
+    },
+    {
+      "from": "Fares Platform/Weather Feed Adapter",
+      "to": "Weather Vendor",
+      "label": "Fetches warnings",
+      "properties": { "d.timeout": 500 }
+    }
+  ]
+}
