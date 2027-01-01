@@ -27,7 +27,7 @@ Guide for coding agents working in this repo. Humans: start at [README.md](READM
 | `tools` | Side programs: `router-sidecar`, `pobserve-parser` |
 | `examples` | Sample budgets, a fares-v3 target, Jira mirror sample |
 | `docker` | The runner image (`docker/runner`) |
-| `scripts` | Install, selfcheck, warnings ratchet, handover freeze helper |
+| `scripts` | Install, selfcheck, warnings ratchet, self-ratchet (size and CRAP on `src/`), handover freeze helper |
 | `docs` | Guides: cli, configuration, running, setup, sandbox, selfcheck, ...; `docs/changes/` is change history |
 
 ## Before a PR
@@ -58,6 +58,6 @@ Shared terms (handover, registry, work item, gate, decision, ...) are defined in
 - **Verify**: the deterministic pass/fail for a task (red evidence, green, stashed-implementation run, pass-to-pass).
 - **Integration verify**: the whole suite and frozen acceptance specs on the integrated branch.
 - **Needs-decision**: a question an agent cannot answer, sent back to designc.
-- **Ratchet**: a count that may not get worse than a committed baseline (warnings, file size).
+- **Ratchet**: a count that may not get worse than a committed baseline (warnings, file size, CRAP per function). `scripts/self-ratchet.sh` runs the file-size and CRAP ratchet on Factory's own `src/` (about 3 minutes: it collects coverage); a file over 1000 lines may not grow and a function over CRAP 30 may not get worse, so split a big file or add tests rather than raising `quality/self-ratchet-baseline.json`. After a refactor that lowers a number: `scripts/self-ratchet.sh --update`.
 - **Selfcheck**: the local CI, run on a commit in a container; records a git note.
 - **Checkpoint**: how a change run ends when a unit's gates fail; no PR is opened.

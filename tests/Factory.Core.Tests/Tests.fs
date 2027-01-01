@@ -953,6 +953,7 @@ let tests: (string * (unit -> unit)) list =
     @ Factory.Core.Tests.UnitsTests.tests
     @ Factory.Core.Tests.PopupTasksTests.tests
     @ Factory.Core.Tests.FileSizeTests.tests
+    @ Factory.Core.Tests.SelfRatchetTests.tests
     @ Factory.Core.Tests.GeneratedBoundaryTests.tests
     @ Factory.Core.Tests.TraceTests.tests
     @ Factory.Core.Tests.ProofTests.tests

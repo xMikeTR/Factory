@@ -476,6 +476,9 @@ try
             return 0;
         }
 
+        case "self-ratchet":
+            return SelfRatchetCommand.Run(opts, Console.Out, Console.Error);
+
         case "stop":
             return await StopCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
 
