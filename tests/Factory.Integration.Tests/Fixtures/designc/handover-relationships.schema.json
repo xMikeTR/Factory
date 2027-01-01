@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "designc.handover.relationships/1",
+  "title": "Handover relationships",
+  "description": "relationships.json in a frozen handover (handovers/<id>/), written by Core.handoverPlan when at least one drawn arrow declares a carried property, listed and hashed in handover.yaml (named there as `relationships:`) and outside the handover id (it is derived from the model, which is inside it). It carries what the design decided on each arrow (retry, timeout, delivery, ...) to the coding agent. A property is carried when metamodel/designc.yaml gives it `handover: true`. An arrow is included when at least one end has code (its own or inherited) and it declares a carried property; structural arrows and arrows to or from a person are skipped. Ends are elements.json ids as drawn, not lifted to code owners, so a call to an external system is kept. Every arrow is its own entry, even between the same pair. Values are as declared and typed by the metamodel (an int is a number, a list an array); nothing is defaulted. Entries are sorted by from, to, label, then the serialised properties, so DSL order does not change the file. With no entry there is no file and no `relationships:` key. Units: d.retry.max counts retries after the first attempt; d.timeout is milliseconds; d.poll.interval is seconds. designc owns this contract; consumers conform to it. docs/handover-relationships.example.json is the shared fixture.",
+  "type": "object",
+  "required": ["schema", "relationships"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "designc.handover.relationships/1" },
+    "relationships": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "label", "properties"],
+        "additionalProperties": false,
+        "properties": {
+          "from": { "type": "string", "description": "An elements.json id, as drawn." },
+          "to": { "type": "string", "description": "An elements.json id, as drawn." },
+          "label": { "type": "string", "description": "The arrow's description; empty when it has none." },
+          "properties": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "pattern": "^d\\." },
+            "additionalProperties": { "type": ["string", "number", "boolean", "array"], "items": { "type": ["string", "number"] } },
+            "description": "The carried d.* properties the arrow declares, keys sorted."
+          }
+        }
+      }
+    }
+  }
+}

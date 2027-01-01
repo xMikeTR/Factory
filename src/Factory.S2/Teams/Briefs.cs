@@ -62,6 +62,8 @@ public static class Briefs
                 sb.AppendLine($"- {d.Id.Value}{(task.Covers.Contains(d.Id) ? " (this task proves it)" : "")}: {d.Statement}");
         }
 
+        AppendRelationships(sb, handover, task);
+
         // Only for a task that writes a bound screen's page file: any other task's brief is unchanged. A task that merely links the page's
         // element is not told to deliver the page. Another page writer that depends on this one answers for the placements; this one is told so.
         var plan = ListModule.OfSeq(planTasks ?? [task]);
@@ -167,6 +169,14 @@ public static class Briefs
     public static string Failures(IEnumerable<VerifyOutcome> outcomes) =>
         string.Join("\n\n", outcomes.Where(o => o.ExitCode != 0)
             .Select(o => $"### {o.Name} (exit {o.ExitCode})\n```\n{o.OutputTail}\n```"));
+
+    /// What the design states on the arrows at this task's elements (retry, timeout, delivery...). Nothing without relationships.json:
+    /// the brief is then byte-identical to what it was.
+    private static void AppendRelationships(StringBuilder sb, Handover handover, PlannedTask task)
+    {
+        if (RelationshipBrief.section(handover, ListModule.OfSeq(task.Elements.Select(e => e.Value))) is { } relationships)
+            sb.AppendLine().Append(relationships.Value);
+    }
 }
 
 /// A task brief in two parts: what every turn of a role on the task repeats, and what this turn adds (the context

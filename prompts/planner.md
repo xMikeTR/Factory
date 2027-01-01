@@ -25,6 +25,8 @@ Rules the plan is checked against (a plan that breaks any of them is rejected):
   placement of its spec. When the page needs data or components built by other tasks, make the page task `dependsOn` them,
   so it runs last. Only that last page task is held to the placements; if no task writes the page, the plan is rejected.
 - A popup file the brief lists under "Popup files to build" gets exactly one task that writes that exact path (helpers beside it are fine) and nothing else of the list; the page task depends on it and does not write it.
+- The package's `relationshipDesigns` are decided design values on each arrow (retry, timeout, delivery, batch or per item,
+  poll or push). Task instructions must not contradict them, choose other values or leave them open; each task is told them.
 - Every bound decision in the package is listed in `covers` by at least one task, and that task
   touches at least one element the decision binds. That task's verify must prove the decision.
 - Every task has at least one automated verify entry: a shell command that exits 0 on pass.
