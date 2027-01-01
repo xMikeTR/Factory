@@ -272,7 +272,7 @@ public sealed class HandoverCheckTests : IDisposable
         var dll = Path.Combine(AppContext.BaseDirectory, "factory-s2.dll");
         var psi = new System.Diagnostics.ProcessStartInfo("dotnet", [dll, "run", "--repo", repo, "--handover", dir, "--run-id", "r1"])
         { RedirectStandardError = true, RedirectStandardOutput = true, WorkingDirectory = _root };
-        foreach (var k in psi.Environment.Keys.Where(k => k.StartsWith("FACTORY_", StringComparison.Ordinal)).ToList()) psi.Environment.Remove(k);
+        foreach (var k in psi.Environment.Keys.Where(k => k.StartsWith("FACTORY_", StringComparison.OrdinalIgnoreCase)).ToList()) psi.Environment.Remove(k);
         foreach (var k in new[] { "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN" }) psi.Environment.Remove(k);
         psi.Environment["FACTORY_STATE_DIR"] = Path.Combine(_root, "state");
         // Hermetic: no person's factory.json, and a gateway that is configured but unreachable, so a run past the gate fails to connect.
