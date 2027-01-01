@@ -41,12 +41,12 @@ if [ "$collect" = 1 ]; then
   core=tests/Factory.Core.Tests/bin/Debug/net9.0; int=tests/Factory.Integration.Tests/bin/Debug/net9.0
   dotnet build tests/Factory.Core.Tests -c Debug "${bflags[@]}" || { echo "self-ratchet: Core.Tests did not build" >&2; exit 2; }
   "$coverlet" "$core/Factory.Core.Tests.dll" --target dotnet --targetargs "$core/Factory.Core.Tests.dll" \
-    --format cobertura -o "$cov/core/" >/dev/null
+    --format cobertura -o "$cov/core/" >/dev/null || echo "self-ratchet: warning: Core.Tests did not pass; coverage may be lower than usual (see tests-core)" >&2
   [ -s "$cov/core/coverage.cobertura.xml" ] || { echo "self-ratchet: no coverage report from Core.Tests" >&2; exit 2; }
   dotnet build tests/Factory.Integration.Tests -c Debug "${bflags[@]}" || { echo "self-ratchet: Integration.Tests did not build" >&2; exit 2; }
   "$coverlet" "$int/Factory.Integration.Tests.dll" --target dotnet \
     --targetargs "vstest $int/Factory.Integration.Tests.dll --TestCaseFilter:FullyQualifiedName!~Docker" \
-    --format cobertura -o "$cov/int/" >/dev/null
+    --format cobertura -o "$cov/int/" >/dev/null || echo "self-ratchet: warning: Integration.Tests did not pass; coverage may be lower than usual (see tests-integration)" >&2
   [ -s "$cov/int/coverage.cobertura.xml" ] || { echo "self-ratchet: no coverage report from Integration.Tests" >&2; exit 2; }
   echo "self-ratchet: coverage collected in $(( $(date +%s) - t0 )) s" >&2
 fi

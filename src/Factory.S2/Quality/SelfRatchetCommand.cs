@@ -23,13 +23,36 @@ public static class SelfRatchetCommand
         var allowRaise = opts.ContainsKey("allow-raise");
         if (!Directory.Exists(Path.Combine(repo, "src"))) { error.WriteLine($"self-ratchet: no src/ folder in {repo}"); return 2; }
 
-        var reports = ReadReports(opts.GetValueOrDefault("coverage"));
-        var (sizes, functions) = Measure(repo, reports);
-        var baseline = File.Exists(baselinePath) ? ReadBaseline(File.ReadAllText(baselinePath)) : new SelfBaseline(FSharpList<SelfSize>.Empty, FSharpList<SelfFn>.Empty);
         if (!File.Exists(baselinePath) && !allowRaise) { error.WriteLine($"self-ratchet: no baseline at {baselinePath}; create it with --update --allow-raise"); return 2; }
+        List<string> reports;
+        (List<SelfSize> sizes, List<SelfFn> functions) measured;
+        SelfBaseline baseline;
+        try
+        {
+            var coverageDir = opts.GetValueOrDefault("coverage");
+            reports = ReadReports(coverageDir);
+            // Asked for coverage but none found: running on would skip every existing function and pass. It could not run.
+            if (coverageDir is not null && reports.Count == 0) { error.WriteLine($"self-ratchet: --coverage {coverageDir}: no Cobertura report (*.xml) found"); return 2; }
+            measured = Measure(repo, reports);
+            baseline = File.Exists(baselinePath) ? ReadBaseline(File.ReadAllText(baselinePath)) : new SelfBaseline(FSharpList<SelfSize>.Empty, FSharpList<SelfFn>.Empty);
+        }
+        catch (Exception e) when (e is System.Xml.XmlException or JsonException or IOException or InvalidOperationException or NullReferenceException or KeyNotFoundException)
+        {
+            error.WriteLine($"self-ratchet: could not read its inputs: {e.Message}");
+            return 2;
+        }
+        var (sizes, functions) = measured;
+        // Reports read but not one function matched a report line (paths did not resolve): every existing function would be skipped.
+        if (reports.Count > 0 && functions.Count > 0 && functions.All(f => f.CrapValue is null))
+        {
+            error.WriteLine("self-ratchet: coverage reports were read but matched no function (file paths did not resolve); not judging without coverage");
+            return 2;
+        }
 
         var violations = SelfRatchet.check(baseline, ListModule.OfSeq(sizes), ListModule.OfSeq(functions)).ToList();
         var covered = functions.Count(f => f.CrapValue is not null);
+        var lost = baseline.Functions.Count(b => b.CrapValue is not null && functions.FirstOrDefault(f => f.FnKey == b.FnKey) is { CrapValue: null });
+        if (reports.Count > 0 && lost > 0) error.WriteLine($"self-ratchet: warning: {lost} function(s) had coverage in the baseline and none now; they are skipped, not judged");
         output.WriteLine($"self-ratchet: {sizes.Count(s => s.LineCount > FileSizeModule.defaultLimit)} file(s) over {FileSizeModule.defaultLimit} lines, " +
             $"{functions.Count(f => (f.CrapValue?.Value ?? f.Cc * f.Cc + f.Cc) > SelfRatchet.crapLimit)} function(s) over CRAP {SelfRatchet.crapLimit}, " +
             $"{covered} of {functions.Count} tracked function(s) with coverage data ({reports.Count} report(s))");
