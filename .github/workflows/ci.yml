@@ -14,6 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # The designc commit the Factory tests run against. Bump it on purpose, so a designc change cannot turn an unchanged Factory commit red.
+  DESIGNC_SHA: 2fd6f7a2b8aaa3ffb5b6dc3198e538bdaf6f60a4
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
 
@@ -33,7 +35,9 @@ jobs:
         run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
       - name: designc checkout  # preview and features tests run designc's python; without it they skip and coverage drops
         run: |
-          git clone -q --depth 1 https://github.com/xMikeTR/designc.git "$RUNNER_TEMP/designc"
+          git init -q "$RUNNER_TEMP/designc"
+          git -C "$RUNNER_TEMP/designc" fetch -q --depth 1 https://github.com/xMikeTR/designc.git "$DESIGNC_SHA"
+          git -C "$RUNNER_TEMP/designc" checkout -q FETCH_HEAD
           python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
           (cd "$RUNNER_TEMP/designc" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund -s)
           echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
@@ -69,7 +73,9 @@ jobs:
         run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
       - name: designc checkout  # preview and features tests run designc's python; without it they skip and coverage drops
         run: |
-          git clone -q --depth 1 https://github.com/xMikeTR/designc.git "$RUNNER_TEMP/designc"
+          git init -q "$RUNNER_TEMP/designc"
+          git -C "$RUNNER_TEMP/designc" fetch -q --depth 1 https://github.com/xMikeTR/designc.git "$DESIGNC_SHA"
+          git -C "$RUNNER_TEMP/designc" checkout -q FETCH_HEAD
           python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
           (cd "$RUNNER_TEMP/designc" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund -s)
           echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
