@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The designc commit the Factory tests run against. Bump it on purpose, so a designc change cannot turn an unchanged Factory commit red.
+  DESIGNC_SHA: 2fd6f7a2b8aaa3ffb5b6dc3198e538bdaf6f60a4
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tests read git history
+      - uses: actions/setup-dotnet@v4
+        id: dotnet
+        with:
+          dotnet-version: 9.0.x
+      - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
+        run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
+      - name: designc checkout  # preview and features tests run designc's python; without it they skip and coverage drops
+        run: |
+          git init -q "$RUNNER_TEMP/designc"
+          git -C "$RUNNER_TEMP/designc" fetch -q --depth 1 https://github.com/xMikeTR/designc.git "$DESIGNC_SHA"
+          git -C "$RUNNER_TEMP/designc" checkout -q FETCH_HEAD
+          python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
+          (cd "$RUNNER_TEMP/designc" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund -s)
+          echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
+      - name: P checker  # decision checks run `p check`
+        run: dotnet tool install --global p --version 3.1.0
+      - name: Git identity
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+      - name: Restore (locked)
+        run: dotnet restore Factory.sln --locked-mode
+      - name: Build
+        run: dotnet build Factory.sln --no-restore -p:FactoryAnalyzers=false  # warning growth is the warnings ratchet's job
+      - name: Core tests
+        run: dotnet run --no-build --project tests/Factory.Core.Tests
+      - name: Integration tests (no Docker)
+        run: dotnet test tests/Factory.Integration.Tests --no-build --filter "FullyQualifiedName!~Docker"
+      - name: Warnings ratchet
+        run: bash scripts/warnings-ratchet.sh --no-restore
+
+  self-ratchet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        id: dotnet
+        with:
+          dotnet-version: 9.0.x
+      - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
+        run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
+      - name: designc checkout  # preview and features tests run designc's python; without it they skip and coverage drops
+        run: |
+          git init -q "$RUNNER_TEMP/designc"
+          git -C "$RUNNER_TEMP/designc" fetch -q --depth 1 https://github.com/xMikeTR/designc.git "$DESIGNC_SHA"
+          git -C "$RUNNER_TEMP/designc" checkout -q FETCH_HEAD
+          python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
+          (cd "$RUNNER_TEMP/designc" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund -s)
+          echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
+      - name: P checker  # decision checks run `p check`
+        run: dotnet tool install --global p --version 3.1.0
+      - name: Git identity
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+      - name: Size and CRAP ratchet (collects coverage)
+        run: bash scripts/self-ratchet.sh
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # scan the full history
+      - name: Install gitleaks (pinned release)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan history
+        run: $RUNNER_TEMP/gitleaks git --config .gitleaks.toml --redact -v --log-opts="--all --full-history --diff-merges=first-parent" .
