@@ -30,3 +30,16 @@ Exit codes: 0 pass, 1 a check failed, 2 could not run, 3 no record (`--status` o
 The `warnings` stage is the analyzer ratchet ([analyzers.md](analyzers.md)): it fails when a rule's warning count rises above the committed baseline. The build stage runs with `-warnaserror -p:FactoryAnalyzers=false`, so analyzer findings stay warnings.
 
 The `docs` stage fails when a doc line is over its length limit, when the README test counts differ from the run, or when an old system name is still used. It is the reason a test-count change belongs in the same commit as the tests.
+
+## Fast loop
+
+`scripts/fast-check.sh [path ...]` (Windows: `scripts\fast-check.ps1`) builds and tests the **working tree**: no commit, no container, no docker or podman, no model call. Use it while editing; use `selfcheck` before you push.
+
+- No argument: the files changed vs `origin/main` (committed, staged, unstaged, untracked) are mapped to projects. With arguments: a `.csproj`/`.fsproj`, a directory or a file is mapped the same way.
+- `src/Factory.Core/**` or `tests/Factory.Core.Tests/**`: builds Core and `Factory.S2` (so a break in a C# dependent shows), then runs the Core tests (one runner, no filter, about 3 s).
+- `src/Factory.Harness|S2|Quality.FSharp/**` or an Integration test file: `dotnet test` of the Integration project with `--filter` on the file's name (`CliHelp.cs` runs `FullyQualifiedName~CliHelp`). A project file, a lock file or `Fixtures/**` runs every non-Docker test.
+- Tests with `Docker` in their name are always skipped. Output names each step and its seconds; it stops at the first failure. Warnings are not errors here.
+- Measured warm: about 35 s for a Core change, 5 to 10 s for one CLI or Harness file. Cold (first build after a clone): about 70 s.
+- Slow: the whole Integration project (about 70 s, 2,700 tests, many real `git` runs in `Git/*`, `Workspace/*`, `BaselineProbeSplit`, `AcceptanceBaseline`). Keep to a file filter while iterating.
+
+It is not a pass: it does not run `-warnaserror`, the ratchet, sabotage, contracts, docs or the Docker tests, and it records nothing. `selfcheck` stays the gate.
