@@ -442,6 +442,8 @@ Example:
 factory-s2 self-ratchet --coverage .factory/self-ratchet/coverage
 ```
 
+Known limit: functions are keyed by file, qualified name and, for overloads, their source order (`Name#1`, `Name#2`). Adding or removing an overload shifts the keys of the ones after it, so they are judged against a neighbour's baseline or as new. Without coverage data, an existing function is judged at its complexity as a lower bound (CRAP is never below it).
+
 Exit codes: 0 pass, 1 a file or function grew, 2 cannot run.
 
 ### `explain`

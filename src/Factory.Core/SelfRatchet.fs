@@ -28,8 +28,13 @@ module SelfRatchet =
     /// A function with a complexity below this can never pass the limit, even uncovered: it is not tracked.
     let private atRisk (f: SelfFn) = crapAtZero f.Cc > crapLimit
 
+    /// A stored baseline has 2 decimals: "now" counts as grown only when it is more than this above the baseline.
+    let private tolerance = 0.005
+
     /// Keys functions by file, qualified name and their order among same-named ones (overloads): a function that moves
-    /// down its file keeps its key. Coverage is rounded so a baseline written to JSON compares equal.
+    /// down its file keeps its key. CRAP stays unrounded here so it is judged exactly; `update` rounds it for storage.
+    /// Known limit: the `#n` suffix on overloads is source order, so adding or removing an overload shifts the keys of the
+    /// ones after it (they are then judged against a neighbour's baseline, or as new).
     let functions (ms: FunctionMetrics list) : SelfFn list =
         ms
         |> List.sortBy (fun m -> m.Line)
@@ -41,11 +46,11 @@ module SelfRatchet =
                   FnName = name
                   FnKey = if i = 0 then $"{file}::{name}" else $"{file}::{name}#{i}"
                   Cc = m.Cyclomatic
-                  CrapValue = m.Coverage |> Option.map (fun _ -> round2 (Quality.crap m)) }))
+                  CrapValue = m.Coverage |> Option.map (fun _ -> Quality.crap m) }))
         |> List.filter atRisk
 
     /// What the baseline says the function scored: its CRAP, or the worst case when the baseline had no coverage for it.
-    let private baselineValue (b: SelfFn) = defaultArg b.CrapValue (crapAtZero b.Cc)
+    let private baselineValue (b: SelfFn) = defaultArg (b.CrapValue |> Option.map round2) (crapAtZero b.Cc)
 
     /// The files over the limit, for the size rule (paths already filtered to hand-written source by the caller).
     let private sizeViolations (baseline: SelfBaseline) (sizes: SelfSize list) =
@@ -61,13 +66,14 @@ module SelfRatchet =
                     | None -> $"{s.FilePath}: {s.LineCount} lines > limit {limit}, a new file or one not in the baseline (size ratchet)"
                 yield { Where = s.FilePath; Rule = "size"; Text = text } ]
 
-    /// The value a function is judged at, or None when it is skipped (an existing function with no coverage data).
-    let private judged (before: Map<string, SelfFn>) (f: SelfFn) : (float * SelfFn option) option =
+    /// The value a function is judged at. An existing function with no coverage data is judged at its complexity: CRAP is
+    /// never below it (100% covered), so that is a lower bound on what it scores now.
+    let private judged (before: Map<string, SelfFn>) (f: SelfFn) : (float * SelfFn option) =
         match Map.tryFind f.FnKey before, f.CrapValue with
-        | None, Some c -> Some(c, None)
-        | None, None -> Some(crapAtZero f.Cc, None) // new and uncovered: judged as 0% covered
-        | Some b, Some c -> Some(c, Some b)
-        | Some _, None -> None
+        | None, Some c -> c, None
+        | None, None -> crapAtZero f.Cc, None // new and uncovered: judged as 0% covered
+        | Some b, Some c -> c, Some b
+        | Some b, None -> float f.Cc, Some b
 
     let private functionViolations (baseline: SelfBaseline) (current: SelfFn list) =
         let before = baseline.Functions |> List.map (fun f -> f.FnKey, f) |> Map.ofList
@@ -75,18 +81,19 @@ module SelfRatchet =
         let each =
             [ for f in current do
                 match judged before f with
-                | Some(c, None) when c > crapLimit ->
+                | c, None when c > crapLimit ->
                     yield { Where = f.FnFile; Rule = "crap"
-                            Text = $"{f.FnFile}: new function {f.FnName} CRAP {c} > limit {crapLimit} (CRAP ratchet; complexity {f.Cc}{cov f})" }
-                | Some(c, Some b) when c > max crapLimit (baselineValue b) ->
+                            Text = $"{f.FnFile}: new function {f.FnName} CRAP {round2 c} > limit {crapLimit} (CRAP ratchet; complexity {f.Cc}{cov f})" }
+                | c, Some b when c > max crapLimit (baselineValue b) + tolerance ->
+                    let now = if f.CrapValue.IsSome then string (round2 c) else $"at least {c} (no coverage data, complexity as lower bound)"
                     yield { Where = f.FnFile; Rule = "crap"
-                            Text = $"{f.FnFile}: {f.FnName} CRAP {c} > baseline {baselineValue b} (CRAP ratchet; complexity {f.Cc}, was {b.Cc})" }
+                            Text = $"{f.FnFile}: {f.FnName} CRAP {now} > baseline {baselineValue b} (CRAP ratchet; complexity {f.Cc}, was {b.Cc})" }
                 | _ -> () ]
-        // The count of over-limit functions per file may not rise. A skipped function counts at its baseline value.
+        // The count of over-limit functions per file may not rise. An uncovered existing function counts at the larger of its baseline value and its complexity.
         let valueNow (f: SelfFn) =
             match Map.tryFind f.FnKey before, f.CrapValue with
-            | Some b, None -> baselineValue b
-            | _, Some c -> c
+            | Some b, None -> max (baselineValue b) (float f.Cc)
+            | _, Some c -> round2 c
             | None, None -> crapAtZero f.Cc
         let over (fs: (SelfFn * float) list) = fs |> List.filter (fun (_, v) -> v > crapLimit) |> List.groupBy (fun (f, _) -> f.FnFile) |> Map.ofList |> Map.map (fun _ l -> l.Length)
         let now = over (current |> List.map (fun f -> f, valueNow f))
@@ -109,7 +116,10 @@ module SelfRatchet =
         let before = baseline.Functions |> List.map (fun f -> f.FnKey, f) |> Map.ofList
         let fns =
             current
-            |> List.map (fun f -> match Map.tryFind f.FnKey before, f.CrapValue with Some b, None -> b | _ -> f)
+            |> List.map (fun f ->
+                match Map.tryFind f.FnKey before, f.CrapValue with
+                | Some b, None -> b
+                | _ -> { f with CrapValue = f.CrapValue |> Option.map round2 })
             |> List.sortBy (fun f -> f.FnKey)
         { FrozenFiles = sizes |> List.filter (fun s -> s.LineCount > FileSize.defaultLimit) |> List.sortBy (fun s -> s.FilePath)
           Functions = fns }

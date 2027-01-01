@@ -15,61 +15,89 @@ public static class SelfRatchetCommand
 {
     public const string DefaultBaseline = "quality/self-ratchet-baseline.json";
 
+    /// What one run reads: the coverage reports, the measured tree and the committed baseline.
+    private sealed record Inputs(List<string> Reports, List<SelfSize> Sizes, List<SelfFn> Functions, SelfBaseline Baseline);
+
+    /// Input errors are "could not run" (exit 2), never a pass or a crash.
+    private static readonly Type[] InputErrors =
+        [typeof(System.Xml.XmlException), typeof(JsonException), typeof(IOException), typeof(InvalidOperationException), typeof(NullReferenceException), typeof(KeyNotFoundException)];
+
     public static int Run(IReadOnlyDictionary<string, string> opts, TextWriter output, TextWriter error)
     {
         var repo = Path.GetFullPath(opts.GetValueOrDefault("repo") ?? ".");
         var baselinePath = Path.Combine(repo, opts.GetValueOrDefault("baseline") ?? DefaultBaseline);
-        var update = opts.ContainsKey("update");
         var allowRaise = opts.ContainsKey("allow-raise");
-        if (!Directory.Exists(Path.Combine(repo, "src"))) { error.WriteLine($"self-ratchet: no src/ folder in {repo}"); return 2; }
+        var inputs = Load(opts, repo, baselinePath, allowRaise, error);
+        if (inputs is null) return 2;
+        var violations = SelfRatchet.check(inputs.Baseline, ListModule.OfSeq(inputs.Sizes), ListModule.OfSeq(inputs.Functions)).ToList();
+        Summarise(inputs, output, error);
+        return opts.ContainsKey("update") ? WriteUpdate(inputs, violations, baselinePath, allowRaise, output, error) : Report(violations, output);
+    }
 
-        if (!File.Exists(baselinePath) && !allowRaise) { error.WriteLine($"self-ratchet: no baseline at {baselinePath}; create it with --update --allow-raise"); return 2; }
-        List<string> reports;
-        (List<SelfSize> sizes, List<SelfFn> functions) measured;
-        SelfBaseline baseline;
-        try
-        {
-            var coverageDir = opts.GetValueOrDefault("coverage");
-            reports = ReadReports(coverageDir);
-            // Asked for coverage but none found: running on would skip every existing function and pass. It could not run.
-            if (coverageDir is not null && reports.Count == 0) { error.WriteLine($"self-ratchet: --coverage {coverageDir}: no Cobertura report (*.xml) found"); return 2; }
-            measured = Measure(repo, reports);
-            baseline = File.Exists(baselinePath) ? ReadBaseline(File.ReadAllText(baselinePath)) : new SelfBaseline(FSharpList<SelfSize>.Empty, FSharpList<SelfFn>.Empty);
-        }
-        catch (Exception e) when (e is System.Xml.XmlException or JsonException or IOException or InvalidOperationException or NullReferenceException or KeyNotFoundException)
+    /// The inputs, or null (after saying why on error) when the ratchet cannot run.
+    private static Inputs? Load(IReadOnlyDictionary<string, string> opts, string repo, string baselinePath, bool allowRaise, TextWriter error)
+    {
+        var problem = Precheck(repo, baselinePath, allowRaise);
+        if (problem is not null) { error.WriteLine(problem); return null; }
+        try { return Read(opts.GetValueOrDefault("coverage"), repo, baselinePath, error); }
+        catch (Exception e) when (InputErrors.Any(t => t.IsInstanceOfType(e)))
         {
             error.WriteLine($"self-ratchet: could not read its inputs: {e.Message}");
-            return 2;
+            return null;
         }
-        var (sizes, functions) = measured;
+    }
+
+    private static string? Precheck(string repo, string baselinePath, bool allowRaise)
+    {
+        if (!Directory.Exists(Path.Combine(repo, "src"))) return $"self-ratchet: no src/ folder in {repo}";
+        if (!File.Exists(baselinePath) && !allowRaise) return $"self-ratchet: no baseline at {baselinePath}; create it with --update --allow-raise";
+        return null;
+    }
+
+    private static Inputs? Read(string? coverageDir, string repo, string baselinePath, TextWriter error)
+    {
+        var reports = ReadReports(coverageDir);
+        // Asked for coverage but none found: running on would skip every existing function and pass. It could not run.
+        if (coverageDir is not null && reports.Count == 0) { error.WriteLine($"self-ratchet: --coverage {coverageDir}: no Cobertura report (*.xml) found"); return null; }
+        var (sizes, functions, matched) = Measure(repo, reports);
         // Reports read but not one function matched a report line (paths did not resolve): every existing function would be skipped.
-        if (reports.Count > 0 && functions.Count > 0 && functions.All(f => f.CrapValue is null))
-        {
-            error.WriteLine("self-ratchet: coverage reports were read but matched no function (file paths did not resolve); not judging without coverage");
-            return 2;
-        }
+        if (reports.Count > 0 && !matched) { error.WriteLine("self-ratchet: coverage reports were read but matched no function (file paths did not resolve); not judging without coverage"); return null; }
+        return new Inputs(reports, sizes, functions, ReadBaselineOrEmpty(baselinePath));
+    }
 
-        var violations = SelfRatchet.check(baseline, ListModule.OfSeq(sizes), ListModule.OfSeq(functions)).ToList();
-        var covered = functions.Count(f => f.CrapValue is not null);
-        var lost = baseline.Functions.Count(b => b.CrapValue is not null && functions.FirstOrDefault(f => f.FnKey == b.FnKey) is { CrapValue: null });
-        if (reports.Count > 0 && lost > 0) error.WriteLine($"self-ratchet: warning: {lost} function(s) had coverage in the baseline and none now; they are skipped, not judged");
-        output.WriteLine($"self-ratchet: {sizes.Count(s => s.LineCount > FileSizeModule.defaultLimit)} file(s) over {FileSizeModule.defaultLimit} lines, " +
-            $"{functions.Count(f => (f.CrapValue?.Value ?? f.Cc * f.Cc + f.Cc) > SelfRatchet.crapLimit)} function(s) over CRAP {SelfRatchet.crapLimit}, " +
-            $"{covered} of {functions.Count} tracked function(s) with coverage data ({reports.Count} report(s))");
+    private static SelfBaseline ReadBaselineOrEmpty(string baselinePath) =>
+        File.Exists(baselinePath) ? ReadBaseline(File.ReadAllText(baselinePath)) : new SelfBaseline(FSharpList<SelfSize>.Empty, FSharpList<SelfFn>.Empty);
 
-        if (!update)
-        {
-            foreach (var v in violations) output.WriteLine(v.Text);
-            output.WriteLine(violations.Count == 0 ? "self-ratchet: pass" : $"self-ratchet: FAIL, {violations.Count} problem(s) (fix them; do not raise the baseline)");
-            return violations.Count == 0 ? 0 : 1;
-        }
+    private static double WorstOrScore(SelfFn f) => f.CrapValue?.Value ?? f.Cc * f.Cc + f.Cc;
+
+    private static bool LostCoverage(SelfBaseline baseline, List<SelfFn> functions) =>
+        baseline.Functions.Any(b => b.CrapValue is not null && functions.FirstOrDefault(f => f.FnKey == b.FnKey) is { CrapValue: null });
+
+    private static void Summarise(Inputs i, TextWriter output, TextWriter error)
+    {
+        if (i.Reports.Count > 0 && LostCoverage(i.Baseline, i.Functions)) error.WriteLine("self-ratchet: warning: some function(s) had coverage in the baseline and none now; they are skipped, not judged");
+        output.WriteLine($"self-ratchet: {i.Sizes.Count(s => s.LineCount > FileSizeModule.defaultLimit)} file(s) over {FileSizeModule.defaultLimit} lines, " +
+            $"{i.Functions.Count(f => WorstOrScore(f) > SelfRatchet.crapLimit)} function(s) over CRAP {SelfRatchet.crapLimit}, " +
+            $"{i.Functions.Count(f => f.CrapValue is not null)} of {i.Functions.Count} tracked function(s) with coverage data ({i.Reports.Count} report(s))");
+    }
+
+    private static int Report(List<SelfViolation> violations, TextWriter output)
+    {
+        foreach (var v in violations) output.WriteLine(v.Text);
+        output.WriteLine(violations.Count == 0 ? "self-ratchet: pass" : $"self-ratchet: FAIL, {violations.Count} problem(s) (fix them; do not raise the baseline)");
+        return violations.Count == 0 ? 0 : 1;
+    }
+
+    private static int WriteUpdate(Inputs i, List<SelfViolation> violations, string baselinePath, bool allowRaise, TextWriter output, TextWriter error)
+    {
         if (violations.Count > 0 && !allowRaise)
         {
             foreach (var v in violations) output.WriteLine(v.Text);
             error.WriteLine("self-ratchet: --update only lowers the baseline, and the numbers above are higher. Fix them, or add --allow-raise for an agreed raise.");
             return 1;
         }
-        var next = SelfRatchet.update(allowRaise ? new SelfBaseline(FSharpList<SelfSize>.Empty, baseline.Functions) : baseline, ListModule.OfSeq(sizes), ListModule.OfSeq(functions));
+        var from = allowRaise ? new SelfBaseline(FSharpList<SelfSize>.Empty, i.Baseline.Functions) : i.Baseline;
+        var next = SelfRatchet.update(from, ListModule.OfSeq(i.Sizes), ListModule.OfSeq(i.Functions));
         Directory.CreateDirectory(Path.GetDirectoryName(baselinePath)!);
         File.WriteAllText(baselinePath, WriteBaseline(next));
         output.WriteLine($"self-ratchet: wrote {baselinePath} ({next.FrozenFiles.Length} frozen file(s), {next.Functions.Length} tracked function(s))");
@@ -99,7 +127,7 @@ public static class SelfRatchetCommand
     }
 
     /// Every hand-written .cs and .fs file under src/: its line count, and (joined with coverage) its functions.
-    private static (List<SelfSize> Sizes, List<SelfFn> Functions) Measure(string repo, IReadOnlyList<string> reports)
+    private static (List<SelfSize> Sizes, List<SelfFn> Functions, bool Matched) Measure(string repo, IReadOnlyList<string> reports)
     {
         var sizes = new List<SelfSize>();
         var metrics = new List<FunctionMetrics>();
@@ -114,7 +142,9 @@ public static class SelfRatchetCommand
             else if (rel.EndsWith(".fs", StringComparison.Ordinal)) metrics.AddRange(FSharpMetrics.measure(rel, text));
         }
         var joined = Cobertura.Join(metrics, reports);
-        return (sizes, [.. SelfRatchet.functions(ListModule.OfSeq(joined))]);
+        // Checked on the joined metrics, before the tracked (complexity 6+) filter: a report that only hits small functions is valid.
+        var matched = joined.Any(j => j.Coverage is not null);
+        return (sizes, [.. SelfRatchet.functions(ListModule.OfSeq(joined))], matched);
     }
 
     private static SelfBaseline ReadBaseline(string json)

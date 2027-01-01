@@ -40,6 +40,28 @@ let tests: (string * (unit -> unit)) list =
           let b = baselineOf [ m "a.cs" "T.old" 1 9 None ]
           // more complex now but still no coverage data: skipped, and its baseline value still counts in the file
           equal [] (rules (SelfRatchet.check b [] (fns [ m "a.cs" "T.old" 1 15 None ]))) "skipped"
+      "self-ratchet crap: an uncovered existing function is judged at its complexity as a lower bound", fun () ->
+          let b = baselineOf [ m "a.cs" "T.old" 1 6 None ] // baseline 42 (worst case)
+          let vs = SelfRatchet.check b [] (fns [ m "a.cs" "T.old" 1 50 None ])
+          equal [ "a.cs", "crap" ] (rules vs) "cc 50 > baseline 42 fails without coverage"
+          // was under 30 (cc 12, 90% covered: 144 * 0.001 + 12 = 12.14), now complexity 31 with no data: crossed the limit
+          let b2 = baselineOf [ m "a.cs" "T.low" 1 12 (Some 0.9) ]
+          equal [ "a.cs", "crap"; "a.cs", "crap-count" ] (rules (SelfRatchet.check b2 [] (fns [ m "a.cs" "T.low" 1 31 None ]))) "crossed 30"
+          // the per-file count uses max(baseline, cc): another function frozen at 42 now at cc 50 (fails above); a second file function stays
+          let b3 = baselineOf [ m "a.cs" "T.a" 1 6 None; m "a.cs" "T.b" 20 6 (Some 0.9) ]
+          let now = fns [ m "a.cs" "T.a" 1 6 None; m "a.cs" "T.b" 20 31 None ]
+          check (rules (SelfRatchet.check b3 [] now) |> List.contains ("a.cs", "crap-count")) "count rises via cc lower bound"
+      "self-ratchet crap: CRAP is compared unrounded", fun () ->
+          // complexity 12: coverage 0.5 gives exactly 30; find a coverage just under it giving a value in (30, 30.005)
+          let cov = 0.5 - 0.004 / 144.0 / 0.75 // CRAP = 144 * (1-cov)^3 + 12 is about 30.004
+          let f = fns [ m "a.cs" "T.new" 1 12 (Some cov) ]
+          let c = (List.head f).CrapValue.Value
+          check (c > 30.0 && c < 30.005) "about 30.004"
+          // the per-function rule judges it exactly; the per-file count compares rounded values on both sides so it cannot flap
+          equal [ "a.cs", "crap" ] (rules (SelfRatchet.check empty [] f)) "new function at 30.004 fails"
+          // an unchanged function stored at 2 decimals does not flap
+          let stored = SelfRatchet.update empty [] f
+          equal [] (rules (SelfRatchet.check stored [] f)) "unchanged vs its rounded baseline"
       "self-ratchet crap: an existing over-30 function may not get worse", fun () ->
           let b = baselineOf [ m "a.cs" "T.old" 1 12 (Some 0.1) ] // 116.98
           equal [] (rules (SelfRatchet.check b [] (fns [ m "a.cs" "T.old" 1 12 (Some 0.1) ]))) "same"

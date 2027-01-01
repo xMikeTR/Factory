@@ -450,8 +450,8 @@
       "crap": 9
     },
     "src/Factory.Core/SelfRatchet.fs::SelfRatchet.functionViolations": {
-      "cc": 11,
-      "crap": 11
+      "cc": 12,
+      "crap": 12
     },
     "src/Factory.Core/SelfRatchet.fs::SelfRatchet.sizeViolations": {
       "cc": 6,
@@ -2232,10 +2232,6 @@
     "src/Factory.S2/Quality/QualityReport.cs::Factory.S2.Quality.QualityReport.Section": {
       "cc": 12,
       "crap": 12
-    },
-    "src/Factory.S2/Quality/SelfRatchetCommand.cs::Factory.S2.Quality.SelfRatchetCommand.Run": {
-      "cc": 16,
-      "crap": 272
     },
     "src/Factory.S2/Quality/StrykerReport.cs::Factory.S2.Quality.StrykerReport.StatusOf": {
       "cc": 6,
