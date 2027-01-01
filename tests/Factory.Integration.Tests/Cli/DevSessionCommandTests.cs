@@ -366,7 +366,8 @@ public sealed class DevSessionCommandTests : IAsyncLifetime
             Assert.Contains($"port {port} is in use by another process", e.Message);
         }
         finally { listener.Stop(); }
-        Factory.S2.DevSessionCommand.EnsurePortFree(port);
+        // A free port passes. A fresh one, not the port just released: on a busy machine another process can take that one first.
+        Factory.S2.DevSessionCommand.EnsurePortFree(TestPorts.Next());
     }
 
     [Fact]
