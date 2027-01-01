@@ -26,8 +26,11 @@ jobs:
         with:
           fetch-depth: 0  # tests read git history
       - uses: actions/setup-dotnet@v4
+        id: dotnet
         with:
           dotnet-version: 9.0.x
+      - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
+        run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
       - name: Git identity
         run: |
           git config --global user.name ci
@@ -35,9 +38,11 @@ jobs:
       - name: Restore (locked)
         run: dotnet restore Factory.sln --locked-mode
       - name: Build
-        run: dotnet build Factory.sln --no-restore -warnaserror -p:FactoryAnalyzers=false
+        run: dotnet build Factory.sln --no-restore -p:FactoryAnalyzers=false  # warning growth is the warnings ratchet's job
       - name: Core tests
         run: dotnet run --no-build --project tests/Factory.Core.Tests
+      - name: Integration tests (no Docker)
+        run: dotnet test tests/Factory.Integration.Tests --no-build --filter "FullyQualifiedName!~Docker"
       - name: Warnings ratchet
         run: bash scripts/warnings-ratchet.sh --no-restore
 
@@ -49,8 +54,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-dotnet@v4
+        id: dotnet
         with:
           dotnet-version: 9.0.x
+      - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
+        run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
       - name: Git identity
         run: |
           git config --global user.name ci
@@ -74,4 +82,4 @@ jobs:
           echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
       - name: Scan history
-        run: $RUNNER_TEMP/gitleaks git --redact -v --log-opts="--full-history --diff-merges=first-parent" .
+        run: $RUNNER_TEMP/gitleaks git --redact -v --log-opts="--all --full-history --diff-merges=first-parent" .
