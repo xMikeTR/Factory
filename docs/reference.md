@@ -81,6 +81,14 @@ and the message names the missing relationship `From → To`.
   `contracts.lock.json`): optional; `{elements:[{element, code, repo?, allows}]}` is the allow list
   the check above judges against, validated against `elements.json` on load. Without it the allow
   list comes from the model's relationships.
+- **`relationships.json`** (`designc.handover.relationships/1`, schema and example pinned in
+  `tests/Factory.Integration.Tests/Fixtures/designc/`): optional; `{relationships:[{from, to, label, properties}]}`
+  holds the carried `d.*` values of each drawn arrow with at least one coded end (retry, timeout, delivery...). Ends are
+  checked against every element of `elements.json` (an external end is allowed); an unfrozen file, another schema, an
+  unknown end or an entry with no properties is refused, and unknown `d.*` names are carried. It becomes
+  `Handover.RelationshipDesigns` (`relationshipDesigns` in the frozen JSON, written only when not empty) and feeds only
+  the task brief's "Relationships the design has already decided" section (after the bound decisions) and the planner's
+  package. It never changes the allowed edges. Without it, briefs are byte-identical to before.
 - **`change` and `units`** in `handover.yaml` (a change handover; both optional, older handovers have neither and
   read as before): `change: <name>` (`[a-z0-9-]+`) plus `units: [{id, kind: requirement|item, order, jira?,
   requirements?, elements?, in_scope?, touches?}]`, with unique ids and unique orders from 1. `work_item` stays the

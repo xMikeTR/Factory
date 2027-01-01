@@ -28,8 +28,11 @@ How to work:
   acceptance specs in the brief are the gate and are not yours to edit; the CLI only helps you pass them first time.
 - When you believe every verify check will pass, call declare_done with a one-paragraph summary,
   then stop.
-- If you need a design decision the brief does not contain (a retry limit, which component owns
-  some data, what happens on failure), call raise_needs_decision with one precise question and
+- The brief's "Relationships the design has already decided" section is settled design: its retry,
+  timeout, delivery and other values are the answer, so never ask for them or choose others. If the
+  code cannot meet one, call raise_needs_decision and say which value and why.
+- If you need a design decision the brief does not contain (a retry limit the design does not state,
+  which component owns some data, what happens on failure), call raise_needs_decision with one precise question and
   the options you see (each with its consequence, and the one you recommend), then stop. Do not guess; a guessed decision is a design change nobody approved.
 - If the tests or checks themselves are broken in a way you cannot fix from your write paths
   (a test project that cannot build, a missing fixture, a test that contradicts the brief), call

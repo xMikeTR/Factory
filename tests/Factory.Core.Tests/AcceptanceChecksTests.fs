@@ -19,7 +19,7 @@ let private handover checks : Handover =
       Uncovered = []; ApiContracts = []; RequirementRisk = None; RequirementDataClass = None; Ui = []; Tests = None
       ScenarioTests = []; ScenarioSkipped = []; Interfaces = []; ApiContractTexts = []; Dependencies = None; ApiScenarios = []
       Entities = []; PropertyTests = []; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = []
-      AcceptanceChecks = checks; Invariants = [] }
+      AcceptanceChecks = checks; Invariants = []; RelationshipDesigns = [] }
 
 let private orders = { Criterion = "AC-ORD-1"; Spec = spec; Cases = [ case 0 "ready" 2; case 1 "loading" 0; case 2 "empty" 0; case 3 "error" 0 ] }
 

@@ -50,6 +50,22 @@ public sealed class HandoverCheckTests : IDisposable
 
     private static CheckIssue Single(IReadOnlyList<CheckIssue> issues, string code) => Assert.Single(issues, i => i.Code == code);
 
+    private const string Rels = "{\"schema\":\"designc.handover.relationships/1\",\"relationships\":[{\"from\":\"Sys/Api\",\"to\":\"Vendor\",\"label\":\"Fetches\",\"properties\":{\"d.retry\":\"backoff\",\"d.retry.max\":3,\"d.timeout\":2000}}]}";
+
+    private string WithRelationships(string id, string rels) =>
+        Draft(id, [El("Sys", "softwareSystem", null), El(Good, "container", ["src/api/**"]), El("Vendor", "softwareSystem", null, inScope: false)], [("D-1", ["Api"])],
+            "relationships: \"relationships.json\"", new() { ["relationships.json"] = rels });
+
+    [Fact]
+    public async Task A_handover_with_relationship_designs_is_ok_and_an_unknown_end_is_an_error()
+    {
+        var ok = await Check(WithRelationships("20270101-rel00000", Rels));
+        Assert.True(ok.Ok, ok.ToText());
+        var bad = await Check(WithRelationships("20270101-rel00001", Rels.Replace("\"Vendor\"", "\"Nope\"")));
+        Assert.False(bad.Ok);
+        Assert.Contains("'Nope'", bad.ToText());
+    }
+
     [Fact]
     public async Task A_clean_handover_is_ok()
     {

@@ -322,6 +322,14 @@ module Json =
                       Fix = str p io "fix"
                       Scope = strs p io "scope" |> List.map ElementId
                       Rule = (match str p io "rule" with "structured-logging" -> StructuredLogging | other -> fail $"{p}.rule: unknown '{other}' (structured-logging)") })
+              RelationshipDesigns =
+                collect (arr "$" o "relationshipDesigns") (fun p n ->
+                    let ro = obj p n
+                    let props =
+                        match ro.["properties"] with
+                        | :? JsonObject as po -> po |> Seq.map (fun kv -> kv.Key, (match kv.Value with null -> "null" | v -> v.ToJsonString())) |> List.ofSeq
+                        | _ -> fail $"{p}.properties: expected an object"
+                    ({ From = str p ro "from"; To = str p ro "to"; Label = (optStr ro "label" |> Option.defaultValue ""); Properties = props } : RelationshipDesign))
               AcceptanceChecks =
                 match o.["acceptanceChecks"] with
                 | null -> None
@@ -613,6 +621,13 @@ module Json =
                                       "scope", JsonArray(i.Scope |> List.map (fun e -> JsonValue.Create e.Value :> JsonNode) |> Array.ofList)
                                       "rule", JsonValue.Create(rule i.Rule) ])
                            |> Array.ofList)
+                   if not h.RelationshipDesigns.IsEmpty then
+                       let design (r: RelationshipDesign) =
+                           node [ "from", JsonValue.Create r.From
+                                  "to", JsonValue.Create r.To
+                                  "label", JsonValue.Create r.Label
+                                  "properties", node (r.Properties |> List.map (fun (k, v) -> k, JsonNode.Parse v)) ]
+                       "relationshipDesigns", JsonArray(h.RelationshipDesigns |> List.map design |> Array.ofList)
                    match h.AcceptanceChecks with
                    | Some cs ->
                        let caseNode (c: AcceptanceCheckCase) = node [ "index", JsonValue.Create c.Index; "state", JsonValue.Create c.State; "test", JsonValue.Create c.Test; "assertions", JsonValue.Create c.Assertions ]

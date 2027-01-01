@@ -62,6 +62,11 @@ public static class Briefs
                 sb.AppendLine($"- {d.Id.Value}{(task.Covers.Contains(d.Id) ? " (this task proves it)" : "")}: {d.Statement}");
         }
 
+        // What the design states on the arrows at this task's elements (retry, timeout, delivery...). None without relationships.json:
+        // the brief is then byte-identical to what it was.
+        if (RelationshipBrief.section(handover, ListModule.OfSeq(task.Elements.Select(e => e.Value))) is { } relationships)
+            sb.AppendLine().Append(relationships.Value);
+
         // Only for a task that writes a bound screen's page file: any other task's brief is unchanged. A task that merely links the page's
         // element is not told to deliver the page. Another page writer that depends on this one answers for the placements; this one is told so.
         var plan = ListModule.OfSeq(planTasks ?? [task]);
