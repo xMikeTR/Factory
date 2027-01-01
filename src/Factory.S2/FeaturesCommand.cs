@@ -18,6 +18,20 @@ public sealed record FeaturesOptions(string? Registry, string Repo, string Desig
 /// can without a registry's `designc.json` (normally `could_not_run`), nothing is recorded, and that alone does not change the exit code.
 public static class FeaturesCommand
 {
+    /// The command-line entry: `--profile <name>` (saved by `factory-s2 setup profile <name>`) fills in every option not given.
+    public static async Task<int> RunCliAsync(CommandInput i)
+    {
+        var featureArgs = i.Args.ToList();
+        FeaturesProfile? profile = null;
+        if (featureArgs.IndexOf("--profile") is var at and >= 0)
+        {
+            if (at + 1 >= featureArgs.Count) throw new ArgumentException("--profile needs a name");
+            profile = FeaturesProfile.Load(SetupContext.FromProcess().ConfigPath, featureArgs[at + 1]);
+            featureArgs.RemoveRange(at, 2);
+        }
+        return await RunAsync(Parse(featureArgs.ToArray(), Environment.GetEnvironmentVariable("FACTORY_DESIGNC_DIR"), profile), i.Out, i.Error, i.Ct);
+    }
+
     private static readonly string[] Valued = ["registry", "handover", "repo", "designc", "start", "base-url", "start-timeout", "feature", "journey", "item", "adapter", "param", "out", "api-base-url"];
 
     /// `args` are the flags after the command word. `--start` and `--param` repeat. A saved `--profile` fills in every option not given

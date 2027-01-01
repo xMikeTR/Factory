@@ -13,8 +13,9 @@ using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
 using static Factory.S2.ServiceWiring;
 
-// factory-s2 commands, their flags and one example each live in CliHelp.cs (`factory-s2 help`, `factory-s2 help <command>`) and docs/cli.md.
-// A test (CliHelpTests) fails when a `case` below is missing from either, or when either lists a command that does not exist.
+// factory-s2 commands live in one table, CliHelp.All: each entry's help, what it needs before it starts (CommandNeeds) and
+// where it runs. This file applies the needs and calls the entry; a command the table has no Run for yet still runs from the
+// switch below. A test (CliHelpTests) fails when the table, the switch and docs/cli.md disagree.
 
 var cmd = args.FirstOrDefault() ?? "help";
 // `factory-s2 <command> --help` and `-h` show that command's help instead of running it; `factory-s2 --help` shows the list.
@@ -28,20 +29,22 @@ if (repoMap.Primary is not null) opts["repo"] = repoMap.Primary;
 
 try
 {
+    var command = CliHelp.Find(cmd);
+    var needs = command?.Needs ?? CommandNeeds.None;
     // The user-level config file (factory-s2 setup) fills in FACTORY_* variables that are unset, before anything reads the environment.
-    // setup, config and doctor read the file themselves, so they can say where each value comes from.
-    if (cmd is not ("setup" or "config" or "doctor" or "help"))
+    if (needs.HasFlag(CommandNeeds.Config))
         FactoryConfigFile.ApplyToProcess(SetupContext.ConfigPathFrom(
             Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
     // The docker sandbox needs a container engine on the PATH (on Windows also a running podman machine with the image and enough memory): one line and the fix, exit 2, before anything starts.
     Factory.Harness.Sandbox.SandboxProblem? staleImageProblem = null;
-    if (cmd is "preview" or "replay" or "run")
+    if ((needs & (CommandNeeds.Sandbox | CommandNeeds.RunSandbox)) != 0)
     {
+        var forRun = needs.HasFlag(CommandNeeds.RunSandbox);
         IReadOnlyList<string> sandboxNames;
         try { sandboxNames = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")); }
         catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
-        if (await SandboxPreflight.ProblemAsync(sandboxNames, localFallbackOk: cmd == "run" && sandboxNames.Contains("local"), OperatingSystem.IsWindows(),
+        if (await SandboxPreflight.ProblemAsync(sandboxNames, localFallbackOk: forRun && sandboxNames.Contains("local"), OperatingSystem.IsWindows(),
                 n => ExecutableLookup.FindOnProcessPath(n) is not null, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
                 ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None,
                 limitsStatus: v => { if (SandboxPreflight.IsLimitsWarning(v)) Console.Error.WriteLine("warning: " + v); }) is { } sandboxProblem)
@@ -51,48 +54,20 @@ try
         }
         // A stale runner image (no browser declared) only matters to a run that binds UI pages: the run block refuses that one,
         // after the handover is read. Other commands and runs get a warning at most.
-        if (sandboxNames.Contains("docker") && !(cmd == "run" && sandboxNames.Contains("local"))
+        if (sandboxNames.Contains("docker") && !(forRun && sandboxNames.Contains("local"))
             && await SandboxPreflight.StaleImageProblemAsync(sandboxNames, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
                 ContainerEngine.Image(Environment.GetEnvironmentVariable), CancellationToken.None) is { } staleImage)
         {
             staleImageProblem = staleImage;
-            if (cmd != "run") Console.Error.WriteLine("warning: " + staleImage);
+            if (!forRun) Console.Error.WriteLine("warning: " + staleImage);
         }
-        if (cmd == "run" && NpmFeed.LocalProblem(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FACTORY_NPMRC")), sandboxNames) is { } localWarning)
+        if (forRun && NpmFeed.LocalProblem(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FACTORY_NPMRC")), sandboxNames) is { } localWarning)
             Console.Error.WriteLine("warning: " + localWarning);
     }
+    if (command?.Run is { } runEntry)
+        return await runEntry(new CommandInput(cmd, args.Skip(1).ToArray(), opts, repoMap, Console.In, Console.Out, Console.Error, CancellationToken.None));
     switch (cmd)
     {
-        case "validate":
-        {
-            var validation = Validate(opts);
-            if (validation.IsValid) { Console.WriteLine("plan is valid"); return 0; }
-            Console.WriteLine("plan rejected:");
-            foreach (var e in validation.Errors) Console.WriteLine($"  - {e}");
-            return 1;
-        }
-
-        case "check":
-        {
-            var report = await HandoverCheck.RunAsync(CheckInput(args.Skip(1).ToArray()),
-                Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? ""),
-                CancellationToken.None);
-            Console.Write(args.Contains("--json") ? report.ToJson() + "\n" : report.ToText());
-            return report.Ok ? 0 : 1;
-        }
-
-        case "dispatch":
-        {
-            var validation = Validate(opts);
-            if (!validation.IsValid)
-            {
-                foreach (var e in validation.Errors) Console.Error.WriteLine($"  - {e}");
-                return 1;
-            }
-            Console.WriteLine(Core.DispatchJson(Core.Dispatch(validation.Plan)));
-            return 0;
-        }
-
         case "run":
         {
             SafeConsole.Install(); // a closed terminal must not be able to crash the run before its end is recorded
@@ -386,25 +361,6 @@ try
             return result.Shots.Count > 0 ? 0 : 1;
         }
 
-        case "compare-browser":
-        {
-            // factory-s2 compare-browser --repo . --runs id1,id2,...   (each run's acting turns say which browser tool it had)
-            var settings = FactorySettings.FromEnvironment(Required(opts, "repo"), null, null);
-            using var ledger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
-            var stats = await Factory.Harness.Registry.BrowserToolComparison.CompareAsync(ledger, Required(opts, "runs").Split(',', StringSplitOptions.RemoveEmptyEntries), CancellationToken.None);
-            Console.Write(Factory.Harness.Registry.BrowserToolComparison.Render(stats));
-            return 0;
-        }
-
-        case "pull-plan":
-        {
-            var plan = await Factory.Harness.Registry.WorkDigestReport.PullPlanAsync(
-                Required(opts, "registry"), opts.GetValueOrDefault("repo"), opts.GetValueOrDefault("base") ?? "main",
-                int.Parse(opts.GetValueOrDefault("wip") ?? "3", System.Globalization.CultureInfo.InvariantCulture), CancellationToken.None);
-            Console.Write(Factory.Harness.Registry.WorkDigestReport.RenderPullPlan(plan));
-            return 0;
-        }
-
         case "jira-mirror":
         {
             // factory-s2 jira-mirror --registry r --snapshot jira.json [--state jira-mirrored.json] [--applied] [--no-flag]
@@ -468,26 +424,6 @@ try
             return drift > 0 ? 2 : 0;
         }
 
-        case "metrics":
-        {
-            var m = await Factory.Harness.Registry.WorkDigestReport.MetricsAsync(
-                Required(opts, "registry"), opts.GetValueOrDefault("repo"), opts.GetValueOrDefault("base") ?? "main", CancellationToken.None);
-            Console.Write(Factory.Harness.Registry.WorkDigestReport.RenderMetrics(m));
-            return 0;
-        }
-
-        case "self-ratchet":
-            return SelfRatchetCommand.Run(opts, Console.Out, Console.Error);
-
-        case "stop":
-            return await StopCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
-
-        case "arch":
-            return await ArchCheck.RunAsync(args.Skip(1).ToArray(), opts, repoMap, Console.Out, Console.Error, CancellationToken.None);
-
-        case "explain":
-            return await ExplainCommand.RunAsync(args.Skip(1).ToArray(), opts, Console.Out, Console.Error, CancellationToken.None);
-
         case "budget":
         {
             // Per-item token spend (every run whose handover names the item) against .factory/policy.yaml `budget:`.
@@ -534,43 +470,6 @@ try
             return recorded switch { Factory.Harness.Registry.ParityRecording.Pass => 0, Factory.Harness.Registry.ParityRecording.Fail => 1, _ => 3 };
         }
 
-        case "setup":
-        case "config":
-        case "doctor":
-            return await SetupCommands.RunAsync(cmd, args.Skip(1).ToArray(), SetupContext.FromProcess(), Console.In, Console.Out, Console.Error, CancellationToken.None);
-
-        case "kit":
-            return KitCommand.Run(args.Skip(1).ToArray(), KitCommand.ShippedRoot, Console.Out, Console.Error);
-
-        case "features":
-        {
-            // --profile <name>: the saved run profile (factory-s2 setup profile <name>) fills in every option not given here
-            var featureArgs = args.Skip(1).ToList();
-            FeaturesProfile? profile = null;
-            if (featureArgs.IndexOf("--profile") is var at and >= 0)
-            {
-                if (at + 1 >= featureArgs.Count) throw new ArgumentException("--profile needs a name");
-                profile = FeaturesProfile.Load(SetupContext.FromProcess().ConfigPath, featureArgs[at + 1]);
-                featureArgs.RemoveRange(at, 2);
-            }
-            return await FeaturesCommand.RunAsync(FeaturesCommand.Parse(featureArgs.ToArray(), Environment.GetEnvironmentVariable("FACTORY_DESIGNC_DIR"), profile),
-                Console.Out, Console.Error, CancellationToken.None);
-        }
-
-        case "dev-session":
-        {
-            SafeConsole.Install();
-            return await DevSessionCommand.StartAsync(Required(opts, "repo"), Required(opts, "command"),
-                Required(opts, "port"), opts.GetValueOrDefault("ready-path") ?? "/",
-                opts.GetValueOrDefault("ready-timeout") ?? "60", opts.GetValueOrDefault("base") ?? "HEAD", Console.Out, Console.Error, opts.GetValueOrDefault("check-profile"));
-        }
-
-        case "dev-session-status":
-            return DevSessionCommand.Status(Required(opts, "repo"), Required(opts, "session"), Console.Out);
-
-        case "dev-session-stop":
-            return DevSessionCommand.Stop(Required(opts, "repo"), Required(opts, "session"), Console.Out);
-
         case "preview":
         {
             // Not an agent run: the preview test is generated from the spec. Only the runner image can render an approvable baseline.
@@ -601,39 +500,6 @@ try
                 Environment.GetEnvironmentVariable("FACTORY_UI_CMD") ?? Factory.S2.UiPageCheck.DefaultCommand), CancellationToken.None);
             (result.ExitCode == 0 ? Console.Out : Console.Error).WriteLine(result.Message);
             return result.ExitCode;
-        }
-
-        case "parity-decisions":
-        {
-            // One open needs_decision per scenario whose latest parity_result failed: build it like legacy, or ask the PO.
-            var raised = await Factory.Harness.Registry.ParityDecisionReport.RaiseAsync(
-                Required(opts, "registry"), DateTimeOffset.UtcNow, CancellationToken.None);
-            Console.WriteLine(raised == 0 ? "no new uncovered parity differences" : $"{raised} needs_decision raised for failed parity scenarios");
-            return raised == 0 ? 0 : 2;
-        }
-
-        case "gate-shadow":
-        {
-            var settings = FactorySettings.FromEnvironment(opts.GetValueOrDefault("repo") ?? ".", null, null);
-            using var shadowLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
-            var gate = new JiraTransitionGate(AcsToolPolicy.Load(Environment.GetEnvironmentVariable("FACTORY_POLICY_DIR") ?? AcsToolPolicy.DefaultDirectory),
-                shadowLedger, enforce: false);
-            var rows = await GateShadow.RunAsync(gate, "gate-shadow-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture), await File.ReadAllTextAsync(Required(opts, "cases")));
-            Console.Write(GateShadow.Render(rows));
-            return rows.All(r => r.Agrees) ? 0 : 2;
-        }
-
-        case "intake":
-        {
-            var why = await Factory.Harness.Registry.BugIntake.RecordAsync(
-                Required(opts, "registry"),
-                new Factory.Harness.Registry.BugIntakeRequest(
-                    Required(opts, "id"), Required(opts, "summary"), Required(opts, "spec"), Required(opts, "origin"),
-                    Required(opts, "ref"), opts.GetValueOrDefault("gate") ?? "", opts.GetValueOrDefault("strengthens"),
-                    opts.GetValueOrDefault("caught-by")),
-                DateTimeOffset.UtcNow, CancellationToken.None);
-            Console.WriteLine(why is null ? $"escape {opts["id"]} recorded" : $"not closed: {why}");
-            return why is null ? 0 : 1;
         }
 
         case "mutation-full":

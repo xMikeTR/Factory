@@ -9,9 +9,12 @@ public static class SafeConsole
 {
     public static void Install()
     {
-        Console.SetOut(TextWriter.Synchronized(new Quiet(Console.Out)));
-        Console.SetError(TextWriter.Synchronized(new Quiet(Console.Error)));
+        Console.SetOut(Protect(Console.Out));
+        Console.SetError(Protect(Console.Error));
     }
+
+    /// The same protection for a writer handed in, such as a table command's stdout: a closed terminal no longer throws.
+    public static TextWriter Protect(TextWriter writer) => TextWriter.Synchronized(new Quiet(writer));
 
     private sealed class Quiet(TextWriter inner) : TextWriter
     {
