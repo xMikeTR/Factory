@@ -74,6 +74,9 @@ let tests: (string * (unit -> unit)) list =
           let vs = SelfRatchet.check b [] now
           equal [ "a.cs", "crap" ] (rules vs) "41.00923 > 41.00006 fails"
           check ((List.head vs).Text.Contains "CRAP 41.01 > baseline 41 ") "the message shows the rise"
+          let close = SelfRatchet.check (SelfRatchet.update true empty [] (fns [ m "a.cs" "T.c" 1 31 (Some (299.0 / 300.0)) ])) [] (fns [ m "a.cs" "T.c" 1 31 (Some (298.0 / 299.0)) ])
+          equal [ "a.cs", "crap" ] (rules close) "a rise in the 7th decimal fails"
+          check (not ((List.head close).Text.Contains "31.000036 > baseline 31.000036")) "and is shown as a rise"
       "self-ratchet update: a plain update never raises a stored value", fun () ->
           let was = fns [ m "a.cs" "T.big" 1 13 (Some 0.5) ] // 34.125
           let b = SelfRatchet.update true empty [] was

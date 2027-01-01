@@ -22,9 +22,11 @@ module SelfRatchet =
 
     let private round2 (x: float) = System.Math.Round(x, 2)
 
-    /// For messages only: 2 decimals, or 6 when 2 would make a real rise look like no change. Stored values are exact.
+    /// For messages only: 2 decimals, or full round-trip precision when 2 would make a real rise look like no change.
+    /// Stored values are exact.
     let private show (x: float) (other: float) =
-        if round2 x = round2 other && x <> other then string (System.Math.Round(x, 6)) else string (round2 x)
+        if round2 x = round2 other && x <> other then x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+        else string (round2 x)
 
     /// CRAP with no coverage at all: the worst a function of this complexity can score.
     let private crapAtZero (cc: int) = float cc * float cc + float cc
