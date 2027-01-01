@@ -38,12 +38,12 @@ files=$(printf '%s\n' "$files" | sed -e "s#^$root/##" -e 's#^\./##' | grep -v '^
 do_core=0; do_int=0; int_all=0; builds=(); tokens=()
 while IFS= read -r f; do
   case "$f" in
-    src/Factory.Core/*|tests/Factory.Core.Tests/*|*Factory.Core.fsproj|*Factory.Core.Tests.fsproj) do_core=1; builds+=(src/Factory.S2/Factory.S2.csproj) ;;
+    src/Factory.Core|tests/Factory.Core.Tests|src/Factory.Core/*|tests/Factory.Core.Tests/*|*Factory.Core.fsproj|*Factory.Core.Tests.fsproj) do_core=1; builds+=(src/Factory.S2/Factory.S2.csproj) ;;
     src/Factory.Harness|src/Factory.Harness/*|src/Factory.S2|src/Factory.S2/*|src/Factory.Quality.FSharp|src/Factory.Quality.FSharp/*)
       do_int=1
       case "$f" in *.csproj|*.fsproj|*.props|packages.lock.json|*/packages.lock.json|*/) int_all=1 ;;
         *) if [ -f "$f" ]; then b=$(basename "$f"); b=${b%%.*}; tokens+=("$b"); else int_all=1; fi ;; esac ;;
-    tests/Factory.Integration.Tests/Fixtures/*|tests/fixtures/*|tests/Factory.Integration.Tests/*.csproj|tests/Factory.Integration.Tests/packages.lock.json) do_int=1; int_all=1 ;;
+    tests/Factory.Integration.Tests|tests/Factory.Integration.Tests/Fixtures/*|tests/fixtures/*|tests/Factory.Integration.Tests/*.csproj|tests/Factory.Integration.Tests/packages.lock.json) do_int=1; int_all=1 ;;
     tests/Factory.Integration.Tests/*.cs) do_int=1; b=$(basename "$f"); b=${b%%.*}; tokens+=("${b%Tests}") ;;
     Directory.Build.props|Directory.Packages.props) do_core=1; do_int=1; int_all=1 ;;
     *) ;;

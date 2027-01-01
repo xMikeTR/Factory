@@ -5,7 +5,7 @@
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Paths)
 $ErrorActionPreference = 'Stop'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; $env:DOTNET_NOLOGO = '1'
-if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { Write-Error "fast-check: dotnet is not on PATH"; exit 2 }
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine("fast-check: dotnet is not on PATH"); exit 2 }
 Set-Location (Join-Path $PSScriptRoot '..')
 $coreTests = 'tests/Factory.Core.Tests/Factory.Core.Tests.fsproj'
 $intTests = 'tests/Factory.Integration.Tests/Factory.Integration.Tests.csproj'
@@ -14,7 +14,7 @@ $bflags = @('-p:FactoryAnalyzers=false', '-v:q', '-nologo', '-clp:NoSummary')
 if ($Paths -and $Paths.Count -gt 0) { $files = $Paths }
 else {
     $base = (git rev-parse --verify --quiet origin/main); if (-not $base) { $base = (git rev-parse --verify --quiet main) }
-    if (-not $base) { Write-Error "fast-check: no origin/main to diff against; pass paths"; exit 2 }
+    if (-not $base) { [Console]::Error.WriteLine("fast-check: no origin/main to diff against; pass paths"); exit 2 }
     $files = @(git diff --name-only "$base...HEAD"; git diff --name-only HEAD; git ls-files --others --exclude-standard) | Sort-Object -Unique
 }
 $root = (Get-Location).Path
@@ -23,13 +23,13 @@ if (-not $files) { Write-Host "fast-check: nothing changed vs origin/main; nothi
 
 $doCore = $false; $doInt = $false; $intAll = $false; $tokens = @()
 foreach ($f in $files) {
-    if ($f -like 'src/Factory.Core/*' -or $f -like 'tests/Factory.Core.Tests/*') { $doCore = $true }
+    if ($f -match '^(src/Factory\.Core|tests/Factory\.Core\.Tests)(/|$)') { $doCore = $true }
     elseif ($f -match '^src/Factory\.(Harness|S2|Quality\.FSharp)/') {
         $doInt = $true
         if ($f -match '\.(csproj|fsproj|props)$|packages\.lock\.json$' -or -not (Test-Path $f)) { $intAll = $true }
         else { $tokens += ([IO.Path]::GetFileName($f) -split '\.')[0] }
     }
-    elseif ($f -like 'tests/Factory.Integration.Tests/Fixtures/*' -or $f -like 'tests/fixtures/*' -or $f -match '^tests/Factory\.Integration\.Tests/(.*\.csproj|packages\.lock\.json)$') { $doInt = $true; $intAll = $true }
+    elseif ($f -eq 'tests/Factory.Integration.Tests' -or $f -like 'tests/Factory.Integration.Tests/Fixtures/*' -or $f -like 'tests/fixtures/*' -or $f -match '^tests/Factory\.Integration\.Tests/(.*\.csproj|packages\.lock\.json)$') { $doInt = $true; $intAll = $true }
     elseif ($f -like 'tests/Factory.Integration.Tests/*.cs') { $doInt = $true; $tokens += (([IO.Path]::GetFileName($f) -split '\.')[0] -replace 'Tests$', '') }
     elseif ($f -in 'Directory.Build.props', 'Directory.Packages.props') { $doCore = $true; $doInt = $true; $intAll = $true }
 }
