@@ -1,0 +1,12 @@
+# gitleaks rules: the defaults, less the invented test credentials.
+# Allowed by value, not fingerprint: a fingerprint names one commit, so the same test token on another branch would fail again.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "invented test credentials"
+regexes = [
+  '''^tok-invented-[0-9a-f]{10}$''',
+  '''^tok-9f8e7d6c5b4a-invented$''',
+  '''^sk-canary-0123456789$''',
+]

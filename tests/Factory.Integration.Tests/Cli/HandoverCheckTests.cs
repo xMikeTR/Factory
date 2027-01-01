@@ -273,7 +273,13 @@ public sealed class HandoverCheckTests : IDisposable
         var psi = new System.Diagnostics.ProcessStartInfo("dotnet", [dll, "run", "--repo", repo, "--handover", dir, "--run-id", "r1"])
         { RedirectStandardError = true, RedirectStandardOutput = true, WorkingDirectory = _root };
         psi.Environment["FACTORY_STATE_DIR"] = Path.Combine(_root, "state");
-        foreach (var k in new[] { "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN" }) psi.Environment.Remove(k);
+        foreach (var k in new[] { "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_PROVIDER" }) psi.Environment.Remove(k);
+        // Hermetic: no person's factory.json, and a gateway that is configured but unreachable, so a run past the gate fails to connect.
+        psi.Environment["FACTORY_CONFIG"] = Path.Combine(_root, "no-factory.json");
+        psi.Environment["FACTORY_GATEWAY_KEY"] = "unused";
+        psi.Environment["FACTORY_GATEWAY_URL"] = "http://127.0.0.1:9/v1";
+        psi.Environment["FACTORY_SANDBOX"] = "local";
+        psi.Environment["FACTORY_REVIEWER_SAME_FAMILY"] = "allow";
         using var proc = System.Diagnostics.Process.Start(psi)!;
         var err = await proc.StandardError.ReadToEndAsync();
         await proc.WaitForExitAsync();

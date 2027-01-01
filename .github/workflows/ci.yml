@@ -31,6 +31,8 @@ jobs:
           dotnet-version: 9.0.x
       - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
         run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
+      - name: P checker  # decision checks run `p check`
+        run: dotnet tool install --global p --version 3.1.0
       - name: Git identity
         run: |
           git config --global user.name ci
@@ -59,6 +61,8 @@ jobs:
           dotnet-version: 9.0.x
       - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
         run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
+      - name: P checker  # decision checks run `p check`
+        run: dotnet tool install --global p --version 3.1.0
       - name: Git identity
         run: |
           git config --global user.name ci
@@ -82,4 +86,4 @@ jobs:
           echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
       - name: Scan history
-        run: $RUNNER_TEMP/gitleaks git --redact -v --log-opts="--all --full-history --diff-merges=first-parent" .
+        run: $RUNNER_TEMP/gitleaks git --config .gitleaks.toml --redact -v --log-opts="--all --full-history --diff-merges=first-parent" .
