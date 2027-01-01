@@ -6,6 +6,8 @@
 > architecture aggregation.
 > Change history (dated notes on what each change added): [docs/changes/history.md](docs/changes/history.md).
 
+> Current state: context source is `FACTORY_CONTEXT_SOURCE=none|file|designc` (default `none`; `file` needs `FACTORY_CONTEXT_DIR`, `designc` needs `FACTORY_DESIGNC_CORE`).
+
 ## System Overview
 
 System 2 of the design-to-code factory. It takes a handover frozen by System 1 (Designc) and
