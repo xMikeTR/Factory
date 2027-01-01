@@ -31,6 +31,11 @@ jobs:
           dotnet-version: 9.0.x
       - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
         run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
+      - name: designc checkout  # preview and features tests run designc's python; without it they skip and coverage drops
+        run: |
+          git clone -q --depth 1 https://github.com/xMikeTR/designc.git "$RUNNER_TEMP/designc"
+          python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
+          echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
       - name: P checker  # decision checks run `p check`
         run: dotnet tool install --global p --version 3.1.0
       - name: Git identity
@@ -61,6 +66,11 @@ jobs:
           dotnet-version: 9.0.x
       - name: Pin that SDK  # the runner may have a newer SDK, which changes the warning set
         run: dotnet new globaljson --sdk-version "${{ steps.dotnet.outputs.dotnet-version }}" --force
+      - name: designc checkout  # preview and features tests run designc's python; without it they skip and coverage drops
+        run: |
+          git clone -q --depth 1 https://github.com/xMikeTR/designc.git "$RUNNER_TEMP/designc"
+          python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
+          echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
       - name: P checker  # decision checks run `p check`
         run: dotnet tool install --global p --version 3.1.0
       - name: Git identity
