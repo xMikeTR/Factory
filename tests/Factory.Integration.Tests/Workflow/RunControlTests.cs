@@ -257,7 +257,12 @@ public class RunControlTests
         // the request lands as the last task passes, right before the team's merge into integration (the held-during-merge case is the guard test above)
         f.H.Ledger.OnAppend = e =>
         {
-            if (e.Kind == LedgerKinds.TaskEvent && e.TaskId == "T-002" && e.Outcome == "Passed") StopRequest.Write(f.RunDir, StopRequest.Cancel);
+            if (e.Kind != LedgerKinds.TaskEvent || e.TaskId != "T-002" || e.Outcome != "Passed") return;
+            StopRequest.Write(f.RunDir, StopRequest.Cancel);
+            // wait for the watcher's poll to apply it, so it lands before the merge and not during or after it
+            var waited = Stopwatch.StartNew();
+            while (!cts.IsCancellationRequested && waited.Elapsed < TimeSpan.FromSeconds(10)) Thread.Sleep(10);
+            Assert.True(cts.IsCancellationRequested, "the watcher never applied the stop");
         };
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => f.RunAsync(cts.Token));
