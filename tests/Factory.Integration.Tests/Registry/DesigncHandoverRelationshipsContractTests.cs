@@ -17,7 +17,7 @@ public class DesigncHandoverRelationshipsContractTests
 
     private static string Fx(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", "designc", name);
 
-    private static Task<Handover> Load(string dir) => new DesigncHandoverReader().LoadAsync(dir, S2Config.Default, CancellationToken.None);
+    private static Task<Handover> LoadAsync(string dir) => new DesigncHandoverReader().LoadAsync(dir, S2Config.Default, CancellationToken.None);
 
     private static JsonObject Element(string id, string? code)
     {
@@ -48,7 +48,7 @@ public class DesigncHandoverRelationshipsContractTests
         return dir;
     }
 
-    private static async Task<string> Refused(string dir) => (await Assert.ThrowsAsync<FactoryRejectedException>(() => Load(dir))).Message;
+    private static async Task<string> RefusedAsync(string dir) => (await Assert.ThrowsAsync<FactoryRejectedException>(() => LoadAsync(dir))).Message;
 
     private static string Prop(RelationshipDesign r, string name) => r.Properties.Single(p => p.Item1 == name).Item2;
 
@@ -64,7 +64,7 @@ public class DesigncHandoverRelationshipsContractTests
     [Fact]
     public async Task The_contract_example_is_readable_with_an_external_end_and_numbers_kept_as_numbers()
     {
-        var rels = (await Load(Dir())).RelationshipDesigns;
+        var rels = (await LoadAsync(Dir())).RelationshipDesigns;
         Assert.Equal(3, rels.Length);
         var forecasts = rels.Single(r => r.Label == "Fetches forecasts");
         Assert.Equal((Adapter, Vendor), (forecasts.From, forecasts.To));
@@ -75,36 +75,36 @@ public class DesigncHandoverRelationshipsContractTests
     }
 
     [Fact]
-    public async Task Without_the_key_there_are_no_relationship_designs() => Assert.Empty((await Load(Dir(withKey: false))).RelationshipDesigns);
+    public async Task Without_the_key_there_are_no_relationship_designs() => Assert.Empty((await LoadAsync(Dir(withKey: false))).RelationshipDesigns);
 
     [Fact]
     public async Task Another_schema_is_refused() =>
-        Assert.Contains("designc.handover.relationships/1", await Refused(Dir(r => r["schema"] = "designc.handover.relationships/2")));
+        Assert.Contains("designc.handover.relationships/1", await RefusedAsync(Dir(r => r["schema"] = "designc.handover.relationships/2")));
 
     [Fact]
     public async Task An_end_not_in_elements_json_is_refused() =>
-        Assert.Contains("'Nope'", await Refused(Dir(r => r["relationships"]![1]!["to"] = "Nope")));
+        Assert.Contains("'Nope'", await RefusedAsync(Dir(r => r["relationships"]![1]!["to"] = "Nope")));
 
     [Fact]
     public async Task An_entry_with_no_properties_is_refused() =>
-        Assert.Contains("no properties", await Refused(Dir(r => r["relationships"]![2]!["properties"] = new JsonObject())));
+        Assert.Contains("no properties", await RefusedAsync(Dir(r => r["relationships"]![2]!["properties"] = new JsonObject())));
 
     [Fact]
     public async Task An_unfrozen_relationships_file_is_refused() =>
-        Assert.Contains("relationships.json", await Refused(Dir(freeze: false)));
+        Assert.Contains("relationships.json", await RefusedAsync(Dir(freeze: false)));
 
     [Fact]
     public async Task An_unknown_design_property_is_carried()
     {
-        var rels = (await Load(Dir(r => r["relationships"]![2]!["properties"]!["d.cache.ttl"] = 60))).RelationshipDesigns;
+        var rels = (await LoadAsync(Dir(r => r["relationships"]![2]!["properties"]!["d.cache.ttl"] = 60))).RelationshipDesigns;
         Assert.Equal("60", Prop(rels.Single(r => r.Label == "Fetches warnings"), "d.cache.ttl"));
     }
 
     [Fact]
     public async Task The_allowed_edges_are_the_same_with_and_without_the_file()
     {
-        var with = await Load(Dir());
-        var without = await Load(Dir(withKey: false));
+        var with = await LoadAsync(Dir());
+        var without = await LoadAsync(Dir(withKey: false));
         Assert.Equal(without.Relationships, with.Relationships);
         Assert.NotEmpty(with.Relationships);
     }
@@ -112,7 +112,7 @@ public class DesigncHandoverRelationshipsContractTests
     [Fact]
     public async Task The_designs_survive_the_frozen_handover_json()
     {
-        var h = await Load(Dir());
+        var h = await LoadAsync(Dir());
         Assert.Equal(h.RelationshipDesigns, FactoryCore.ParseHandover(FactoryCore.HandoverJson(h)).RelationshipDesigns);
     }
 
@@ -124,14 +124,14 @@ public class DesigncHandoverRelationshipsContractTests
     [Fact]
     public async Task The_calling_tasks_brief_shows_the_values_and_a_brief_without_the_file_is_unchanged()
     {
-        var with = await Load(Dir());
+        var with = await LoadAsync(Dir());
         var brief = Factory.S2.Teams.Briefs.Task(with, Task(Adapter), [], null, null, null).Text;
         Assert.Contains("## Relationships the design has already decided", brief);
         Assert.Contains("- This element calls `Weather Vendor` (\"Fetches forecasts\"): interaction sync; retry backoff; at most 3 retries after the first attempt; timeout 2000 ms", brief);
         Assert.Contains("  Why: The vendor is slow at peak times.", brief);
         Assert.True(brief.IndexOf("Bound decisions", StringComparison.Ordinal) < brief.IndexOf("## Relationships the design", StringComparison.Ordinal));
 
-        var without = await Load(Dir(withKey: false));
+        var without = await LoadAsync(Dir(withKey: false));
         var plain = Factory.S2.Teams.Briefs.Task(without, Task(Adapter), [], null, null, null).Text;
         Assert.DoesNotContain("Relationships the design", plain);
         var section = RelationshipBrief.section(with, FactoryCore.ToList([Adapter])).Value;

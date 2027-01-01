@@ -85,8 +85,9 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var (uiUnchecked, uiRequired) = UiContractGaps(manifest, errors);
         var pobserve = PObserve(manifest, errors);
         var acceptanceChecks = AcceptanceChecksReader.Read(manifest, files, errors);
-        var invariants = ReadInvariants(manifest, files, resolved?.Elements.Select(e => e.Id) ?? [], errors);
-        var relationshipDesigns = RelationshipDesignsReader.Read(manifest, files, resolved?.Elements.Select(e => e.Id) ?? [], errors);
+        var elementIds = resolved?.Elements.Select(e => e.Id).ToList() ?? [];
+        var invariants = ReadInvariants(manifest, files, elementIds, errors);
+        var relationshipDesigns = RelationshipDesignsReader.Read(manifest, files, elementIds, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(

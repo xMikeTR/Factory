@@ -424,6 +424,15 @@ module Json =
 
     let private riskName = function Low -> "low" | Medium -> "medium" | High -> "high"
 
+    /// `relationshipDesigns`, only when there are some: a handover without them writes as before.
+    let private relationshipDesignsField (ds: RelationshipDesign list) : (string * JsonNode) list =
+        let design (r: RelationshipDesign) =
+            node [ "from", JsonValue.Create r.From
+                   "to", JsonValue.Create r.To
+                   "label", JsonValue.Create r.Label
+                   "properties", node (r.Properties |> List.map (fun (k, v) -> k, JsonNode.Parse v)) ]
+        if ds.IsEmpty then [] else [ "relationshipDesigns", JsonArray(ds |> List.map design |> Array.ofList) :> JsonNode ]
+
     /// Inverse of parseHandover: how a handover read from Designc is frozen into a run directory.
     let writeHandover (h: Handover) : string =
         let element (e: ElementSpec) =
@@ -621,13 +630,7 @@ module Json =
                                       "scope", JsonArray(i.Scope |> List.map (fun e -> JsonValue.Create e.Value :> JsonNode) |> Array.ofList)
                                       "rule", JsonValue.Create(rule i.Rule) ])
                            |> Array.ofList)
-                   if not h.RelationshipDesigns.IsEmpty then
-                       let design (r: RelationshipDesign) =
-                           node [ "from", JsonValue.Create r.From
-                                  "to", JsonValue.Create r.To
-                                  "label", JsonValue.Create r.Label
-                                  "properties", node (r.Properties |> List.map (fun (k, v) -> k, JsonNode.Parse v)) ]
-                       "relationshipDesigns", JsonArray(h.RelationshipDesigns |> List.map design |> Array.ofList)
+                   yield! relationshipDesignsField h.RelationshipDesigns
                    match h.AcceptanceChecks with
                    | Some cs ->
                        let caseNode (c: AcceptanceCheckCase) = node [ "index", JsonValue.Create c.Index; "state", JsonValue.Create c.State; "test", JsonValue.Create c.Test; "assertions", JsonValue.Create c.Assertions ]
