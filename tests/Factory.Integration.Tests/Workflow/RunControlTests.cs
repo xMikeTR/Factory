@@ -248,18 +248,18 @@ public class RunControlTests
     }
 
     [Fact]
-    public async Task A_cancel_that_lands_just_before_a_team_merge_leaves_the_integration_branch_clean_and_not_half_merged()
+    public async Task A_cancel_that_lands_as_the_last_task_passes_stops_the_run_before_the_team_merge_and_leaves_integration_clean()
     {
         using var f = await Fixture.CreateAsync();
         f.Model.ForTask("T-001", Works(One)).ForTask("T-002", Works(Two));
         using var cts = new CancellationTokenSource();
         using var host = RunControlHost.Start(f.RunDir, Run, cts, poll: TimeSpan.FromMilliseconds(50), signals: false, say: _ => { });
-        // the request lands as the last task passes, right before the team's merge into integration (the held-during-merge case is the guard test above)
+        // the request lands as the last task passes, so the run stops before the team's merge into integration
+        // (a stop that arrives during the merge is the guard test above; waiting here keeps the 50 ms poll from missing the window)
         f.H.Ledger.OnAppend = e =>
         {
             if (e.Kind != LedgerKinds.TaskEvent || e.TaskId != "T-002" || e.Outcome != "Passed") return;
             StopRequest.Write(f.RunDir, StopRequest.Cancel);
-            // wait for the watcher's poll to apply it, so it lands before the merge and not during or after it
             var waited = Stopwatch.StartNew();
             while (!cts.IsCancellationRequested && waited.Elapsed < TimeSpan.FromSeconds(10)) Thread.Sleep(10);
             Assert.True(cts.IsCancellationRequested, "the watcher never applied the stop");
@@ -271,6 +271,7 @@ public class RunControlTests
         Assert.Equal("", (await f.H.GitIn(integration, "status", "--porcelain")).Output.Trim());
         var mergeHead = (await f.H.GitIn(integration, "rev-parse", "--git-path", "MERGE_HEAD")).Output.Trim();
         Assert.False(File.Exists(Path.IsPathRooted(mergeHead) ? mergeHead : Path.Combine(integration, mergeHead)));            // no half-merged state
+        Assert.Equal("", (await f.H.GitIn(integration, "log", "--oneline", "--grep", "factory: merge")).Output.Trim());   // the team was never merged in
     }
 
     /// A PR host whose "open the PR" step is where the stop arrives, and which waits until the guard has held it.
