@@ -35,6 +35,7 @@ jobs:
         run: |
           git clone -q --depth 1 https://github.com/xMikeTR/designc.git "$RUNNER_TEMP/designc"
           python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
+          (cd "$RUNNER_TEMP/designc" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund -s)
           echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
       - name: P checker  # decision checks run `p check`
         run: dotnet tool install --global p --version 3.1.0
@@ -70,6 +71,7 @@ jobs:
         run: |
           git clone -q --depth 1 https://github.com/xMikeTR/designc.git "$RUNNER_TEMP/designc"
           python3 -c "import yaml" || sudo apt-get install -y -q python3-yaml
+          (cd "$RUNNER_TEMP/designc" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund -s)
           echo "FACTORY_DESIGNC_DIR=$RUNNER_TEMP/designc" >> "$GITHUB_ENV"
       - name: P checker  # decision checks run `p check`
         run: dotnet tool install --global p --version 3.1.0
