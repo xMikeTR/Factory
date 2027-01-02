@@ -14,7 +14,7 @@ module GeneratedBoundary =
     type Finding =
         { File: string
           Line: int
-          /// "client" | "dto"
+          /// "client" | "dto" | "event"
           Kind: string
           /// The operation ids (or "METHOD /path") joined with " or ", or the DTO name.
           Subject: string
@@ -110,7 +110,36 @@ module GeneratedBoundary =
             | 0 -> compare a.Line b.Line
             | c -> c)
 
+    /// Hand-written types named like a generated event (`events` are (pack, name, "cs" or "ts") of the events generated for the repo): the generated record
+    /// is the one definition, so a second one is a finding. Same judged files and declaration forms as a DTO.
+    let eventFindings (events: (string * string * string) list) (added: (string * (int * string) list) list) : Finding list =
+        let byName lang = events |> List.filter (fun (_, _, l) -> l = lang) |> List.map (fun (pack, name, _) -> name, pack) |> Map.ofList
+        let csEvents, tsEvents = byName "cs", byName "ts"
+        [ for file, lines in added do
+              if judged file then
+                  let cs = isCs file
+                  for n, text in lines do
+                      let decl = (if cs then csDecl else tsDecl).Match text
+                      if decl.Success then
+                          match Map.tryFind decl.Groups.[1].Value (if cs then csEvents else tsEvents) with
+                          | Some pack ->
+                              let name = decl.Groups.[1].Value
+                              let c = { Pack = pack; EventName = name; EventVersion = ""; Publishers = []; Consumers = []; EventFields = []; Definitions = [] }
+                              let hint =
+                                  if cs then $"use `{EventContracts.nsOf pack}.{name}` from `{EventContracts.csharpPath c}`"
+                                  else $"use `{name}` from `{EventContracts.tsPath c}`"
+                              yield { File = file; Line = n; Kind = "event"; Subject = name; Where = ""; Hint = hint }
+                          | None -> () ]
+
+    /// `findings` and `eventFindings` together, sorted by file, then line.
+    let allFindings (ops: Op list) (dtos: (string * string) list) (events: (string * string * string) list) (added: (string * (int * string) list) list) : Finding list =
+        findings ops dtos added @ eventFindings events added
+        |> List.sortWith (fun a b ->
+            match System.String.CompareOrdinal(a.File, b.File) with
+            | 0 -> compare a.Line b.Line
+            | c -> c)
+
     /// `<file>:<line>: hand-written client call for listOrders (GET /orders); use ...` or `... DTO `Order`; use ...`.
     let line (f: Finding) : string =
-        let what = if f.Kind = "dto" then $"DTO `{f.Subject}`" else $"client call for {f.Subject} ({f.Where})"
+        let what = if f.Kind = "dto" then $"DTO `{f.Subject}`" elif f.Kind = "event" then $"type `{f.Subject}` for a generated event" else $"client call for {f.Subject} ({f.Where})"
         $"{f.File}:{f.Line}: hand-written {what}; {f.Hint}"

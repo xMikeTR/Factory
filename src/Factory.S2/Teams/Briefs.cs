@@ -63,6 +63,7 @@ public static class Briefs
         }
 
         AppendRelationships(sb, handover, task);
+        AppendEvents(sb, handover, task, generated);
 
         // Only for a task that writes a bound screen's page file: any other task's brief is unchanged. A task that merely links the page's
         // element is not told to deliver the page. Another page writer that depends on this one answers for the placements; this one is told so.
@@ -169,6 +170,27 @@ public static class Briefs
     public static string Failures(IEnumerable<VerifyOutcome> outcomes) =>
         string.Join("\n\n", outcomes.Where(o => o.ExitCode != 0)
             .Select(o => $"### {o.Name} (exit {o.ExitCode})\n```\n{o.OutputTail}\n```"));
+
+    /// The generated event types the task's elements publish or consume. Nothing without events.json: the brief is then byte-identical.
+    internal static void AppendEvents(StringBuilder sb, Handover handover, PlannedTask task, IReadOnlyList<(string Repo, string Path, string Source)>? generated) =>
+        AppendEventSection(sb, handover, task.Elements.Select(e => e.Value).ToList(), generated);
+
+    /// The same section for the planner: every element. Null without generated events.
+    public static string? EventsSection(Handover handover, IReadOnlyList<(string Repo, string Path, string Source)> generated)
+    {
+        var sb = new StringBuilder();
+        AppendEventSection(sb, handover, handover.Elements.Select(e => e.Id.Value).ToList(), generated);
+        return sb.Length == 0 ? null : sb.ToString().Trim();
+    }
+
+    internal static void AppendEventSection(StringBuilder sb, Handover handover, IReadOnlyList<string> elements, IReadOnlyList<(string Repo, string Path, string Source)>? generated)
+    {
+        if (handover.EventContracts.IsEmpty || generated is not { Count: > 0 }) return;
+        var repos = handover.Elements.ToDictionary(e => e.Id.Value, e => e.Repo is { } r ? r.Value : ".", StringComparer.Ordinal);
+        var section = EventContracts.section(handover.EventContracts, ListModule.OfSeq(elements), FuncConvert.FromFunc<string, string>(id => repos.GetValueOrDefault(id, ".")),
+            ListModule.OfSeq(generated.Select(f => Tuple.Create(f.Repo, f.Path))));
+        if (FSharpOption<string>.get_IsSome(section)) sb.AppendLine().Append(section.Value);
+    }
 
     /// What the design states on the arrows at this task's elements (retry, timeout, delivery...). Nothing without relationships.json:
     /// the brief is then byte-identical to what it was.

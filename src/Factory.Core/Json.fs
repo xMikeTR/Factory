@@ -65,6 +65,12 @@ module Json =
         | :? JsonArray as a -> a |> Seq.mapi (fun i n -> $"{path}.{key}[{i}]", n) |> List.ofSeq
         | _ -> fail $"{path}.{key}: expected an array"
 
+    /// `eventContracts` (EventContractsJson), absent for older handovers.
+    let private eventContracts (o: JsonObject) =
+        match EventContractsJson.read o.["eventContracts"] with
+        | Ok cs -> cs
+        | Error e -> fail e
+
     let private strs path o key =
         arr path o key
         |> List.map (fun (p, n) -> try n.GetValue<string>() with _ -> fail $"{p}: expected a string")
@@ -352,6 +358,7 @@ module Json =
                         | :? JsonObject as po -> po |> Seq.map (fun kv -> kv.Key, (match kv.Value with null -> "null" | v -> v.ToJsonString())) |> List.ofSeq
                         | _ -> fail $"{p}.properties: expected an object"
                     ({ From = str p ro "from"; To = str p ro "to"; Label = (optStr ro "label" |> Option.defaultValue ""); Properties = props } : RelationshipDesign))
+              EventContracts = eventContracts o
               AcceptanceChecks =
                 match o.["acceptanceChecks"] with
                 | null -> None
@@ -654,6 +661,7 @@ module Json =
                                       "rule", JsonValue.Create(rule i.Rule) ])
                            |> Array.ofList)
                    yield! relationshipDesignsField h.RelationshipDesigns
+                   yield! EventContractsJson.write h.EventContracts
                    match h.AcceptanceChecks with
                    | Some cs ->
                        let caseNode (c: AcceptanceCheckCase) = node [ "index", JsonValue.Create c.Index; "state", JsonValue.Create c.State; "test", JsonValue.Create c.Test; "assertions", JsonValue.Create c.Assertions ]

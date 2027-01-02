@@ -69,7 +69,7 @@ let private specHandover: Handover =
       Dependencies = None
       ApiScenarios = []
       Entities = []
-      PropertyTests = []; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = []; AcceptanceChecks = None; Invariants = []; RelationshipDesigns = [] }
+      PropertyTests = []; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = []; AcceptanceChecks = None; Invariants = []; RelationshipDesigns = []; EventContracts = [] }
 
 let private specConfig: TaskSpecConfig =
     { SmallMaxWrites = 4

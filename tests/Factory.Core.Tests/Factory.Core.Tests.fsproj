@@ -50,6 +50,7 @@
     <Compile Include="AllowedEdgesTests.fs" />
     <Compile Include="InvariantsTests.fs" />
     <Compile Include="RelationshipBriefTests.fs" />
+    <Compile Include="EventContractsTests.fs" />
     <Compile Include="RegenerationTests.fs" />
     <Compile Include="CodegenTests.fs" />
     <Compile Include="ApiScenariosTests.fs" />

@@ -88,6 +88,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var elementIds = resolved?.Elements.Select(e => e.Id).ToList() ?? [];
         var invariants = ReadInvariants(manifest, files, elementIds, errors);
         var relationshipDesigns = RelationshipDesignsReader.Read(manifest, files, elementIds, errors);
+        var eventContracts = ReadEvents(manifest, files, resolved, errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -135,7 +136,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(pobserve),
             acceptanceChecks,
             Core.ToList(invariants),
-            Core.ToList(relationshipDesigns));
+            Core.ToList(relationshipDesigns),
+            Core.ToList(eventContracts));
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
     }
@@ -623,6 +625,9 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
     private sealed record GapJson(string? Intent, string? Missing);
     private sealed record RelationshipJson(string From, string To);
     private sealed record ElementsJson(string? Schema, List<ElementJson>? Elements, List<RelationshipJson>? Relationships, List<string>? Events, List<string>? Reserved);
+    private static List<EventContract> ReadEvents(Dictionary<string, object?> manifest, Dictionary<string, string> files, ResolvedModel? resolved, List<string> errors) =>
+        EventContractsReader.Read(manifest, files, resolved?.Elements.Select(e => e.Id) ?? [], resolved?.Interfaces ?? [], errors);
+
     private readonly record struct ResolvedModel(List<ElementJson> Elements, List<RelationshipJson> Relationships, List<string> Events, List<string> Reserved, List<ElementInterface> Interfaces);
 
     /// /1 is the design handover; /2 is an item handover (adds `in_scope` per element and `reserved` paths); /3 adds typed `interfaces`.
