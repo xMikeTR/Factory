@@ -13,6 +13,7 @@ public class TurnBudgetTests
     private static readonly AgentScope Scope = new("run-1", Roles.Implementer, "team-T-001", "T-001");
     private sealed class AllowAll : IToolPolicy
     {
+        public IReadOnlyList<PolicyRef> Loaded => [];
         public PolicyDecision Evaluate(string role, string toolName, IReadOnlyDictionary<string, object?> args) => PolicyDecision.Allow();
     }
 

@@ -12,13 +12,18 @@ public sealed class AcsToolPolicy : IToolPolicy
 {
     public static string DefaultDirectory => Path.Combine(AppContext.BaseDirectory, "policies", "s2");
 
-    private sealed record RolePolicy(PolicyEngine Engine, string File, string Source);
+    private sealed record RolePolicy(PolicyEngine Engine, string File, string Source, PolicyRef Ref);
 
     private readonly IReadOnlyDictionary<string, RolePolicy> _roles;
 
     private AcsToolPolicy(IReadOnlyDictionary<string, RolePolicy> roles) => _roles = roles;
 
     public IEnumerable<string> Roles => _roles.Keys;
+
+    /// The AGT engine's version, read from the loaded assembly.
+    public static string EngineVersion { get; } = PolicyRef.VersionOf(typeof(PolicyEngine).Assembly);
+
+    public IReadOnlyList<PolicyRef> Loaded => _roles.Values.Select(r => r.Ref).OrderBy(r => r.Role, StringComparer.Ordinal).ToList();
 
     public static AcsToolPolicy Load(string directory)
     {
@@ -29,7 +34,9 @@ public sealed class AcsToolPolicy : IToolPolicy
         {
             var file = Path.GetFileName(path);
             var role = "s2-" + Path.GetFileNameWithoutExtension(path);
-            var yaml = File.ReadAllText(path);
+            // One read: the hash, the header and the parsed policy all come from the same bytes.
+            var bytes = File.ReadAllBytes(path);
+            var yaml = System.Text.Encoding.UTF8.GetString(bytes);
             var source = yaml.Split('\n').Select(l => l.Trim())
                 .FirstOrDefault(l => l.StartsWith("# source:", StringComparison.Ordinal))?["# source:".Length..].Trim();
             if (string.IsNullOrEmpty(source)) { errors.Add($"{file}: no '# source:' header (hand-authored | mlang@<version>)"); continue; }
@@ -42,7 +49,8 @@ public sealed class AcsToolPolicy : IToolPolicy
 
             var engine = new PolicyEngine();
             engine.LoadPolicy(policy);
-            roles[role] = new RolePolicy(engine, file, source);
+            var reference = new PolicyRef(role, file, source, "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), "agt@" + EngineVersion);
+            roles[role] = new RolePolicy(engine, file, source, reference);
         }
         if (errors.Count > 0) throw new FactoryRejectedException($"tool policies in {directory} are invalid", errors.ToArray());
         return new AcsToolPolicy(roles);
@@ -77,9 +85,10 @@ public sealed class AcsToolPolicy : IToolPolicy
             ["args"] = DerivedArgs(toolName, args),
         };
         var d = p.Engine.Evaluate("did:mesh:" + role, context);
+        var rule = string.IsNullOrEmpty(d.MatchedRule) ? null : d.MatchedRule;
         var where = $"{p.File}{(string.IsNullOrEmpty(d.MatchedRule) ? "" : $" rule '{d.MatchedRule}'")} ({p.Source})";
         return d.Allowed
-            ? PolicyDecision.Allow($"allowed by {where}")
-            : PolicyDecision.Deny($"role '{role}' may not call '{toolName}': {d.Reason} [{where}]");
+            ? PolicyDecision.Allow($"allowed by {where}") with { Policy = p.Ref, Rule = rule }
+            : PolicyDecision.Deny($"role '{role}' may not call '{toolName}': {d.Reason} [{where}]") with { Policy = p.Ref, Rule = rule };
     }
 }

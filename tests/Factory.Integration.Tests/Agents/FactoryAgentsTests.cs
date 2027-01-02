@@ -80,6 +80,46 @@ public class FactoryAgentsTests
     }
 
     [Fact]
+    public async Task Decision_and_policy_denied_rows_carry_the_policy_that_decided()
+    {
+        var policy = Factory.Harness.Governance.AcsToolPolicy.Load(Factory.Harness.Governance.AcsToolPolicy.DefaultDirectory);
+        var model = new ScriptedChatClient(Call("read_file", new { path = "a.txt" }), Call("write_file", new { path = "b.txt" }), Say("ok"));
+        var agent = new FactoryAgents(_ => model, policy, _ledger).Create(Scope, ModelTier.Standard, "plan", Tools());
+
+        await agent.RunAsync("go");
+
+        var expected = policy.Loaded.Single(r => r.Role == Roles.TaskPlanner);
+        var decision = Assert.Single(_ledger.Events, e => e.Kind == LedgerKinds.ToolDecision);
+        var denied = Assert.Single(_ledger.Events, e => e.Kind == LedgerKinds.ToolCall && e.Outcome == "denied");
+        foreach (var row in new[] { decision, denied })
+        {
+            using var doc = JsonDocument.Parse(row.Payload!);
+            var p = doc.RootElement.GetProperty("policy");
+            Assert.Equal((expected.File, expected.Source, expected.Hash, expected.Engine),
+                (p.GetProperty("file").GetString(), p.GetProperty("source").GetString(), p.GetProperty("hash").GetString(), p.GetProperty("engine").GetString()));
+            Assert.False(string.IsNullOrEmpty(p.GetProperty("rule").GetString()) && row == decision);
+        }
+    }
+
+    [Fact]
+    public async Task A_double_that_names_no_policy_leaves_the_policy_key_out()
+    {
+        var model = new ScriptedChatClient(Call("read_file", new { path = "a.txt" }), Say("ok"));
+        var agent = new FactoryAgents(_ => model, new NoRefPolicy(), _ledger).Create(Scope, ModelTier.Standard, "plan", Tools());
+
+        await agent.RunAsync("go");
+
+        foreach (var row in _ledger.Events.Where(e => e.Kind is LedgerKinds.ToolDecision or LedgerKinds.ToolCall))
+            Assert.False(JsonDocument.Parse(row.Payload!).RootElement.TryGetProperty("policy", out _));
+    }
+
+    private sealed class NoRefPolicy : IToolPolicy
+    {
+        public IReadOnlyList<PolicyRef> Loaded => [];
+        public PolicyDecision Evaluate(string role, string toolName, IReadOnlyDictionary<string, object?> args) => PolicyDecision.Allow();
+    }
+
+    [Fact]
     public async Task Tool_does_not_run_when_the_decision_cannot_be_recorded()
     {
         var ledger = new ThrowingLedger(LedgerKinds.ToolDecision);

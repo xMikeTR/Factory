@@ -62,6 +62,33 @@ public class ProceduresTests
     }
 
     [Fact]
+    public void Run_started_names_the_policies_that_were_loaded_not_the_ones_beside_the_binary()
+    {
+        var (bin, repo) = Layout();
+        var other = Directory.CreateTempSubdirectory("acs-other-").FullName;
+        File.WriteAllText(Path.Combine(other, "planner.yaml"), "# source: hand-authored\napiVersion: governance.toolkit/v1\nversion: \"1\"\nname: s2-planner\nscope: agent\ndefault_action: deny\nrules: []\n");
+        var policy = Factory.Harness.Governance.AcsToolPolicy.Load(other);
+
+        using var doc = System.Text.Json.JsonDocument.Parse(Procedures.RunStartedPayload(Procedures.Fingerprint(bin, repo), null, policy.Loaded));
+
+        var listed = Assert.Single(doc.RootElement.GetProperty("policies").EnumerateArray());
+        Assert.Equal(("s2-planner", "planner.yaml", "hand-authored", policy.Loaded[0].Hash),
+            (listed.GetProperty("role").GetString(), listed.GetProperty("file").GetString(), listed.GetProperty("source").GetString(), listed.GetProperty("hash").GetString()));
+        Assert.Equal("agt", doc.RootElement.GetProperty("engine").GetProperty("name").GetString());
+        Assert.Equal(Factory.Harness.Governance.AcsToolPolicy.EngineVersion, doc.RootElement.GetProperty("engine").GetProperty("version").GetString());
+        Assert.Contains(doc.RootElement.GetProperty("procedures").EnumerateArray(), p => p.GetProperty("id").GetString() == "policy:jira-gate"); // the shipped files stay under procedures
+    }
+
+    [Fact]
+    public void Run_started_for_the_allow_list_has_in_code_policies_with_a_null_hash()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(Procedures.RunStartedPayload([], null, new RoleAllowListPolicy().Loaded));
+
+        Assert.All(doc.RootElement.GetProperty("policies").EnumerateArray(), p => { Assert.Equal("in-code", p.GetProperty("file").GetString()); Assert.Equal(System.Text.Json.JsonValueKind.Null, p.GetProperty("hash").ValueKind); });
+        Assert.Equal("factory-allowlist", doc.RootElement.GetProperty("engine").GetProperty("name").GetString());
+    }
+
+    [Fact]
     public void The_run_started_payload_reads_back_as_the_traces_procedures()
     {
         var (bin, repo) = Layout();
