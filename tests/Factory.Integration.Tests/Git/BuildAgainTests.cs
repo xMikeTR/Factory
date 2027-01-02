@@ -95,7 +95,7 @@ public sealed class BuildAgainTests : IDisposable
     }
 
     [Fact]
-    public async Task A_run_whose_process_has_ended_is_not_alive()
+    public void A_run_whose_process_has_ended_is_not_alive()
     {
         var runDir = Path.Combine(State, "runs", "run-a");
         Assert.False(RunLiveness.IsAlive(runDir));

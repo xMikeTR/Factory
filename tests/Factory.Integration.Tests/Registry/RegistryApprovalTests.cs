@@ -68,7 +68,7 @@ public class RegistryApprovalTests : IDisposable
 
     private string HandoverDir => Path.Combine(Registry, "handovers", "20261220-aaaa");
 
-    private sealed class Host(string head, bool approved, bool policy = true) : IApprovalComments, IPolicyApprovals
+    private sealed class Host(string head, bool approved) : IApprovalComments, IPolicyApprovals
     {
         public Task<IReadOnlyList<PrComment>> CommentsAsync(string url, CancellationToken ct) => Task.FromResult<IReadOnlyList<PrComment>>([]);
         public Task<string> HeadAsync(string url, CancellationToken ct) => Task.FromResult(head);

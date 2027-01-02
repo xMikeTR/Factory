@@ -13,7 +13,7 @@ namespace Factory.Integration.Tests.Gateway;
 /// a slow local model (Ollama on CPU) needs more for a large prompt.
 public class GatewayTimeoutTests : SetupTestBase
 {
-    private static Dictionary<string, string> Env(params (string, string)[] more)
+    private static new Dictionary<string, string> Env(params (string, string)[] more)
     {
         var env = new Dictionary<string, string> { ["FACTORY_PROVIDER"] = "openai", ["FACTORY_GATEWAY_KEY"] = "k" };
         foreach (var (k, v) in more) env[k] = v;
