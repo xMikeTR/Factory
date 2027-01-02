@@ -226,6 +226,8 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
 /// over the test logs, and every bound decision's own check from the registry.
 internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor("IntegrationVerify")
 {
+    private readonly FullCheck _check = new(svc);
+
     protected override ProtocolBuilder ConfigureProtocol(ProtocolBuilder protocol) => protocol
         .ConfigureRoutes(routes => routes
             .AddHandler<IntegrationReady>(HandleAsync))
@@ -250,38 +252,36 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
 
         var frozen = svc.LoadHandover(msg.RunId).AcceptanceSpecs;
         var specGit = split && svc.RepoGits.GetValueOrDefault("Ui") is { } specRepo ? specRepo : svc.Git;
-        if (await FrozenSpecsChangedAsync(msg.RunId, integration, frozen, specGit, cancellationToken) is { } changed)
+        if (await _check.FrozenSpecsChangedAsync(msg.RunId, integration, frozen, specGit, cancellationToken) is { } changed)
         {
             await context.SendMessageAsync(changed, cancellationToken: cancellationToken);
             return;
         }
 
-        if (await UiBaselinesChangedAsync(msg.RunId, integration, cancellationToken) is { } uiChanged)
+        if (await _check.UiBaselinesChangedAsync(msg.RunId, integration, cancellationToken) is { } uiChanged)
         {
             await context.SendMessageAsync(uiChanged, cancellationToken: cancellationToken);
             return;
         }
 
-        if (await GeneratedCodeChangedAsync(msg.RunId, cancellationToken) is { } generatedChanged)
+        if (await _check.GeneratedCodeChangedAsync(msg.RunId, cancellationToken) is { } generatedChanged)
         {
             await context.SendMessageAsync(generatedChanged, cancellationToken: cancellationToken);
             return;
         }
 
-        // One full check at a time on this machine (other sessions may be running theirs).
-        var (outcomes, uiOutcomes) = svc.Sandboxes is GatedSandboxFactory gated
-            ? await gated.Gate.HoldMachineAsync(() => FullCheckAsync(msg.RunId, integration, cancellationToken), cancellationToken)
-            : await FullCheckAsync(msg.RunId, integration, cancellationToken);
+        // One full check at a time on this machine (FullCheck holds the machine slot).
+        var (outcomes, uiOutcomes) = await _check.RunWithUiAsync(msg.RunId, integration, cancellationToken);
 
         var failed = outcomes.Where(o => o.ExitCode != 0).ToList();
         // The holdout runs only when everything visible passed, and before QA: nothing deterministic runs after it.
         HoldoutRun? holdout = null;
         if (failed.Count == 0)
         {
-            holdout = await HoldoutAsync(msg.RunId, integration, timeout, cancellationToken);
+            holdout = await _check.HoldoutAsync(msg.RunId, integration, timeout, cancellationToken);
             failed.AddRange(holdout.Outcomes);
         }
-        await WriteUiResultsAsync(msg.RunId, integration, uiOutcomes, holdout, cancellationToken);
+        await _check.WriteUiResultsAsync(msg.RunId, integration, uiOutcomes, holdout, cancellationToken);
         // A holdout that has failed past the cap is a question for a person, not for another build.
         if (holdout is { Outcomes.Count: > 0 } && await HoldoutEscalation.CheckAsync(svc, msg.RunId, svc.LoadHandover(msg.RunId), cancellationToken) is { } question)
         {
@@ -290,237 +290,11 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         }
         // UI mutants are a report, never a gate: they run once everything else has passed, only when mutation is on.
         if (failed.Count == 0 && svc.Settings.QualityPolicy?.Mutation is { Mode: not QualityMode.Off })
-            await UiMutantsAsync(msg.RunId, timeout, cancellationToken);
+            await _check.UiMutantsAsync(msg.RunId, timeout, cancellationToken);
         object next = failed.Count > 0
             ? IntegrationVerdict(msg.RunId, failed)
-            : (object?)await QaAsync(msg.RunId, integration, cancellationToken) ?? new IntegrationVerified(msg.RunId);
+            : (object?)await _check.QaAsync(msg.RunId, integration, cancellationToken) ?? new IntegrationVerified(msg.RunId);
         await context.SendMessageAsync(next, cancellationToken: cancellationToken);
-    }
-
-    /// The full check: every built unit's gates again, the whole suite, PObserve, acceptance, UI, API scenarios, token lint, decision
-    /// checks and the repo contract. One operation for before the PR opens, and for checkpoint and resume (a unit's own check is
-    /// only its gates and its TestPlan tests). Returns every outcome and the UI ones separately; nothing here stops at the first failure.
-    internal async Task<(List<VerifyOutcome> Outcomes, List<VerifyOutcome> Ui)> FullCheckAsync(string runId, string integration, CancellationToken ct)
-    {
-        var s = svc.Settings;
-        var split = svc.RepoGits.Count > 0;
-        var timeout = TimeSpan.FromMinutes(30);
-        var uiOutcomes = new List<VerifyOutcome>();
-        var outcomes = new List<VerifyOutcome>();
-        outcomes.AddRange(await UnitGatesAsync(runId, integration, ct));
-        if (split)
-        {
-            foreach (var (name, git) in svc.RepoGits.OrderBy(r => r.Key, StringComparer.Ordinal))
-                await RepoSuiteAsync(runId, name, git, outcomes, timeout, ct);
-        }
-        else if (SuiteDiscovery.Plan(s.IntegrationTestCommand, integration) is SuitePlan.Command suite)
-            outcomes.Add(await svc.Verify.RunCommandAsync(runId, "integration tests", suite.Item, integration, timeout, ct, suite: true));
-        else
-            await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "no_suite",
-                payload: JsonSerializer.Serialize(new { reason = "no integration.testCommand and no test project in the repo" }), ct: ct);
-
-        outcomes.AddRange(await PObserveRun.RunAsync(svc, runId, svc.LoadHandover(runId), integration, timeout, ct));
-
-        if (!svc.LoadHandover(runId).AcceptanceSpecs.IsEmpty)
-            outcomes.Add(await AcceptanceAsync(runId, integration, ct));
-
-        uiOutcomes = await UiChecksAsync(runId, integration, timeout, ct);
-        outcomes.AddRange(uiOutcomes);
-
-        // The generated API tests judge the serving repos after their own suites; nothing to do when none were seeded.
-        if (!svc.LoadHandover(runId).ApiScenarios.IsEmpty)
-            outcomes.AddRange(await new ApiScenarioCheck(svc).RunAsync(runId, svc.LoadHandover(runId), svc.LoadValidatedPlan(runId).Plan.Tasks, ct));
-
-        if (s.TokenLintCommand is not null && FSharpOption<string>.get_IsSome(svc.LoadHandover(runId).DesignTokens))
-            outcomes.Add(await TokenLintAsync(runId, integration, ct));
-
-        await DecisionChecksAsync(runId, outcomes, timeout, ct);
-
-        // After both repos' own checks: the contract between them.
-        if (split && s.Contract is { } contract && svc.RepoGits.TryGetValue("Api", out var apiGit) && svc.RepoGits.TryGetValue("Ui", out var uiWs))
-            outcomes.AddRange(await ContractGate.RunAsync(svc.Verify, contract, runId,
-                apiGit.IntegrationPath(runId), uiWs.IntegrationPath(runId), timeout, ct));
-
-        return (outcomes, uiOutcomes);
-    }
-
-    /// Each built unit's tasks' verify entries once more on the integrated branch. Only a change handover has units; others return none.
-    private async Task<List<VerifyOutcome>> UnitGatesAsync(string runId, string integration, CancellationToken ct)
-    {
-        var outcomes = new List<VerifyOutcome>();
-        var handover = svc.LoadHandover(runId);
-        if (handover.Units.IsEmpty) return outcomes;
-        var built = new List<LedgerEvent>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct)) built.Add(e);
-        var gates = UnitReport.Gates(built);
-        foreach (var task in svc.LoadValidatedPlan(runId).Plan.Tasks.Where(t => t.Unit is { } u && gates.ContainsKey(u.Value)))
-            outcomes.AddRange(await svc.Verify.RunTaskAsync(runId, "integration", task, 1, integration, ct, stage: "unit_regate"));
-        return outcomes;
-    }
-
-    /// The full check as one callable operation (checkpoint, resume and the PR gate call it): outcomes of every check, failures included.
-    public static async Task<List<VerifyOutcome>> RunFullCheckAsync(FactoryServices svc, string runId, string integrationPath, CancellationToken ct) =>
-        (svc.Sandboxes is GatedSandboxFactory gated
-            ? await gated.Gate.HoldMachineAsync(() => new IntegrationVerifyExecutor(svc).FullCheckAsync(runId, integrationPath, ct), ct)
-            : await new IntegrationVerifyExecutor(svc).FullCheckAsync(runId, integrationPath, ct)).Outcomes;
-
-    /// One repo's full suite in its own integration checkout: that repo's `integration.testCommand`, else discovered.
-    private async Task RepoSuiteAsync(string runId, string repo, GitWorkspace git, List<VerifyOutcome> outcomes, TimeSpan timeout, CancellationToken ct)
-    {
-        var dir = git.IntegrationPath(runId);
-        var command = IntegrationPolicyFile.TestCommand(git.RepoPath) ?? Environment.GetEnvironmentVariable("FACTORY_INTEGRATION_TEST_CMD");
-        if (SuiteDiscovery.Plan(command, dir) is SuitePlan.Command suite)
-            outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"integration tests ({repo})", suite.Item, dir, timeout, ct, suite: true));
-        else
-            await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "no_suite",
-                payload: JsonSerializer.Serialize(new { repo, reason = "no integration.testCommand and no test project in the repo" }), ct: ct);
-    }
-
-    /// The frozen acceptance specs are not the coding agent's to touch: any difference from the
-    /// handover's hashes is a hard fail, ledgered, before anything else runs. Null means they are unchanged.
-    private async Task<RunFinished?> FrozenSpecsChangedAsync(string runId, string integration, FSharpList<AcceptanceSpec> frozen, Git.GitWorkspace git, CancellationToken ct)
-    {
-        if (frozen.IsEmpty) return null;
-        // Specs an earlier feature merged are on the run's base commit and not in this handover: unchanged, they are not drift.
-        var onBase = ListModule.OfSeq((await git.AcceptanceOnBaseAsync(runId, svc.Settings.BaseBranch, ct)).Select(f => Tuple.Create(f.Path, f.Hash)));
-        var drift = AcceptanceSpecs.driftFromBase(frozen, onBase, ListModule.OfSeq(AcceptanceFiles.Hashes(integration).Select(h => Tuple.Create(h.Path, h.Hash))));
-        if (drift.IsEmpty) return null;
-        var lines = drift.Select(AcceptanceSpecs.describe).ToList();
-        await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "acceptance_specs_modified",
-            payload: JsonSerializer.Serialize(new { drift = lines }), ct: ct);
-        return new RunFinished(runId, "integration_failed",
-            "The frozen acceptance specs changed after the handover was frozen:\n" + string.Join("\n", lines.Select(l => "- " + l)));
-    }
-
-    private async Task<List<VerifyOutcome>> UiChecksAsync(string runId, string integration, TimeSpan timeout, CancellationToken ct)
-    {
-        var handover = svc.LoadHandover(runId);
-        if (handover.Ui.IsEmpty) return [];
-        var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-        return await new UiPageCheck(svc.Ledger, svc.Sandboxes, svc.Settings.UiCommand, writesResult: false, runDir: svc.Settings.RunDir(runId), registry: svc.Settings.RegistryRead)
-            .RunAsync(runId, handover, svc.LoadValidatedPlan(runId).Plan.Tasks, git, integration, timeout, ct);
-    }
-
-    private async Task UiMutantsAsync(string runId, TimeSpan timeout, CancellationToken ct)
-    {
-        var handover = svc.LoadHandover(runId);
-        if (handover.Ui.IsEmpty) return;
-        var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-        try { await new UiMutantCheck(svc.Ledger, svc.Sandboxes, UiPageCheck.JsonOnly(svc.Settings.UiCommand), svc.Settings.UiMutantsMax).RunAsync(runId, handover, handover.DesignTokens, git, timeout, ct); }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            await svc.LogAsync(runId, "ui_mutants", LedgerKinds.Verify, outcome: "could_not_run",
-                payload: JsonSerializer.Serialize(new { reason = e.Message }), ct: ct);
-        }
-    }
-
-    private async Task<HoldoutRun> HoldoutAsync(string runId, string integration, TimeSpan timeout, CancellationToken ct)
-    {
-        var handover = svc.LoadHandover(runId);
-        if (handover.Ui.IsEmpty) return new HoldoutRun([], []);
-        var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-        var tasks = svc.LoadValidatedPlan(runId).Plan.Tasks;
-        var page = await new UiHoldoutCheck(svc.Ledger, svc.Sandboxes, svc.Settings.RegistryRead, svc.Settings.UiHoldoutCommand)
-            .RunAsync(runId, handover, tasks, git, timeout, ct);
-        // The acceptance cases marked holdout: generated by designc, judged in their own scratch copy.
-        var acceptance = await new UiAcceptanceHoldout(svc, svc.Settings.DesigncDir).RunAsync(runId, handover, tasks, git, timeout, ct);
-        page.Outcomes.AddRange(acceptance.Outcomes);
-        foreach (var (screen, outcome) in acceptance.Screens)
-        {
-            var rank = (string o) => o == "fail" ? 3 : o == "could_not_run" ? 2 : o == "pass" ? 1 : 0;
-            if (!page.Screens.TryGetValue(screen, out var had) || rank(outcome) > rank(had)) page.Screens[screen] = outcome;
-        }
-        return page;
-    }
-
-    /// One `ui_result` per screen, after the holdout: fail when the ui: check or the holdout failed, could_not_run when either could not run,
-    /// pass only when ui: and the holdout (or no holdout was frozen) both passed. A holdout that did not run (other checks failed first) adds nothing.
-    private async Task WriteUiResultsAsync(string runId, string integration, List<VerifyOutcome> uiOutcomes, HoldoutRun? holdout, CancellationToken ct)
-    {
-        var handover = svc.LoadHandover(runId);
-        if (handover.Ui.IsEmpty) return;
-        var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-        var commit = await git.HeadAsync(integration, ct);
-        var page = new UiPageCheck(svc.Ledger, svc.Sandboxes, svc.Settings.UiCommand, writesResult: false);
-        foreach (var screen in UiOverlay.pages(handover.Ui))
-        {
-            var uiExit = uiOutcomes.FirstOrDefault(o => o.Name == "ui:" + screen.Screen)?.ExitCode ?? 0;
-            var h = holdout is not null && holdout.Screens.TryGetValue(screen.Screen, out var r) ? r : "pass";
-            var outcome = uiExit == 1 || h == "fail" ? "fail" : uiExit != 0 || h == "could_not_run" ? "could_not_run" : "pass";
-            await page.WriteResultAsync(runId, screen.Screen, commit, outcome, handover, ct);
-        }
-    }
-
-    /// The approved pictures, specs, manifests, templates, page tests, Vitest config and preview helper are the Factory's: any difference from what
-    /// was seeded fails the run before a check runs, and every screen is judged failed. Null means nothing moved (or nothing was seeded).
-    private async Task<RunFinished?> UiBaselinesChangedAsync(string runId, string integration, CancellationToken ct)
-    {
-        var drift = await UiContractSeed.DriftAsync(integration, svc.Settings.RunDir(runId), ct);
-        if (drift.Count == 0) return null;
-        await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "ui_baselines_modified",
-            payload: JsonSerializer.Serialize(new { drift }), ct: ct);
-        var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-        var commit = await git.HeadAsync(integration, ct);
-        foreach (var screen in UiOverlay.pages(svc.LoadHandover(runId).Ui))
-            await svc.LogAsync(runId, "integration_verify", LedgerKinds.UiResult, outcome: "fail",
-                payload: JsonSerializer.Serialize(new { screen = screen.Screen, commit, outcome = "fail" }), ct: ct);
-        return new RunFinished(runId, "integration_failed",
-            "The approved UI files changed after they were seeded:\n" + string.Join("\n", drift.Select(l => "- " + l)));
-    }
-
-    /// The generated contract code is the Factory's: any file under generated/contracts/ (csharp and ts) that differs from what was seeded (or is new) fails the run.
-    private async Task<RunFinished?> GeneratedCodeChangedAsync(string runId, CancellationToken ct)
-    {
-        var drift = CodegenPhase.Drift(svc, runId);
-        if (drift.Count == 0) return null;
-        foreach (var (repo, lines) in drift)
-            await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "generated_code_modified",
-                payload: JsonSerializer.Serialize(new { repo, drift = lines }), ct: ct);
-        return new RunFinished(runId, "integration_failed",
-            "Generated code changed after it was seeded:\n" + string.Join("\n", drift.SelectMany(d => d.Drift.Select(l => "- " + (svc.IsSplit ? d.Repo + ": " : "") + l))));
-    }
-
-    /// The decisions' checks run against the registry; `p check` needs the registry's P sources compiled once, in the
-    /// sandbox, in a scratch copy. A missing registry skips them and says so.
-    private async Task DecisionChecksAsync(string runId, List<VerifyOutcome> outcomes, TimeSpan timeout, CancellationToken ct)
-    {
-        var s = svc.Settings;
-        if (Directory.Exists(s.RegistryRead))
-        {
-            var decisions = svc.LoadHandover(runId).Decisions;
-            // `p check` runs a compiled model and the registry holds sources: compile each project once, in the sandbox, in its own
-            // folder of a scratch copy. Any project that fails to compile fails the run; its checks then run against the registry as before.
-            string? pModel = null;
-            IReadOnlyList<PModel.Project> pProjects = [];
-            if (decisions.Any(d => d.Checks.Any(c => c.Kind == "p"))
-                && PModel.Prepare(s.RegistryRead, Path.Combine(s.RunDir(runId), "p-model")) is { } prepared)
-            {
-                pProjects = PModel.Projects(prepared);
-                var allCompiled = true;
-                foreach (var step in PModel.CompileSteps(prepared, pProjects))
-                {
-                    var compiled = await svc.Verify.RunCommandAsync(runId, step.Name, step.Command, step.WorkDir, timeout, ct);
-                    outcomes.Add(compiled);
-                    allCompiled &= compiled.ExitCode == 0;
-                }
-                if (allCompiled) pModel = prepared;
-            }
-            foreach (var d in decisions)
-                foreach (var check in d.Checks)
-                {
-                    if (check.Kind == "p" && pModel is not null)
-                    {
-                        // One outcome per project the check runs in (each names its project); any failure fails the check.
-                        foreach (var step in PModel.CheckSteps(pModel, pProjects, check.Run, $"{d.Id.Value} [{check.Kind}]"))
-                            outcomes.Add(await svc.Verify.RunCommandAsync(runId, step.Name, step.Command, step.WorkDir, timeout, ct, d.Id.Value));
-                    }
-                    else
-                        outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"{d.Id.Value} [{check.Kind}]", check.Run, s.RegistryRead, timeout, ct, d.Id.Value));
-                }
-        }
-        else
-            await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "skipped_decision_checks",
-                payload: JsonSerializer.Serialize(new { reason = $"registry not found at {s.RegistryPath}" }), ct: ct);
     }
 
     /// When every failure is the sandbox's, nothing ran against the code: the run is unrunnable, not failed.
@@ -531,87 +305,6 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
                 "Fix the runner image, or name the repo's suite in integration.testCommand in .factory/policy.yaml, then resume with --run-id.\n\n" + Briefs.Failures(failed))
             : new RunFinished(runId, "integration_failed", Briefs.Failures(failed));
 
-    /// The handover's frozen design tokens must be well formed and keep text at or above the minimum; then the
-    /// raw-value lint runs over the integrated worktree. Each violation is a TranslationError on the
-    /// tasks whose `writes` cover the file, ledgered as token_lint_violation per task.
-    private async Task<VerifyOutcome> TokenLintAsync(string runId, string integration, CancellationToken ct)
-    {
-        var tokens = DesignTokens.parse(svc.LoadHandover(runId).DesignTokens.Value);
-        var problems = new List<string>();
-        if (tokens.IsError) problems.AddRange(tokens.ErrorValue);
-        else problems.AddRange(DesignTokens.belowMinimumText(tokens.ResultValue)
-            .Select(t => $"{t.Name} is {t.Value}, below the {DesignTokens.minimumTextPx}px minimum text size"));
-        if (problems.Count > 0)
-        {
-            await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "design_tokens_invalid",
-                payload: JsonSerializer.Serialize(new { problems }), ct: ct);
-            return new VerifyOutcome("design tokens", 1, 0, string.Join("\n", problems));
-        }
-
-        var (outcome, violations) = await svc.Verify.TokenLintAsync(runId, svc.Settings.TokenLintCommand!, integration, ct);
-        if (violations.Count == 0) return outcome;
-
-        var tasks = svc.LoadValidatedPlan(runId).Plan.Tasks;
-        var (errors, orphans) = TokenLint.translationErrors(tasks, ListModule.OfSeq(violations));
-        var lines = new List<string>();
-        foreach (var e in errors) lines.Add($"raw values in files written by task {e.Item.Value}");
-        foreach (var o in orphans) lines.Add($"{o} has raw values but no task writes it");
-        foreach (var v in violations)
-            foreach (var task in tasks.Where(t => t.Writes.Any(w => PathPatternModule.matches(w, v.File))))
-                await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "integration_verify", LedgerKinds.TokenLintViolation,
-                    TaskId: task.Id.Value, Outcome: "failed",
-                    Payload: JsonSerializer.Serialize(new { file = v.File, line = v.Line, rule = v.Rule, text = v.Text })), ct);
-        return new VerifyOutcome(outcome.Name, outcome.ExitCode, outcome.DurationMs,
-            string.Join("\n", lines) + "\n\n" + string.Join("\n", violations.Select(v => $"{v.File}:{v.Line} {v.Rule}: {v.Text}")));
-    }
-
-    /// Runs the frozen specs and maps each failing one to the tasks that change its element
-    /// (TranslationError of TaskId), ledgered as ui_acceptance_failed per task.
-    private async Task<VerifyOutcome> AcceptanceAsync(string runId, string integration, CancellationToken ct)
-    {
-        var handover = svc.LoadHandover(runId);
-        var finalTests = new List<Factory.Harness.Verify.PlaywrightReport.TestResult>();
-        var (outcome, failures, _) = await svc.Verify.AcceptanceAsync(runId, svc.Settings.AcceptanceCommand, integration,
-            handover.AcceptanceSpecs.Select(a => a.Path).ToList(), ct, tests: finalTests);
-        await AcceptanceBaseline.CompareAsync(svc, runId, handover, finalTests, ct); // "still works": passed before this run too
-        if (failures.Count == 0) return outcome;
-
-        var commit = await svc.Git.HeadAsync(integration, ct);
-        var tasks = svc.LoadValidatedPlan(runId).Plan.Tasks;
-        var lines = new List<string>();
-        foreach (var f in failures)
-        {
-            var failure = AcceptanceSpecs.failure(handover.Elements, f.File);
-            if (failure is null || !FSharpOption<SpecFailure>.get_IsSome(failure)) { lines.Add($"{f.File} failed (not an acceptance spec path)"); continue; }
-            var spec = failure.Value;
-            var element = FSharpOption<ElementSpec>.get_IsSome(spec.Element) ? spec.Element.Value.Id.Value : null;
-            var blamed = AcceptanceSpecs.translationErrors(tasks, spec).Select(e => e.Item.Value).ToList();
-            lines.Add($"{f.File} (acceptance {spec.Ac}{(element is null ? "" : $" on {element}")}) failed; " +
-                      (blamed.Count == 0 ? "no task changes its element" : "tasks: " + string.Join(", ", blamed)));
-            foreach (var task in blamed)
-                await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "integration_verify", LedgerKinds.UiAcceptanceFailed,
-                    TaskId: task, Element: element, Outcome: "failed",
-                    Payload: JsonSerializer.Serialize(new { ac = spec.Ac, spec = f.File, commit, trace = f.Trace })), ct);
-        }
-        return new VerifyOutcome(outcome.Name, outcome.ExitCode, outcome.DurationMs, string.Join("\n", lines) + "\n\n" + outcome.OutputTail);
-    }
-
-    /// Black-box QA over the integrated result. Null means it may merge (no QA configured, or nothing found). A QA
-    /// that never finished is no evidence either way, so it ends the run as an environment problem, not as a pass.
-    private async Task<RunFinished?> QaAsync(string runId, string integration, CancellationToken ct)
-    {
-        if (svc.Qa is not { } qa) return null;
-        var run = await qa.RunAsync(runId, integration, ct);
-        if (run.TimedOut)
-        {
-            await svc.LogAsync(runId, "qa", LedgerKinds.Verify, "timeout", ct: ct);
-            return new RunFinished(runId, "qa_unrunnable", "QA did not finish (environment or tests timed out), so it says nothing about the integrated result.");
-        }
-        var findings = Qa.judge(Core.ToList(run.Requirements), Core.ToList(run.Tests));
-        await svc.LogAsync(runId, "qa", LedgerKinds.Verify, findings.IsEmpty ? "passed" : "failed",
-            JsonSerializer.Serialize(new { requirements = run.Requirements, tests = run.Tests.Count, findings = findings.Select(f => f.ToString()) }), ct: ct);
-        return findings.IsEmpty ? null : new RunFinished(runId, "qa_failed", QaGate.Brief(findings));
-    }
 }
 
 /// Opens the PR and applies the merge policy (decided in F#). Any block ends the run unmerged in
