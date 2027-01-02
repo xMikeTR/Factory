@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.Core;
 using Factory.Harness;
+using Factory.Harness.Sandbox;
 using Factory.Integration.Tests.Support;
 using Factory.S2;
 using Factory.S2.Verify;
@@ -38,7 +39,7 @@ public sealed class FullCheckTests : IDisposable
         $"mkdir -p .factory-results; cat > .factory-results/acceptance.json <<'EOF'\n{json}\nEOF\ntest \"{(json == PassingReport ? "ok" : "bad")}\" = ok";
 
     private static string LintCommand(string reportJson, int exit = 0) =>
-        $"mkdir -p .factory-results; cat > \"$FACTORY_LINT_REPORT\" <<EOF\n{reportJson}\nEOF\nexit {exit}";
+        $"ROOT=$(pwd -W 2>/dev/null || pwd); mkdir -p .factory-results; cat > \"$FACTORY_LINT_REPORT\" <<EOF\n{reportJson}\nEOF\nexit {exit}";
 
     private static readonly string[] DbEl = ["Fares Platform/Bookings DB"], DbWrites = ["src/Fares.Data/**"], DbTests = ["tests/Fares.Data.Tests/**"], D1 = ["D-0001"];
     private static readonly string[] ApiEl = [Api], ApiWrites = ["src/Fares.Api/**"], ApiTests = ["tests/Fares.Api.Tests/**"];
@@ -55,9 +56,10 @@ public sealed class FullCheckTests : IDisposable
         },
     });
 
-    private async Task<TeamHarness> RigAsync(string? acceptanceCommand = null, string? tokenLintCommand = null, string? tokens = null, string? suite = "true")
+    private async Task<TeamHarness> RigAsync(string? acceptanceCommand = null, string? tokenLintCommand = null, string? tokens = null, string? suite = "true",
+        Func<ISandboxFactory, ISandboxFactory>? wrapSandboxes = null)
     {
-        var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), suiteCommand: suite,
+        var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), suiteCommand: suite, wrapSandboxes: wrapSandboxes,
             shapeHandover: b =>
             {
                 var json = JsonNode.Parse(Core.HandoverJson(b))!.AsObject();
@@ -96,7 +98,32 @@ public sealed class FullCheckTests : IDisposable
         var outcomes = await CheckAsync(h);
 
         Assert.Equal(3, Assert.Single(outcomes).ExitCode);
-        Assert.Contains(h.Ledger.Events, e => e.Outcome == "skipped_decision_checks"); // the last check ran after the failure
+        var events = h.Ledger.Events.ToList();
+        var suiteFailed = events.FindIndex(e => e.Kind == LedgerKinds.Verify && e.Outcome == "failed" && e.Payload!.Contains("\"integration tests\""));
+        var decisionChecks = events.FindIndex(e => e.Outcome == "skipped_decision_checks");
+        Assert.True(suiteFailed >= 0 && decisionChecks > suiteFailed, $"suite failure at {suiteFailed}, decision checks at {decisionChecks}"); // the last check ran after the failure
+    }
+
+    [Fact]
+    public async Task The_full_check_waits_for_the_machine_slot_another_process_holds_and_runs_once_it_is_released()
+    {
+        var slot = Path.Combine(Path.GetTempPath(), $"fullcheck-slot-{Guid.NewGuid():N}.lock");
+        var h = await RigAsync(wrapSandboxes: inner =>
+            new GatedSandboxFactory(inner, new HeavyGate(2, new MachineSlot(slot, poll: TimeSpan.FromMilliseconds(20)))));
+        try
+        {
+            Task<List<VerifyOutcome>> check;
+            using (new FileStream(slot, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) // another Factory's full check
+            {
+                check = CheckAsync(h);
+                await Task.Delay(500);
+                Assert.False(check.IsCompleted);
+                Assert.DoesNotContain(h.Ledger.Events, e => e.Kind == LedgerKinds.Verify); // not even the suite started
+            }
+            var suite = Assert.Single(await check.WaitAsync(TimeSpan.FromMinutes(2)));
+            Assert.Equal(("integration tests", 0), (suite.Name, suite.ExitCode));
+        }
+        finally { File.Delete(slot); }
     }
 
     [Fact]
@@ -142,12 +169,12 @@ public sealed class FullCheckTests : IDisposable
     }
 
     private static string Violation(string file) =>
-        $$"""[{"source":"$PWD/{{file}}","warnings":[{"line":7,"rule":"declaration-strict-value","text":"raw colour"}]}]""";
+        $$"""[{"source":"$ROOT/{{file}}","warnings":[{"line":7,"rule":"declaration-strict-value","text":"raw colour"}]}]""";
 
     [Fact]
     public async Task Token_lint_violations_are_blamed_on_the_task_that_writes_the_file_and_orphans_are_named()
     {
-        var report = $$"""[{"source":"$PWD/src/Fares.Api/a.css","warnings":[{"line":7,"rule":"declaration-strict-value","text":"raw colour"}]},{"source":"$PWD/elsewhere/b.css","warnings":[{"line":2,"rule":"declaration-strict-value","text":"raw size"}]}]""";
+        var report = $$"""[{"source":"$ROOT/src/Fares.Api/a.css","warnings":[{"line":7,"rule":"declaration-strict-value","text":"raw colour"}]},{"source":"$ROOT/elsewhere/b.css","warnings":[{"line":2,"rule":"declaration-strict-value","text":"raw size"}]}]""";
         var h = await RigAsync(tokenLintCommand: LintCommand(report), tokens: GoodTokens);
         var outcomes = await CheckAsync(h);
 
