@@ -37,7 +37,7 @@ internal static class OwnerFix
     /// The team of the plan that holds `taskId`: the page's own team first, then the dispatch.
     public static Team? TeamOf(FactoryServices svc, string runId, Team own, string taskId) =>
         own.Tasks.Any(t => t.Id.Value == taskId) ? own
-            : File.Exists(svc.Settings.PlanPath(runId)) ? svc.LoadDispatch(runId).Waves.SelectMany(w => w.Teams).FirstOrDefault(t => t.Tasks.Any(x => x.Id.Value == taskId)) : null;
+            : File.Exists(svc.Settings.PlanPath(runId)) ? RunFiles.Dispatch(svc.Settings, runId).Waves.SelectMany(w => w.Teams).FirstOrDefault(t => t.Tasks.Any(x => x.Id.Value == taskId)) : null;
 
     private static string AsideKey(string runId, string teamId) => $"{runId}/{teamId}-aside";
 

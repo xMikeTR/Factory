@@ -108,7 +108,7 @@ public static class ServiceWiring
         // The qa-env.yaml services run on their own docker network for the length of one QA run; the QA sandboxes join it (docker only).
         IQaRunner? qa = qaEnv is null ? null
             : new AgentQaRunner(agents, git, sandboxes, settings.BaseBranch,
-                id => built!.LoadValidatedPlan(id).Plan.Tasks.Select(t => $"{t.Id.Value}: {t.Title}").ToList(), settings.CommandAllowList,
+                id => RunFiles.ValidatedPlan(built!.Settings, id).Plan.Tasks.Select(t => $"{t.Id.Value}: {t.Title}").ToList(), settings.CommandAllowList,
                 environment: inner is DockerSandboxFactory ? ct => QaEnvironment.StartAsync(qaEnv, dockerOptions, ct) : null);
         built = new FactoryServices(
             settings,

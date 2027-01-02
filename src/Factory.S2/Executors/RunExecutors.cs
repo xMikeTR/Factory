@@ -35,13 +35,13 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
     private async Task RunWaveAsync(string runId, int index, DecisionAnswer[] answers, IWorkflowContext context, CancellationToken ct)
     {
         if (RunPause.Requested(svc, runId)) { await context.SendMessageAsync(await RunPause.ParkAsync(svc, runId, ct), cancellationToken: ct); return; } // `stop --pause`: start nothing more
-        await svc.EnsureRoutedAsync(runId, ct); // a resumed run is a new process: route again (same seed, same ladders)
-        var handover = svc.LoadHandover(runId);
-        var wave = svc.LoadDispatch(runId).Waves[index];
+        await svc.Router.EnsureRoutedAsync(runId, ct); // a resumed run is a new process: route again (same seed, same ladders)
+        var handover = RunFiles.Handover(svc.Settings, runId);
+        var wave = RunFiles.Dispatch(svc.Settings, runId).Waves[index];
         var byTask = answers.ToDictionary(a => a.TaskId);
 
         // A team never spans repos (the dispatcher asserts it), so it runs against its repo's workspace.
-        var plan = svc.LoadValidatedPlan(runId);
+        var plan = RunFiles.ValidatedPlan(svc.Settings, runId);
         var results = await Task.WhenAll(wave.Teams.Select(team =>
             RunTeamSafelyAsync(new TeamRunner(svc.ForRepo(TeamRepo(plan, team)), handover, runId), team, byTask, ct)));
 
@@ -73,7 +73,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
         var failed = results.Where(r => r.Status == TeamStatus.Failed).ToList();
         var blocked = results.Where(r => r.Status == TeamStatus.Blocked).Select(r => r.Blocked!).ToArray();
         var failedUnits = blocked.Length == 0
-            ? await RecordUnitGatesAsync(runId, handover, plan.Plan.Tasks, svc.LoadDispatch(runId), index, failed.ToDictionary(f => f.TeamId, f => f.Failure ?? "failed"), ct)
+            ? await RecordUnitGatesAsync(runId, handover, plan.Plan.Tasks, RunFiles.Dispatch(svc.Settings, runId), index, failed.ToDictionary(f => f.TeamId, f => f.Failure ?? "failed"), ct)
             : [];
 
         if (failed.Count > 0 && handover.Change is not null && failedUnits.Count > 0)
@@ -250,7 +250,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         var integration = (split && svc.RepoGits.GetValueOrDefault("Ui") is { } uiGit ? uiGit : svc.Git).IntegrationPath(msg.RunId);
         var timeout = TimeSpan.FromMinutes(30);
 
-        var frozen = svc.LoadHandover(msg.RunId).AcceptanceSpecs;
+        var frozen = RunFiles.Handover(svc.Settings, msg.RunId).AcceptanceSpecs;
         var specGit = split && svc.RepoGits.GetValueOrDefault("Ui") is { } specRepo ? specRepo : svc.Git;
         if (await _check.FrozenSpecsChangedAsync(msg.RunId, integration, frozen, specGit, cancellationToken) is { } changed)
         {
@@ -283,7 +283,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
         }
         await _check.WriteUiResultsAsync(msg.RunId, integration, uiOutcomes, holdout, cancellationToken);
         // A holdout that has failed past the cap is a question for a person, not for another build.
-        if (holdout is { Outcomes.Count: > 0 } && await HoldoutEscalation.CheckAsync(svc, msg.RunId, svc.LoadHandover(msg.RunId), cancellationToken) is { } question)
+        if (holdout is { Outcomes.Count: > 0 } && await HoldoutEscalation.CheckAsync(svc, msg.RunId, RunFiles.Handover(svc.Settings, msg.RunId), cancellationToken) is { } question)
         {
             await context.SendMessageAsync(new RunFinished(msg.RunId, "integration_failed", question), cancellationToken: cancellationToken);
             return;
@@ -346,8 +346,8 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             await Final(context, new RunFinished(msg.RunId, Checkpoint.DriftStatus, text), cancellationToken: cancellationToken);
             return;
         }
-        var handover = svc.LoadHandover(msg.RunId);
-        var dispatch = svc.LoadDispatch(msg.RunId);
+        var handover = RunFiles.Handover(svc.Settings, msg.RunId);
+        var dispatch = RunFiles.Dispatch(svc.Settings, msg.RunId);
         var teams = dispatch.Waves.SelectMany(w => w.Teams).ToList();
         var (lines, files) = await DiffStatsAsync(msg.RunId, cancellationToken);
 
@@ -425,7 +425,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var integration = git.IntegrationPath(runId);
         var seeded = isUiRepo ? await UiContractSeed.UnchangedSeededAsync(integration, svc.Settings.RunDir(runId), ct) : [];
         seeded.UnionWith(CodegenPhase.UnchangedSeeded(integration, svc.Settings.RunDir(runId), repo));
-        if (isUiRepo) seeded.UnionWith(AcceptanceSeed.UnchangedSeeded(integration, svc.LoadHandover(runId)));
+        if (isUiRepo) seeded.UnionWith(AcceptanceSeed.UnchangedSeeded(integration, RunFiles.Handover(svc.Settings, runId)));
         return (diff.Lines, diff.Files.Where(f => !seeded.Contains(f)).ToList());
     }
 
@@ -680,7 +680,7 @@ internal sealed class FinalizeExecutor(FactoryServices svc) : Executor("Finalize
         await svc.LogAsync(msg.RunId, "finalize", LedgerKinds.Run, outcome: msg.Status, payload: JsonSerializer.Serialize(msg), ct: cancellationToken);
         if (Directory.Exists(svc.Settings.RegistryPath))
         {
-            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.RegistryPath, msg.RunId, HandoverRef.From(svc.LoadHandover(msg.RunId)), svc.Settings.TaskLimits, cancellationToken);
+            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.RegistryPath, msg.RunId, HandoverRef.From(RunFiles.Handover(svc.Settings, msg.RunId)), svc.Settings.TaskLimits, cancellationToken);
         }
         await context.YieldOutputAsync(msg, cancellationToken);
     }

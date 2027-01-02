@@ -57,8 +57,8 @@ public sealed class PopupLayoutRehearsalTests
         var svc = h.Services;
         Directory.CreateDirectory(svc.Settings.RunDir(TeamHarness.RunId));
         await File.WriteAllTextAsync(svc.Settings.HandoverCopyPath(TeamHarness.RunId), FCore.HandoverJson(h.Handover));
-        await svc.DecideLayoutsAsync(TeamHarness.RunId, default);
-        return (h, svc.LoadHandover(TeamHarness.RunId));
+        await UiPlacements.DecideLayoutsAsync(svc, TeamHarness.RunId, default);
+        return (h, RunFiles.Handover(svc.Settings, TeamHarness.RunId));
     }
 
     private static PlannedTask PopupTask(string id, string file, params string[] extraWrites) =>
@@ -100,7 +100,7 @@ public sealed class PopupLayoutRehearsalTests
         using var _ = h;
         Assert.Equal([Renew, Fine], hv.Ui.Where(s => s.Layout is not null).Select(s => s.Layout!.Value.Place!.Value).ToArray());
         Assert.True(File.Exists(Path.Combine(h.Services.Settings.RunDir(TeamHarness.RunId), "ui-layout.json")));
-        var files = await h.Services.PopupFilesToBuildAsync(hv, TeamHarness.RunId, default);
+        var files = await UiPlacements.PopupFilesToBuildAsync(h.Services, hv, TeamHarness.RunId, default);
         Assert.Equal([Renew, Fine], files.Select(f => f.File).ToArray());
 
         string Plan(params (string Id, string Write, string[] After)[] tasks) => JsonSerializer.Serialize(new

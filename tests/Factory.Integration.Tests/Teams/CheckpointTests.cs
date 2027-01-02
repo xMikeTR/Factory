@@ -81,7 +81,7 @@ public class CheckpointTests
     }
 
     private static PlannedTask Plan1(TeamHarness h, string id) =>
-        h.Services.LoadValidatedPlan(Run).Plan.Tasks.Single(t => t.Id.Value == id);
+        RunFiles.ValidatedPlan(h.Services.Settings, Run).Plan.Tasks.Single(t => t.Id.Value == id);
 
     private static ApprovedRegistry Approved(Built b, string? from) =>
         new("orders-module", "https://x/pullrequest/1", new string('b', 40), b.Wt) { ReapprovedFrom = from };
@@ -148,7 +148,7 @@ public class CheckpointTests
         using var doc = JsonDocument.Parse(Assert.Single(b.H.Rows(LedgerKinds.RegistryReapproved)).Payload!);
         Assert.Equal(oldDigest, doc.RootElement.GetProperty("planDigestFrom").GetString());
         Assert.Equal("digest-of-S2", doc.RootElement.GetProperty("planDigestTo").GetString());
-        b.H.Services.LoadValidatedPlan(Run); // valid against the S2 handover
+        RunFiles.ValidatedPlan(b.H.Services.Settings, Run); // valid against the S2 handover
     }
 
     [Fact]

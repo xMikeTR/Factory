@@ -381,13 +381,13 @@ public class S2WorkflowTests
         const string check = "T-001: eyeball the enum";
 
         Assert.Equal($"no manual check 'T-001: nope' in run {TeamHarness.RunId} (T-001: eyeball the enum)",
-            await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, h.Services.LoadDispatch(TeamHarness.RunId), enforcement, "T-001: nope", "alice", "done", null, default));
+            await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, RunFiles.Dispatch(h.Services.Settings, TeamHarness.RunId), enforcement, "T-001: nope", "alice", "done", null, default));
         Assert.Equal("a deferred check needs --note saying why",
-            await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, h.Services.LoadDispatch(TeamHarness.RunId), enforcement, check, "alice", "deferred", " ", default));
+            await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, RunFiles.Dispatch(h.Services.Settings, TeamHarness.RunId), enforcement, check, "alice", "deferred", " ", default));
         if (!auto)
             Assert.Equal("mallory is not a merge approver (alice)",
-                await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, h.Services.LoadDispatch(TeamHarness.RunId), enforcement, check, "mallory", "done", null, default));
-        Assert.Null(await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, h.Services.LoadDispatch(TeamHarness.RunId), enforcement,
+                await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, RunFiles.Dispatch(h.Services.Settings, TeamHarness.RunId), enforcement, check, "mallory", "done", null, default));
+        Assert.Null(await ManualChecks.RecordAsync(h.Ledger, TeamHarness.RunId, RunFiles.Dispatch(h.Services.Settings, TeamHarness.RunId), enforcement,
             check, "alice", "deferred", "no Godot project yet", default));
 
         var resumed = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), human, default);

@@ -72,7 +72,7 @@ public class TeamRoutingTests
         await Factory.Harness.Spending.BudgetStore.ImportAsync(h.StateDir,
             "model,in_per_mtok,out_per_mtok,currency,source,effective\nclaude-haiku-4-5,1000000,1000000,GBP,t,2020-01-01\nclaude-sonnet-5-5,1000000,1000000,GBP,t,2020-01-01\nclaude-opus-5-5,1000000,1000000,GBP,t,2020-01-01\ng-flash,1000000,1000000,GBP,t,2020-01-01\ng-mid,1000000,1000000,GBP,t,2020-01-01\ng-pro,1000000,1000000,GBP,t,2020-01-01\n",
             null, DateTimeOffset.UtcNow, default);
-        await h.Services.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default);
+        await h.Services.Router.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default);
         await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
 
         var turns = h.Rows(LedgerKinds.Turn).Where(t => t.TokensIn is > 0).ToList();
@@ -87,7 +87,7 @@ public class TeamRoutingTests
     {
         var model = Model();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), routing: Setup(Catalog, model));
-        await h.Services.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default);
+        await h.Services.Router.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default);
 
         var result = await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
 
@@ -114,7 +114,7 @@ public class TeamRoutingTests
     {
         var model = Model();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3));
-        await h.Services.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default); // a no-op
+        await h.Services.Router.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default); // a no-op
 
         var result = await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(T001()), NoAnswers, default);
 
@@ -130,7 +130,7 @@ public class TeamRoutingTests
         var onlyPublic = "models:\n  - { id: only, modelName: claude-haiku-4-5, tier: small, approvedFor: [public] }\n";
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), routing: Setup(onlyPublic, model));
 
-        var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => h.Services.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default).AsTask());
+        var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => h.Services.Router.RouteAsync(TeamHarness.RunId, h.Handover, [T001()], logRows: true, default).AsTask());
 
         Assert.Contains("only", e.Message);
         Assert.Contains("not approved for data class", e.Message);
@@ -151,7 +151,7 @@ public class TeamRoutingTests
         // every run id must follow the history
         foreach (var run in Enumerable.Range(1, 8).Select(i => $"run-{i}"))
         {
-            await h.Services.RouteAsync(run, h.Handover, [T001()], logRows: false, default);
+            await h.Services.Router.RouteAsync(run, h.Handover, [T001()], logRows: false, default);
             Assert.Equal("g-std", h.Services.Agents.ModelIdFor(Roles.Implementer, ModelTier.Standard, "T-001"));
         }
     }
@@ -165,14 +165,14 @@ public class TeamRoutingTests
             Config = RoutingPolicyFile.Load(Path.Combine(Path.GetTempPath(), "none")) with { CanaryShare = 0 },
         });
         await WriteHistoryAsync(h.StateDir, "a", good: "g-std", bad: "c-std", 60);
-        await h.Services.RouteAsync("run-a", h.Handover, [T001()], logRows: true, default);
+        await h.Services.Router.RouteAsync("run-a", h.Handover, [T001()], logRows: true, default);
         Assert.Equal("g-std", h.Services.Agents.ModelIdFor(Roles.Implementer, ModelTier.Standard, "T-001"));
 
         await WriteHistoryAsync(h.StateDir, "b", good: "c-std", bad: "g-std", 400); // the evidence now points the other way
-        await h.Services.RouteAsync("run-b", h.Handover, [T001()], logRows: false, default);
+        await h.Services.Router.RouteAsync("run-b", h.Handover, [T001()], logRows: false, default);
         Assert.Equal("c-std", h.Services.Agents.ModelIdFor(Roles.Implementer, ModelTier.Standard, "T-001"));
 
-        await h.Services.EnsureRoutedAsync("run-a", default); // a resume: a new process for run-a
+        await h.Services.Router.EnsureRoutedAsync("run-a", default); // a resume: a new process for run-a
         Assert.Equal("g-std", h.Services.Agents.ModelIdFor(Roles.Implementer, ModelTier.Standard, "T-001"));
     }
 }

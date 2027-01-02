@@ -74,7 +74,7 @@ public static class Checkpoint
     {
         var path = svc.Settings.PlanPath(runId);
         if (!File.Exists(path)) return (null, null, null);
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         var plan = JsonNode.Parse(await File.ReadAllTextAsync(path, ct))!;
         var elements = handover.Elements.Select(e => e.Id.Value).ToHashSet();
         var gone = (plan["tasks"]?.AsArray() ?? []).Select(t => (Id: t?["id"]?.ToString() ?? "?",
