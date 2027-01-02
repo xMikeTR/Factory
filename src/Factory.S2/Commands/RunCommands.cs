@@ -20,12 +20,25 @@ public static class RunCommands
     private static Dictionary<string, string> ProcessEnvironment() =>
         Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
 
-    /// Ctrl+C cancels the token the command works under.
-    private static CancellationTokenSource CancelOnCtrlC()
+    /// Ctrl+C cancels the token the command works under, for as long as the command runs: disposing unhooks the handler,
+    /// so a later Ctrl+C in the same process never reaches a disposed source.
+    private static CtrlCScope CancelOnCtrlC() => new();
+
+    private sealed class CtrlCScope : IDisposable
     {
-        var cts = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-        return cts;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly ConsoleCancelEventHandler _handler;
+        public CtrlCScope()
+        {
+            _handler = (_, e) => { e.Cancel = true; _cts.Cancel(); };
+            Console.CancelKeyPress += _handler;
+        }
+        public CancellationToken Token => _cts.Token;
+        public void Dispose()
+        {
+            Console.CancelKeyPress -= _handler;
+            _cts.Dispose();
+        }
     }
 
     /// A split run's repos were saved by `run`: a later command works on those.
