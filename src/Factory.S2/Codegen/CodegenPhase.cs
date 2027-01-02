@@ -283,6 +283,14 @@ public static class CodegenPhase
         await File.WriteAllTextAsync(baselinePath, JsonSerializer.Serialize(baseline), ct);
     }
 
+    /// Add files the Factory wrote under `generated/contracts/` after seeding (the handler registration) to the baseline, so they are not drift.
+    public static async Task AddToBaselineAsync(string runDir, string repo, string integration, CancellationToken ct)
+    {
+        if (Baseline(runDir) is not { } baseline) return;
+        baseline[repo] = Hashes(integration).ToDictionary(kv => kv.Key, kv => kv.Value);
+        await File.WriteAllTextAsync(Path.Combine(runDir, BaselineFile), JsonSerializer.Serialize(baseline), ct);
+    }
+
     /// Repo-relative path to sha256 of every file under `generated/contracts/`.
     public static SortedDictionary<string, string> Hashes(string integration)
     {

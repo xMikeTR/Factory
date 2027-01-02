@@ -89,6 +89,7 @@
     <Compile Include="EventContractsJson.fs" />
     <Compile Include="EventContracts.fs" />
     <Compile Include="GeneratedBoundary.fs" />
+    <Compile Include="Skeletons.fs" />
     <Compile Include="Json.fs" />
     <Compile Include="Interop.fs" />
   </ItemGroup>

@@ -85,6 +85,8 @@ public sealed record FactorySettings(
     QualityMode CodegenHandWritten = QualityMode.Report,
     /// `codegen: { events: { types: { id: Guid } } }`: pack type to CLR type for generated event contracts; null is the default table.
     FSharpMap<string, string>? CodegenEventTypes = null,
+    /// `codegen: { skeletons: on }`: a gap file per handler the design fixes (default off: nothing changes).
+    bool CodegenSkeletons = false,
     /// The file-size ratchet (block, 1000 lines unless set); see FileSizePolicy.
     FileSizePolicy? FileSize = null,
     /// A change run's registry checked out (detached) at the approved commit, under the run folder; null for a single-item handover.
@@ -129,6 +131,7 @@ public sealed record FactorySettings(
         CodegenTypescript: CodegenPolicyFile.Load(Path.GetFullPath(repo)).Typescript,
         CodegenHandWritten: CodegenPolicyFile.Load(Path.GetFullPath(repo)).HandWritten,
         CodegenEventTypes: CodegenPolicyFile.Load(Path.GetFullPath(repo)).EventTypes,
+        CodegenSkeletons: CodegenPolicyFile.Load(Path.GetFullPath(repo)).Skeletons,
         FileSize: FileSizePolicy.Resolve(QualityPolicyFile.Load(Path.GetFullPath(repo)), Environment.GetEnvironmentVariable(FileSizePolicy.ModeVariable), Environment.GetEnvironmentVariable(FileSizePolicy.LinesVariable)),
         TokenLintCommand: Environment.GetEnvironmentVariable("FACTORY_TOKEN_LINT_CMD"),
         PlaywrightCli: Environment.GetEnvironmentVariable("FACTORY_PLAYWRIGHT_CLI") != "0",

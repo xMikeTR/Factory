@@ -12,7 +12,7 @@ internal sealed partial class TaskLoop
 {
     /// The design's two rulebooks over the task's diff, in order: the allow list, then the invariants. The first that fails is the outcome.
     private async Task<VerifyOutcome?> DesignOutcomeAsync(int attempt, EdgeReads reads, CancellationToken ct) =>
-        await AllowListOutcomeAsync(attempt, reads, ct) ?? await InvariantOutcomeAsync(attempt, ct);
+        await AllowListOutcomeAsync(attempt, reads, ct) ?? await InvariantOutcomeAsync(attempt, ct) ?? await SkeletonOutcomeAsync(attempt, ct);
 
     /// Findings of the invariants the task adds (ratchet against the integration branch). Same mode as the allow list: report logs and lets the
     /// task through, block fails verify on a new hard finding. Soft findings are advisory in every mode: ledgered, never blocking.

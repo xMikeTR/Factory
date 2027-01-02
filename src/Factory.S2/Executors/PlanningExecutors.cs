@@ -286,6 +286,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
             await git.EnsureIntegrationAsync(msg.RunId, svc.Settings.BaseBranch, cancellationToken);
         // The generated contract code (read-only to agents, drift-checked), seeded before any task starts.
         await CodegenPhase.SeedAsync(svc, msg.RunId, cancellationToken);
+        await SkeletonSeed.SeedAsync(svc, msg.RunId, RunFiles.Handover(svc.Settings, msg.RunId), cancellationToken); // gap files (codegen.skeletons: on), after the contracts they implement
         // The ui: check's spec, manifests, approved pictures and page test, once, by the Factory, in the repo that holds the UI.
         var uiHandover = RunFiles.Handover(svc.Settings, msg.RunId);
         if (!uiHandover.Ui.IsEmpty)

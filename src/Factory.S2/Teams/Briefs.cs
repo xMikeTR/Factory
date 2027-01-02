@@ -24,7 +24,7 @@ public static class Briefs
         IReadOnlyList<PackFile>? context = null, ContextBundle? bundle = null,
         IReadOnlyList<(string Repo, string Path, string Source)>? generated = null,
         string? referenceMapsFolder = null, IReadOnlyList<PlannedTask>? planTasks = null,
-        int? fileLimit = null, IReadOnlyList<string>? nearLimit = null, IReadOnlyList<string>? legacyDebt = null)
+        int? fileLimit = null, IReadOnlyList<string>? nearLimit = null, IReadOnlyList<string>? legacyDebt = null, string? skeletons = null)
     {
         var elements = handover.Elements.Where(e => task.Elements.Contains(e.Id)).ToList();
         var decisions = handover.Decisions
@@ -64,6 +64,7 @@ public static class Briefs
 
         AppendRelationships(sb, handover, task);
         AppendEvents(sb, handover, task, generated);
+        AppendSkeletons(sb, skeletons);
 
         // Only for a task that writes a bound screen's page file: any other task's brief is unchanged. A task that merely links the page's
         // element is not told to deliver the page. Another page writer that depends on this one answers for the placements; this one is told so.
@@ -170,6 +171,9 @@ public static class Briefs
     public static string Failures(IEnumerable<VerifyOutcome> outcomes) =>
         string.Join("\n\n", outcomes.Where(o => o.ExitCode != 0)
             .Select(o => $"### {o.Name} (exit {o.ExitCode})\n```\n{o.OutputTail}\n```"));
+
+    /// The gap files the Factory made for this task's elements (codegen.skeletons); nothing when there are none.
+    private static void AppendSkeletons(StringBuilder sb, string? section) { if (section is not null) sb.AppendLine().Append(section); }
 
     /// The generated event types the task's elements publish or consume. Nothing without events.json: the brief is then byte-identical.
     internal static void AppendEvents(StringBuilder sb, Handover handover, PlannedTask task, IReadOnlyList<(string Repo, string Path, string Source)>? generated) =>
