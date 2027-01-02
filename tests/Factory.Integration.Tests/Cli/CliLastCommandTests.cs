@@ -7,6 +7,7 @@ using Xunit;
 namespace Factory.Integration.Tests.Cli;
 
 /// ux-review, jira-mirror and close run through the command table in process, and their extracted steps are tested one by one.
+[Collection(Support.ProcessEnvCollection.Name)] // the tests set and clear process environment variables
 public sealed class CliLastCommandTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("factory-cli-last-").FullName;
