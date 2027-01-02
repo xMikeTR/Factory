@@ -52,8 +52,8 @@ public class CliHelpTests
     [Fact]
     public void Only_the_commands_that_share_run_state_are_left_in_the_switch()
     {
-        Assert.Equal(["close", "jira-mirror", "run", "ux-review"], SwitchCases());
-        Assert.Equal(["close", "jira-mirror", "run", "ux-review"], CliHelp.All.Where(c => c.Run is null).Select(c => c.Name).Order().ToArray());
+        Assert.Equal(["run"], SwitchCases());
+        Assert.Equal(["run"], CliHelp.All.Where(c => c.Run is null).Select(c => c.Name).Order().ToArray());
     }
 
     [Fact]
