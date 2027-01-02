@@ -43,8 +43,17 @@ let private criterion element : AcceptanceCriterion = { Id = "AC-1"; Element = e
 let private invariant scope : ModelInvariant =
     { Id = "INV-1"; Severity = Hard; Why = "w"; Fix = "f"; Scope = scope |> List.map ElementId; Rule = StructuredLogging }
 
+let private event fieldType : EventContract =
+    { Pack = "orders"; EventName = "OrderPlaced"; EventVersion = "v"; Publishers = [ api ]; Consumers = [ db ]
+      EventFields = [ { FieldName = "total"; Kind = Primitive fieldType } ]; Definitions = [] }
+
 let tests: (string * (unit -> unit)) list =
-    [ "regeneration: freezing an unchanged design re-runs nothing, whatever the freeze's own id, digest and revision", fun () ->
+    [ "regeneration: an event whose payload changes re-runs the tasks of its publisher and its consumer, not every task", fun () ->
+          let had = refreeze { before with EventContracts = [ event "decimal" ] }
+          check (DesignChanges.between before had |> List.exists (fun c -> c.Input = "event")) "a new event is a change"
+          let r = (Regeneration.between had { had with EventContracts = [ event "int" ] } plan).Rerun
+          check (not r.IsEmpty && r.Length < 4) "the tasks of the two ends re-run, not every task"
+      "regeneration: freezing an unchanged design re-runs nothing, whatever the freeze's own id, digest and revision", fun () ->
           let r = Regeneration.between before (refreeze before) plan
           equal [] r.Rerun "rerun"
           equal [] r.Reasons "reasons"
