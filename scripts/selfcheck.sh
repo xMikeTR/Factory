@@ -148,7 +148,7 @@ stages=(
   "tests-integration|dotnet test tests/Factory.Integration.Tests{NR}|1800"
   "sabotage|bash scripts/selfcheck/sabotage.sh{NR}|900"
   "warnings|if [ ! -f scripts/warnings-ratchet.sh ]; then exit 2; fi; bash scripts/warnings-ratchet.sh{NR}|900"
-  "self-ratchet|if [ ! -f scripts/self-ratchet.sh ]; then exit 2; fi; bash scripts/self-ratchet.sh{NR}|1800"
+  "self-ratchet|if [ ! -f scripts/self-ratchet.sh ]; then exit 2; fi; if [ ! -d \"\${FACTORY_DESIGNC_DIR:-}\" ]; then echo 'self-ratchet: no designc checkout (--designc or FACTORY_DESIGNC_DIR): the features and preview tests would return early and lower coverage, so the ratchet cannot judge' >&2; exit 2; fi; bash scripts/self-ratchet.sh{NR}|1800"
   "contracts|bash scripts/selfcheck/contracts.sh|120"
   "docs|bash scripts/selfcheck/docs.sh|60"
 )
@@ -204,6 +204,9 @@ user="$(id -u):$(id -g)"
 cargs=(--init --cap-drop ALL --security-opt no-new-privileges --user "$user" --tmpfs /tmp:exec,mode=1777
        -v "$tree:$tree" -w "$tree"
        -e HOME=/tmp/home -e DOTNET_CLI_HOME=/tmp/home -e NUGET_PACKAGES=/nuget -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1)
+# The features and preview tests run designc's node and python, as CI does; without a checkout they return early (see self-ratchet).
+if [ -d "$designc" ]; then cargs+=(-v "$designc:$designc:ro" -e FACTORY_DESIGNC_DIR="$designc"); export FACTORY_DESIGNC_DIR="$designc"
+else unset FACTORY_DESIGNC_DIR; echo "selfcheck: no designc checkout at $designc; features and preview tests will return early" >&2; fi
 if [ "$local_run" = 0 ]; then
   "$engine" run -d --rm --name "$cname" --network none -v "$nuget_cache:/nuget:ro" "${cargs[@]}" "$image" sleep infinity >/dev/null \
     || { echo "selfcheck: could not start the container from $image" >&2; exit 2; }
