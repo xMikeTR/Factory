@@ -58,9 +58,9 @@ public sealed class SkeletonSeedTests
 
     private static async Task<string> SeededAsync(TeamHarness h)
     {
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-        await CodegenPhase.SeedAsync(h.Services, TeamHarness.RunId, default);
-        await SkeletonSeed.SeedAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().SeedAsync(TeamHarness.RunId, default);
+        await h.Services.SeedSkeletonsAsync(TeamHarness.RunId, h.Handover, default);
         return h.Services.Git.IntegrationPath(TeamHarness.RunId);
     }
 
@@ -75,7 +75,7 @@ public sealed class SkeletonSeedTests
         Assert.Contains("throw new NotImplementedException(\"GAP listThings\")", text);
         Assert.Contains("AddScoped<global::Contracts.FareQuotes.IFareQuotesController, global::Handlers.", await File.ReadAllTextAsync(Path.Combine(integration, "generated/contracts/handlers/GeneratedHandlers.g.cs")));
         Assert.Contains("factory: skeleton handlers", (await h.GitIn(integration, "log", "--format=%s")).Output);
-        Assert.Empty(CodegenPhase.Drift(h.Services, TeamHarness.RunId));
+        Assert.Empty(h.Services.DriftOf(TeamHarness.RunId));
         var file = SkeletonSeed.Load(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId))!;
         Assert.Equal(Gap, Assert.Single(file.rows).path);
         Assert.NotNull(Assert.Single(file.rows).note); // the element has no project yet: the first task creates one, and the brief says so
@@ -97,7 +97,7 @@ public sealed class SkeletonSeedTests
         var integration = await SeededAsync(h);
         var path = Path.Combine(integration, Gap);
         await File.WriteAllTextAsync(path, "// the agent's work\n");
-        await SkeletonSeed.SeedAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.SeedSkeletonsAsync(TeamHarness.RunId, h.Handover, default);
         Assert.Equal("// the agent's work\n", await File.ReadAllTextAsync(path));
     }
 

@@ -11,15 +11,19 @@ public static class RunFiles
     /// Handover and plan are re-read and re-validated from disk at each step rather than carried
     /// in messages: messages stay small and serialisable for checkpoints, and a resumed run
     /// re-checks its inputs instead of trusting them.
-    public static Handover Handover(FactorySettings settings, string runId) =>
-        UiContractSeed.WithLayoutPlaces(UiContractSeed.WithMachineFiles(Core.ParseHandover(File.ReadAllText(settings.Workspace.HandoverCopyPath(runId))), settings.Workspace.RunDir(runId)), settings.Workspace.RunDir(runId));
+    public static Handover Handover(FactorySettings settings, string runId) => Handover(settings.Workspace, runId);
+
+    public static Handover Handover(WorkspaceSettings workspace, string runId) =>
+        UiContractSeed.WithLayoutPlaces(UiContractSeed.WithMachineFiles(Core.ParseHandover(File.ReadAllText(workspace.HandoverCopyPath(runId))), workspace.RunDir(runId)), workspace.RunDir(runId));
 
 
     /// Re-reads the stored plan at every step, so it does not apply the page rule: that is checked once, when the plan is made (the base
     /// branch lacks the half-built work of a resumed run, and a resumed run must not be refused for it).
-    public static ValidatedPlan ValidatedPlan(FactorySettings settings, string runId)
+    public static ValidatedPlan ValidatedPlan(FactorySettings settings, string runId) => ValidatedPlan(settings.Workspace, runId);
+
+    public static ValidatedPlan ValidatedPlan(WorkspaceSettings workspace, string runId)
     {
-        var validation = Core.ValidatePlan(Handover(settings, runId), File.ReadAllText(settings.Workspace.PlanPath(runId)), settings.Workspace.RepoNames);
+        var validation = Core.ValidatePlan(Handover(workspace, runId), File.ReadAllText(workspace.PlanPath(runId)), workspace.RepoNames);
         return validation.IsValid
             ? validation.Plan
             : throw new FactoryRejectedException("stored plan no longer validates", validation.Errors);

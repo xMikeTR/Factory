@@ -39,7 +39,7 @@ public sealed class ApiScenarioPhaseTests
     public async Task The_phase_writes_the_runtime_and_a_class_and_lists_them_in_the_manifest_as_the_factorys_own()
     {
         using var h = await HarnessAsync();
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         var work = CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
         var repo = ".";
         Assert.True(File.Exists(Path.Combine(work, "out", repo, Class)));
@@ -60,7 +60,7 @@ public sealed class ApiScenarioPhaseTests
         async Task<(string, string)> RunAsync()
         {
             using var h = await HarnessAsync();
-            await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+            await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
             var work = CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
             var repo = ".";
             return (File.ReadAllText(Path.Combine(work, CodegenPhase.ManifestFile)), File.ReadAllText(Path.Combine(work, "out", repo, Class)));
@@ -72,7 +72,7 @@ public sealed class ApiScenarioPhaseTests
     public async Task Examples_without_a_request_generate_no_tests_and_no_client()
     {
         using var h = await HarnessAsync(withRequests: false);
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         var work = CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
         Assert.DoesNotContain(Directory.EnumerateFiles(Path.Combine(work, "out"), "*", SearchOption.AllDirectories), f => f.Contains("api-tests") || f.EndsWith("Client.g.cs"));
     }
@@ -81,21 +81,21 @@ public sealed class ApiScenarioPhaseTests
     public async Task Seeding_puts_the_tests_on_the_integration_branch_and_an_edit_is_drift()
     {
         using var h = await HarnessAsync();
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-        await CodegenPhase.SeedAsync(h.Services, TeamHarness.RunId, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().SeedAsync(TeamHarness.RunId, default);
         var integration = h.Services.Git.IntegrationPath(TeamHarness.RunId);
         Assert.True(File.Exists(Path.Combine(integration, Class)));
         Assert.True(File.Exists(Path.Combine(integration, Runtime)));
-        Assert.Empty(CodegenPhase.Drift(h.Services, TeamHarness.RunId));
+        Assert.Empty(h.Services.DriftOf(TeamHarness.RunId));
         File.AppendAllText(Path.Combine(integration, Class), "// agent edit\n");
-        Assert.Equal([$"modified: {Class}"], Assert.Single(CodegenPhase.Drift(h.Services, TeamHarness.RunId)).Drift.ToArray());
+        Assert.Equal([$"modified: {Class}"], Assert.Single(h.Services.DriftOf(TeamHarness.RunId)).Drift.ToArray());
     }
 
     [Fact]
     public async Task With_codegen_off_the_scenarios_are_logged_skipped_once_and_nothing_is_generated()
     {
         using var h = await HarnessAsync(settings: s => s with { Codegen = s.Codegen with { CodegenOn = false } });
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         var row = Assert.Single(h.Rows(LedgerKinds.ApiScenariosSkipped));
         Assert.Contains("codegen off", row.Payload);
         Assert.Contains("ORD-1-ts-01", row.Payload);
@@ -108,7 +108,7 @@ public sealed class ApiScenarioPhaseTests
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: new FakeCodeGenerator(),
             shapeHandover: b => ApiScenarioFixtures.Shape(b).WithApiScenarios(ApiScenarioFixtures.Serving, ApiScenarioFixtures.Source, ApiScenarioFixtures.Yaml,
                 [new ApiScenario("ORD-9", "p", "s", "noSuchOp", "GET", "/x", ApiScenarioFixtures.Scenario().Examples)]));
-        var finished = await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        var finished = await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         Assert.Equal("codegen_failed", finished?.Status);
         Assert.Contains("ORD-9", finished!.Detail);
     }
@@ -117,7 +117,7 @@ public sealed class ApiScenarioPhaseTests
     public async Task The_task_brief_names_the_api_tests_folder_the_adapter_and_the_read_only_rule()
     {
         using var h = await HarnessAsync();
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         var files = CodegenPhase.GeneratedFiles(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
         var task = Plans.Task("T-004");
         var serving = new PlannedTask(task.Id, task.Title, task.Instructions, Microsoft.FSharp.Collections.ListModule.OfSeq([ElementId.NewElementId(ApiScenarioFixtures.Serving)]), task.Writes, task.TestWrites, task.DependsOn, task.Covers, task.Verify, task.Unit);
