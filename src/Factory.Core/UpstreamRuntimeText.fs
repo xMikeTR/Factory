@@ -66,6 +66,8 @@ public sealed class FakeUpstream : IAsyncDisposable
 
     public Uri BaseAddress { get; }
 
+    /// Forget what arrived before the scenario's own request (service start-up, seeding, a readiness probe).
+    public void Reset() { lock (arrivals) arrivals.Clear(); }
     public IReadOnlyList<Arrival> Arrivals { get { lock (arrivals) return arrivals.ToList(); } }
 
     private async Task AcceptLoop()
@@ -217,8 +219,10 @@ public static class UpstreamRuntime
     /// The upstream always answers 503: every distinct request must arrive exactly 1 + retries times.
     public static async Task RetryAsync(UpstreamCall call, FakeUpstream upstream, Func<Task> send)
     {
+        upstream.Reset();
         var running = Swallow(send);
-        await Task.WhenAny(running, Task.Delay(TimeSpan.FromSeconds(90)));
+        if (await Task.WhenAny(running, Task.Delay(TimeSpan.FromSeconds(90))) != running)
+            throw new CouldNotRunException($"{Label(call)}: the scenario was still running after 90 s, so the attempts cannot be counted");
         await upstream.WaitQuietAsync(TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(10));
         var arrivals = upstream.Arrivals;
         if (arrivals.Count == 0)
@@ -235,6 +239,7 @@ public static class UpstreamRuntime
     public static async Task TimeoutAsync(UpstreamCall call, FakeUpstream upstream, Func<Task> send)
     {
         var declared = call.TimeoutMs ?? 0;
+        upstream.Reset();
         var started = DateTime.UtcNow;
         var running = Swallow(send);
         var first = upstream.Arrivals.OrderBy(a => a.At).FirstOrDefault();
@@ -254,8 +259,8 @@ public static class UpstreamRuntime
             throw new PropertyMismatch($"{Label(call)}: declared timeout {declared} ms; observed the caller still waiting after {(DateTime.UtcNow - first.At).TotalMilliseconds:0} ms (it should give up by {latest:0} ms)");
         var took = (first.DroppedAt.Value - first.At).TotalMilliseconds;
         // The caller's clock starts before its connection is accepted, so the lower bound is measured from just before the
-        // request left (at most 250 ms before it arrived), never from the arrival alone.
-        var since = first.At.AddMilliseconds(-250) > started ? first.At.AddMilliseconds(-250) : started;
+        // request left (at most 100 ms before it arrived), never from the arrival alone.
+        var since = first.At.AddMilliseconds(-100) > started ? first.At.AddMilliseconds(-100) : started;
         var tookFromSend = (first.DroppedAt.Value - since).TotalMilliseconds;
         if (tookFromSend < declared * 0.8)
             throw new PropertyMismatch($"{Label(call)}: declared timeout {declared} ms; observed the caller gave up after {tookFromSend:0} ms (earlier than {declared * 0.8:0} ms)");

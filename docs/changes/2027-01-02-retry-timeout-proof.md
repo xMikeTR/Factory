@@ -17,3 +17,11 @@ Date: 2027-01-02
 ## Compatibility
 
 A handover without these entries reads, generates and briefs as before. `PropertyTest` has three new fields; tests that build it positionally take them. Merge this before the designc change that emits the entries: an older Factory ignores `retry` and `timeout` entries (an older reader skips unknown properties).
+
+## Limits
+
+- The entry names the operation, not the scenario, so when two bound scenarios exercise one operation the first that reaches the destination is used.
+- Identical requests from one scenario (two order lines for one SKU) are counted as one request, so the proof can read them as retries. Use a scenario that makes a single call.
+- The timeout lower bound is measured from at most 100 ms before the request reached the fake, because the caller's clock starts before its connection is accepted. Work the service does before the call can hide a timeout that is up to that much too short.
+- A retry or timeout proof runs after the scenario adapter starts; traffic the service sends while starting is discarded. A scenario still running after 90 s is could not run.
+- A repo that runs the unfiltered `dotnet test` suite with an adapter lacking `IUpstreamAdapter` sees the generated test fail there; the dedicated check reports it as could not run.
