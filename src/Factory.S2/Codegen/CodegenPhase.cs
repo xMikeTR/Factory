@@ -12,7 +12,13 @@ namespace Factory.S2;
 /// The deterministic codegen phase (R5a). Before the planner: the pinned OpenAPI texts become C# DTOs, server interfaces and clients
 /// in `{runDir}/codegen/out/<repo>/` (X3: and TypeScript types plus a thin client). After the integration branch exists they are seeded into `generated/contracts/`, where
 /// they are read-only to agents (protected path) and drift-checked in integration verify.
-public static class CodegenPhase
+public sealed class CodegenPhase(
+    CodegenSettings codegen,
+    WorkspaceSettings workspace,
+    ICodeGenerator generator,
+    GitWorkspace git,
+    IReadOnlyDictionary<string, GitWorkspace> repoGits,
+    ILedger ledger)
 {
     public const string ManifestFile = "manifest.json";
     private const string BaselineFile = "codegen-baseline.json";
@@ -20,31 +26,31 @@ public static class CodegenPhase
     public static string WorkDir(string runDir) => Path.Combine(runDir, "codegen");
 
     /// Null when the run goes on; a `codegen_failed` finish when generation was needed and did not happen.
-    public static async Task<RunFinished?> GenerateAsync(FactoryServices svc, string runId, Handover handover, CancellationToken ct)
+    public async Task<RunFinished?> GenerateAsync(string runId, Handover handover, CancellationToken ct)
     {
         const string Stage = "codegen";
-        var work = WorkDir(svc.Settings.Workspace.RunDir(runId));
+        var work = WorkDir(workspace.RunDir(runId));
         var manifestPath = Path.Combine(work, ManifestFile);
 
-        if (!svc.Settings.Codegen.CodegenOn)
+        if (!codegen.CodegenOn)
         {
-            await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "off", ct: ct);
+            await ledger.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "off", ct: ct);
             if (handover.ApiScenarios.Any(Codegen.hasGeneratedExamples))
-                await svc.LogAsync(runId, Stage, LedgerKinds.ApiScenariosSkipped, outcome: "skipped",
+                await ledger.LogAsync(runId, Stage, LedgerKinds.ApiScenariosSkipped, outcome: "skipped",
                     payload: JsonSerializer.Serialize(new { reason = "codegen off", scenarios = handover.ApiScenarios.Where(Codegen.hasGeneratedExamples).Select(a => a.Id).ToList() }), ct: ct);
             return null;
         }
         if (File.Exists(manifestPath)) // resume: what was generated stays
         {
-            await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "reused", payload: await File.ReadAllTextAsync(manifestPath, ct), ct: ct);
+            await ledger.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "reused", payload: await File.ReadAllTextAsync(manifestPath, ct), ct: ct);
             return null;
         }
 
-        var names = svc.Settings.Codegen.CodegenCsharp;
-        var tsNames = svc.Settings.Codegen.CodegenTypescript;
+        var names = codegen.CodegenCsharp;
+        var tsNames = codegen.CodegenTypescript;
         var bad = new List<string>();
-        if (names is not null) bad.AddRange(CodegenPolicyFile.Unknown(names, svc.Settings.Workspace.RepoNames));
-        if (tsNames is not null) bad.AddRange(CodegenPolicyFile.Unknown(tsNames, svc.Settings.Workspace.RepoNames, "codegen.typescript"));
+        if (names is not null) bad.AddRange(CodegenPolicyFile.Unknown(names, workspace.RepoNames));
+        if (tsNames is not null) bad.AddRange(CodegenPolicyFile.Unknown(tsNames, workspace.RepoNames, "codegen.typescript"));
         if (bad.Count > 0) throw new FactoryRejectedException(".factory/policy.yaml codegen is invalid", [.. bad]);
         FSharpOption<FSharpList<string>> Opt(IReadOnlyList<string>? l) => l is null ? FSharpOption<FSharpList<string>>.None : FSharpOption<FSharpList<string>>.Some(ListModule.OfSeq(l));
         var targets = Codegen.targets(handover, Opt(names));
@@ -52,15 +58,15 @@ public static class CodegenPhase
         var nodeRepos = new List<string>();
         foreach (var repo in handover.Elements.Select(e => e.Repo is { } r ? r.Value : ".").Distinct().Order(StringComparer.Ordinal))
             // The base branch decides, not the working tree: an uncommitted package.json must not change what is generated.
-            if (await GitFor(svc, repo).BaseHasFileAsync(svc.Settings.Workspace.BaseBranch, "package.json", ct)) nodeRepos.Add(repo);
+            if (await GitFor(git, repoGits, repo).BaseHasFileAsync(workspace.BaseBranch, "package.json", ct)) nodeRepos.Add(repo);
         var tsTargets = Codegen.tsTargets(handover, Opt(tsNames), SetModule.OfSeq(nodeRepos));
         if (tsTargets.IsError) throw new FactoryRejectedException("contracts cannot be generated", [.. tsTargets.ErrorValue]);
         var list = targets.ResultValue.Concat(tsTargets.ResultValue).ToList();
-        var (events, eventsFailed) = await BuildEventsAsync(svc, runId, handover, names, tsTargets.ResultValue, nodeRepos, ct);
+        var (events, eventsFailed) = await BuildEventsAsync(runId, handover, names, tsTargets.ResultValue, nodeRepos, ct);
         if (eventsFailed is not null) return eventsFailed;
         if (NothingToGenerate(list, events))
         {
-            await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "none", ct: ct);
+            await ledger.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "none", ct: ct);
             return null;
         }
 
@@ -78,7 +84,7 @@ public static class CodegenPhase
             errors.Add($"contracts_api '{t.Source}' has no frozen text in the handover");
         if (errors.Count > 0) throw new FactoryRejectedException("contracts cannot be generated", [.. errors]);
 
-        var run = await RunGeneratorAsync(svc, list, work, ct);
+        var run = await RunGeneratorAsync(list, work, ct);
         if (run.Outcome == "generated")
         {
             // The Factory's own thin client: a pure function of the pinned operations, written next to the tool's schema.
@@ -97,7 +103,7 @@ public static class CodegenPhase
             if (api.IsError)
             {
                 var detail = string.Join("; ", api.ErrorValue);
-                await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "failed", payload: JsonSerializer.Serialize(new { detail, commands = run.Commands }), ct: ct);
+                await ledger.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "failed", payload: JsonSerializer.Serialize(new { detail, commands = run.Commands }), ct: ct);
                 return new RunFinished(runId, "codegen_failed", detail);
             }
             var generatedRepos = list.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal);
@@ -112,32 +118,32 @@ public static class CodegenPhase
                 run = new CodegenRun("failed", $"the generator reported success but did not write {Codegen.outPath(f.t.Repo, f.f)}", run.Commands);
         if (run.Outcome != "generated")
         {
-            await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: run.Outcome,
+            await ledger.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: run.Outcome,
                 payload: JsonSerializer.Serialize(new { detail = run.Detail, commands = run.Commands }), ct: ct);
             return new RunFinished(runId, "codegen_failed", run.Detail);
         }
 
         var manifest = Manifest(list, work, handover, apiFiles, events.Events);
         await File.WriteAllTextAsync(manifestPath, manifest, ct);
-        await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "generated", payload: manifest, ct: ct);
+        await ledger.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "generated", payload: manifest, ct: ct);
         return null;
     }
 
     /// The event contracts (designc events.json) as files, or the RunFinished that says one cannot be generated.
-    private static async Task<(EventCodegen.Generated Events, RunFinished? Failed)> BuildEventsAsync(FactoryServices svc, string runId, Handover handover, IReadOnlyList<string>? names, IEnumerable<Codegen.Target> tsTargets, List<string> nodeRepos, CancellationToken ct)
+    private async Task<(EventCodegen.Generated Events, RunFinished? Failed)> BuildEventsAsync(string runId, Handover handover, IReadOnlyList<string>? names, IEnumerable<Codegen.Target> tsTargets, List<string> nodeRepos, CancellationToken ct)
     {
-        var events = EventCodegen.Build(handover, names, tsTargets.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal), nodeRepos.ToHashSet(StringComparer.Ordinal), svc.Settings.Codegen.CodegenEventTypes);
+        var events = EventCodegen.Build(handover, names, tsTargets.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal), nodeRepos.ToHashSet(StringComparer.Ordinal), codegen.CodegenEventTypes);
         if (events.Errors.Count == 0) return (events, null);
         var detail = string.Join("; ", events.Errors);
-        await svc.LogAsync(runId, "codegen", LedgerKinds.Codegen, outcome: "failed", payload: JsonSerializer.Serialize(new { detail }), ct: ct);
+        await ledger.LogAsync(runId, "codegen", LedgerKinds.Codegen, outcome: "failed", payload: JsonSerializer.Serialize(new { detail }), ct: ct);
         return (events, new RunFinished(runId, "codegen_failed", detail));
     }
 
     private static bool NothingToGenerate(List<Codegen.Target> list, EventCodegen.Generated events) => list.Count == 0 && events.Files.Count == 0;
 
     /// The external generator, or nothing when only the Factory's own files (event contracts) are wanted.
-    private static Task<CodegenRun> RunGeneratorAsync(FactoryServices svc, List<Codegen.Target> list, string work, CancellationToken ct) =>
-        list.Count == 0 ? Task.FromResult(new CodegenRun("generated", "", [])) : svc.CodeGenerator.GenerateAsync(list, work, ct);
+    private Task<CodegenRun> RunGeneratorAsync(List<Codegen.Target> list, string work, CancellationToken ct) =>
+        list.Count == 0 ? Task.FromResult(new CodegenRun("generated", "", [])) : generator.GenerateAsync(list, work, ct);
 
     private static async Task WriteFilesAsync(string work, IEnumerable<(string Repo, string Path, string Text)> files, List<(string Repo, string Path, string Text)> apiFiles, CancellationToken ct)
     {
@@ -250,14 +256,15 @@ public static class CodegenPhase
         return FSharpOption<string>.get_IsSome(section) ? section.Value : null;
     }
 
-    private static GitWorkspace GitFor(FactoryServices svc, string repo) =>
-        repo != "." && svc.RepoGits.TryGetValue(repo, out var g) ? g : svc.Git;
+    /// The repo's workspace; the primary one for a single-repo run and for ".".
+    internal static GitWorkspace GitFor(GitWorkspace git, IReadOnlyDictionary<string, GitWorkspace> repoGits, string repo) =>
+        repo != "." && repoGits.TryGetValue(repo, out var g) ? g : git;
 
     /// Once per run, after the integration branches exist: replace `generated/contracts/` with the generated files and commit
     /// them as the Factory's own. A resume finds the baseline and does nothing.
-    public static async Task SeedAsync(FactoryServices svc, string runId, CancellationToken ct)
+    public async Task SeedAsync(string runId, CancellationToken ct)
     {
-        var runDir = svc.Settings.Workspace.RunDir(runId);
+        var runDir = workspace.RunDir(runId);
         var manifestPath = Path.Combine(WorkDir(runDir), ManifestFile);
         var baselinePath = Path.Combine(runDir, BaselineFile);
         if (File.Exists(baselinePath) || !File.Exists(manifestPath)) return;
@@ -266,8 +273,8 @@ public static class CodegenPhase
         var baseline = new SortedDictionary<string, SortedDictionary<string, string>>(StringComparer.Ordinal);
         foreach (var repo in manifest.files.Select(f => f.repo).Distinct().Order(StringComparer.Ordinal))
         {
-            var git = GitFor(svc, repo);
-            var integration = git.IntegrationPath(runId);
+            var repoGit = GitFor(git, repoGits, repo);
+            var integration = repoGit.IntegrationPath(runId);
             var target = Path.Combine(integration, Codegen.area);
             if (Directory.Exists(target)) Directory.Delete(target, recursive: true); // a removed contract's old files go
             var source = Path.Combine(WorkDir(runDir), Codegen.outPath(repo, Codegen.area));
@@ -277,7 +284,7 @@ public static class CodegenPhase
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 File.Copy(file, dest, overwrite: true);
             }
-            await git.CommitPathsAsync(integration, [Codegen.area], $"factory: seed generated contracts for {runId}", ct);
+            await repoGit.CommitPathsAsync(integration, [Codegen.area], $"factory: seed generated contracts for {runId}", ct);
             baseline[repo] = Hashes(integration);
         }
         await File.WriteAllTextAsync(baselinePath, JsonSerializer.Serialize(baseline), ct);
@@ -308,13 +315,13 @@ public static class CodegenPhase
             : null;
 
     /// Per repo, the lines naming each generated file that is missing, modified or added since seeding; empty when nothing moved or nothing was seeded.
-    public static IReadOnlyList<(string Repo, IReadOnlyList<string> Drift)> Drift(FactoryServices svc, string runId)
+    public static IReadOnlyList<(string Repo, IReadOnlyList<string> Drift)> Drift(WorkspaceSettings workspace, GitWorkspace git, IReadOnlyDictionary<string, GitWorkspace> repoGits, string runId)
     {
-        if (Baseline(svc.Settings.Workspace.RunDir(runId)) is not { } baseline) return [];
+        if (Baseline(workspace.RunDir(runId)) is not { } baseline) return [];
         var found = new List<(string, IReadOnlyList<string>)>();
         foreach (var (repo, hashes) in baseline.OrderBy(r => r.Key, StringComparer.Ordinal))
         {
-            var current = Hashes(GitFor(svc, repo).IntegrationPath(runId));
+            var current = Hashes(GitFor(git, repoGits, repo).IntegrationPath(runId));
             var drift = Codegen.drift(ToMap(hashes), ToMap(current));
             if (!drift.IsEmpty) found.Add((repo, [.. drift]));
         }

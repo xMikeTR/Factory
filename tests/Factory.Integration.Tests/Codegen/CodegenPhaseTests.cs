@@ -2,8 +2,10 @@ using System.Text.Json;
 using Factory.Core;
 using Factory.Harness;
 using Factory.Harness.Policy;
+using Factory.Harness.Registry;
 using Factory.Integration.Tests.Support;
 using Factory.S2;
+using Factory.S2.Git;
 using Xunit;
 
 namespace Factory.Integration.Tests.Generation;
@@ -17,12 +19,44 @@ public sealed class CodegenPhaseTests
         TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: gen,
             shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, yaml));
 
+    /// The module from its groups and two fakes: no FactoryServices, no harness, no git repo.
+    private static async Task<(CodegenPhase Phase, MemoryLedger Ledger, WorkspaceSettings Workspace, Handover Handover, FakeCodeGenerator Gen)> StandaloneAsync(bool on, string yaml = "openapi: 3.0.0\n")
+    {
+        var dir = Directory.CreateTempSubdirectory("codegen-standalone-").FullName;
+        var handover = await new DesigncHandoverReader().LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "handover"), S2Config.Default, CancellationToken.None);
+        handover = handover.WithContract(handover.Elements.Head.Id.Value, Path1, yaml);
+        var workspace = new WorkspaceSettings(RepoPath: dir, StateDir: Path.Combine(dir, "state"));
+        var ledger = new MemoryLedger();
+        var gen = new FakeCodeGenerator();
+        var git = new GitWorkspace(dir, workspace.StateDir);
+        return (new CodegenPhase(new CodegenSettings(CodegenOn: on), workspace, gen, git, new Dictionary<string, GitWorkspace>(), ledger), ledger, workspace, handover, gen);
+    }
+
+    [Fact]
+    public async Task The_module_generates_from_its_groups_and_adapters_alone()
+    {
+        var (phase, ledger, workspace, handover, gen) = await StandaloneAsync(on: true);
+        Assert.Null(await phase.GenerateAsync(TeamHarness.RunId, handover, default));
+        Assert.Equal("generated", Assert.Single(ledger.Events, e => e.Kind == LedgerKinds.Codegen).Outcome);
+        Assert.Equal(1, gen.Calls);
+        Assert.True(File.Exists(Path.Combine(CodegenPhase.WorkDir(workspace.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile)));
+    }
+
+    [Fact]
+    public async Task The_module_with_codegen_off_logs_off_and_never_calls_the_generator()
+    {
+        var (phase, ledger, _, handover, gen) = await StandaloneAsync(on: false);
+        Assert.Null(await phase.GenerateAsync(TeamHarness.RunId, handover, default));
+        Assert.Equal("off", Assert.Single(ledger.Events, e => e.Kind == LedgerKinds.Codegen).Outcome);
+        Assert.Equal(0, gen.Calls);
+    }
+
     [Fact]
     public async Task A_handover_without_interfaces_logs_none_and_runs_no_generator()
     {
         var gen = new FakeCodeGenerator();
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: gen);
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         Assert.Equal("none", Assert.Single(h.Rows(LedgerKinds.Codegen)).Outcome);
         Assert.Equal(0, gen.Calls);
     }
@@ -32,7 +66,7 @@ public sealed class CodegenPhaseTests
     {
         var gen = new FakeCodeGenerator();
         using var h = await HarnessAsync(gen);
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         var row = Assert.Single(h.Rows(LedgerKinds.Codegen));
         Assert.Equal("generated", row.Outcome);
         using var doc = JsonDocument.Parse(row.Payload!);
@@ -50,7 +84,7 @@ public sealed class CodegenPhaseTests
         async Task<string> RunAsync(string yaml)
         {
             using var h = await HarnessAsync(new FakeCodeGenerator(), yaml);
-            await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+            await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
             return await File.ReadAllTextAsync(Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile));
         }
         var a = await RunAsync("openapi: 3.0.0\n");
@@ -62,7 +96,7 @@ public sealed class CodegenPhaseTests
     public async Task A_failing_generator_ends_the_run_codegen_failed_with_the_reason()
     {
         using var h = await HarnessAsync(new FakeCodeGenerator("boom"));
-        var finished = await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        var finished = await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         Assert.Equal("codegen_failed", finished?.Status);
         Assert.Contains("boom", finished!.Detail);
         Assert.Equal("failed", Assert.Single(h.Rows(LedgerKinds.Codegen)).Outcome);
@@ -73,8 +107,8 @@ public sealed class CodegenPhaseTests
     {
         var gen = new FakeCodeGenerator();
         using var h = await HarnessAsync(gen);
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         Assert.Equal(1, gen.Calls);
         Assert.Equal<IEnumerable<string?>>(["generated", "reused"], h.Rows(LedgerKinds.Codegen).Select(e => e.Outcome));
     }
@@ -85,7 +119,7 @@ public sealed class CodegenPhaseTests
         var gen = new FakeCodeGenerator();
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: gen,
             shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "x"), shapeSettings: s => s with { Codegen = s.Codegen with { CodegenOn = false } });
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         Assert.Equal("off", Assert.Single(h.Rows(LedgerKinds.Codegen)).Outcome);
         Assert.Equal(0, gen.Calls);
     }
@@ -95,7 +129,7 @@ public sealed class CodegenPhaseTests
     {
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: new FakeCodeGenerator(),
             shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "x"), shapeSettings: s => s with { Codegen = s.Codegen with { CodegenCsharp = ["Api"] } });
-        var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         Assert.Contains("Api", string.Join("\n", e.Errors));
     }
 
@@ -103,25 +137,25 @@ public sealed class CodegenPhaseTests
     public async Task Seeding_replaces_the_generated_folder_on_the_integration_branch_and_commits_it_once()
     {
         using var h = await HarnessAsync(new FakeCodeGenerator());
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         var integration = h.Services.Git.IntegrationPath(TeamHarness.RunId);
         var stale = Path.Combine(integration, "generated", "contracts", "csharp", "Old.cs");
         Directory.CreateDirectory(Path.GetDirectoryName(stale)!);
         File.WriteAllText(stale, "// old\n");
 
-        await CodegenPhase.SeedAsync(h.Services, TeamHarness.RunId, default);
-        await CodegenPhase.SeedAsync(h.Services, TeamHarness.RunId, default); // a resume does nothing
+        await h.Services.CodegenOf().SeedAsync(TeamHarness.RunId, default);
+        await h.Services.CodegenOf().SeedAsync(TeamHarness.RunId, default); // a resume does nothing
 
         Assert.True(File.Exists(Path.Combine(integration, $"{Stem}.Dtos.g.cs")));
         Assert.True(File.Exists(Path.Combine(integration, $"{Stem}.Server.g.cs")));
         Assert.False(File.Exists(stale));
         var log = (await h.GitIn(integration, "log", "--format=%s")).Output;
         Assert.Single(log.Split('\n', StringSplitOptions.RemoveEmptyEntries), l => l.StartsWith("factory: seed generated contracts"));
-        Assert.Empty(CodegenPhase.Drift(h.Services, TeamHarness.RunId));
+        Assert.Empty(h.Services.DriftOf(TeamHarness.RunId));
 
         File.AppendAllText(Path.Combine(integration, $"{Stem}.Dtos.g.cs"), "// edit\n");
         File.WriteAllText(Path.Combine(integration, "generated", "contracts", "csharp", "Extra.cs"), "x");
-        var drift = Assert.Single(CodegenPhase.Drift(h.Services, TeamHarness.RunId)).Drift;
+        var drift = Assert.Single(h.Services.DriftOf(TeamHarness.RunId)).Drift;
         Assert.Equal([$"added: generated/contracts/csharp/Extra.cs", $"modified: {Stem}.Dtos.g.cs"], drift.ToArray());
     }
 
@@ -180,7 +214,7 @@ public sealed class CodegenPhaseTests
 
     private static async Task<(string Manifest, Dictionary<string, string> Files)> GenerateAsync(TeamHarness h)
     {
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         var work = CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
         var files = Directory.EnumerateFiles(System.IO.Path.Combine(work, "out"), "*", SearchOption.AllDirectories)
             .ToDictionary(f => System.IO.Path.GetRelativePath(work, f), File.ReadAllText);
@@ -256,9 +290,9 @@ public sealed class CodegenPhaseTests
     public async Task Seeding_commits_csharp_and_ts_in_one_commit_and_an_edit_or_added_file_under_ts_is_drift()
     {
         using var h = await TsHarnessAsync();
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         var integration = h.Services.Git.IntegrationPath(TeamHarness.RunId);
-        await CodegenPhase.SeedAsync(h.Services, TeamHarness.RunId, default);
+        await h.Services.CodegenOf().SeedAsync(TeamHarness.RunId, default);
         Assert.True(File.Exists(System.IO.Path.Combine(integration, $"{TsStem}.schema.ts")));
         Assert.True(File.Exists(System.IO.Path.Combine(integration, $"{TsStem}.client.ts")));
         Assert.True(File.Exists(System.IO.Path.Combine(integration, $"{Stem}.Dtos.g.cs")));
@@ -266,11 +300,11 @@ public sealed class CodegenPhaseTests
         Assert.Contains("factory: seed generated contracts", files);
         Assert.Contains($"{TsStem}.schema.ts", files);
         Assert.Contains($"{Stem}.Dtos.g.cs", files);
-        Assert.Empty(CodegenPhase.Drift(h.Services, TeamHarness.RunId));
+        Assert.Empty(h.Services.DriftOf(TeamHarness.RunId));
 
         File.AppendAllText(System.IO.Path.Combine(integration, $"{TsStem}.client.ts"), "// edit\n");
         File.WriteAllText(System.IO.Path.Combine(integration, "generated", "contracts", "ts", "extra.ts"), "x");
-        var drift = Assert.Single(CodegenPhase.Drift(h.Services, TeamHarness.RunId)).Drift;
+        var drift = Assert.Single(h.Services.DriftOf(TeamHarness.RunId)).Drift;
         Assert.Equal(["added: generated/contracts/ts/extra.ts", $"modified: {TsStem}.client.ts"], drift.ToArray());
     }
 
@@ -278,7 +312,7 @@ public sealed class CodegenPhaseTests
     public async Task A_typescript_policy_naming_an_unknown_repo_is_refused_by_its_key()
     {
         using var h = await TsHarnessAsync(settings: s => s with { Codegen = s.Codegen with { CodegenTypescript = ["Ui"] } });
-        var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         Assert.Contains("codegen.typescript", string.Join("\n", e.Errors));
     }
 
