@@ -226,16 +226,31 @@ public sealed class ClaudeCodeChatClient(string model, string command = "claude"
 
     private static string Trim(string s) => s.Length > 400 ? s[..400] + "…" : s;
 
+    /// Linux error numbers Process.Start reports in a Win32Exception.
+    private const int NoSuchFile = 2, TextFileBusy = 26;
+
+    /// Starts the CLI. "Text file busy" is retried a few times: an executable that was just written (a test's fake `claude`, or a
+    /// CLI mid-update) cannot be run while another process's fork still holds a handle open for writing to it, for a moment.
+    /// Only a missing file is reported as a missing CLI; any other start failure keeps what the OS said.
+    private static async Task<Process> StartAsync(ProcessStartInfo psi, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return Process.Start(psi)!; }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == TextFileBusy && attempt < 5) { await Task.Delay(50 * attempt, ct); }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == NoSuchFile)
+            { throw new InvalidOperationException("the claude CLI was not found; install Claude Code and run `claude login`", e); }
+            catch (System.ComponentModel.Win32Exception e) { throw new InvalidOperationException($"the claude CLI could not be started: {e.Message}", e); }
+        }
+    }
+
     private static async Task<string> RunProcess(string command, IReadOnlyList<string> args, string stdin, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(command) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (var a in args) psi.ArgumentList.Add(a);
         psi.Environment.Remove("ANTHROPIC_API_KEY");
         psi.Environment.Remove("ANTHROPIC_AUTH_TOKEN");
-        Process p;
-        try { p = Process.Start(psi)!; }
-        catch (System.ComponentModel.Win32Exception) { throw new InvalidOperationException("the claude CLI was not found; install Claude Code and run `claude login`"); }
-        using (p)
+        using (var p = await StartAsync(psi, ct))
         {
             using var reg = ct.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
             var err = p.StandardError.ReadToEndAsync(ct);
