@@ -713,11 +713,13 @@ internal sealed partial class TaskLoop(
     private async Task<List<GeneratedBoundary.Finding>?> BoundaryFindingsAsync(CancellationToken ct)
     {
         var (ops, dtos) = CodegenPhase.BoundaryInputs(svc.Settings.RunDir(runId), Repo ?? ".");
-        if (ops.Count == 0 && dtos.Count == 0) return null;
+        var events = CodegenPhase.BoundaryEvents(svc.Settings.RunDir(runId), Repo ?? ".");
+        if (ops.Count == 0 && dtos.Count == 0 && events.Count == 0) return null;
         var added = Diff.addedLines(await svc.Git.TaskDiffAsync(worktree, runId, ct))
             .Where(f => task.Writes.Any(w => Core.Matches(w, f.Item1)))
             .Select(f => Tuple.Create(f.Item1, f.Item2)).ToList();
-        return [.. GeneratedBoundary.findings(ListModule.OfSeq(ops), ListModule.OfSeq(dtos.Select(d => Tuple.Create(d.Source, d.Name))), ListModule.OfSeq(added))];
+        return [.. GeneratedBoundary.allFindings(ListModule.OfSeq(ops), ListModule.OfSeq(dtos.Select(d => Tuple.Create(d.Source, d.Name))),
+            ListModule.OfSeq(events.Select(e => Tuple.Create(e.Pack, e.Name))), ListModule.OfSeq(added))];
     }
 
     /// Tests that already pass on the existing code are still evidence if they kill a mutant of the code the task

@@ -161,6 +161,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         // Only when something was generated: otherwise the brief is byte-identical to what it always was.
         if (CodegenPhase.BriefSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) is { } generated)
             brief += "\n\n" + generated.TrimEnd();
+        if (Briefs.EventsSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) is { } events)
+            brief += "\n\n" + events.TrimEnd();
         if (UiGeneratedTestsBrief.Section(handover) is { } uiTests)
             brief += "\n\n" + uiTests.TrimEnd();
         if (UiGeneratedTestsBrief.MachineFileSection(handover) is { } machineFiles)

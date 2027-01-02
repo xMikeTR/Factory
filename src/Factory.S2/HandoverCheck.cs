@@ -75,6 +75,7 @@ public static class HandoverChecks
             "factory-s2 config set FACTORY_NPMRC <path of your npmrc>   (see docs/sandbox.md, Private npm feed)");
     }
     public const string CodegenClash = "CODEGEN_CONTRACT_CLASH";
+    public const string EventContractError = "EVENT_CONTRACT_CANNOT_BE_GENERATED";
     public const string UiContractMissing = "UI_CONTRACT_MISSING";
     public const string UiSkippedReason = "no_contract";
 
@@ -164,6 +165,11 @@ public static class HandoverChecks
         return $"### UI checks did not run\nNo UI contract for {string.Join(", ", elements)}: no page of these was checked.\n";
     }
 
+    /// An event whose payload has no generated form (unknown type, a name that is not an identifier, a collision): the message names the field.
+    public static List<CheckIssue> Events(Handover handover, Microsoft.FSharp.Collections.FSharpMap<string, string>? types) =>
+        EventCodegen.Build(handover, null, new HashSet<string>(), new HashSet<string>(), types).Errors
+            .Select(e => new CheckIssue(EventContractError, null, null, e, "In designc: fix the event's fields (the message names the field), then freeze again.")).ToList();
+
     /// Generated contract code that would clash (two OpenAPI files with one stem in a repo): `run` refuses it before the planner.
     public static List<CheckIssue> Codegen(Handover handover, IReadOnlyList<string>? csharpRepos)
     {
@@ -238,7 +244,9 @@ public static class HandoverCheck
 
             if (!string.Equals(env.GetValueOrDefault("FACTORY_CODEGEN"), "off", StringComparison.OrdinalIgnoreCase))
             {
-                errors.AddRange(HandoverChecks.Codegen(handover, input.Repo is { } repo && Directory.Exists(repo) ? CodegenPolicyFile.Load(Path.GetFullPath(repo)).Csharp : null));
+                var policy = input.Repo is { } repo && Directory.Exists(repo) ? CodegenPolicyFile.Load(Path.GetFullPath(repo)) : null;
+                errors.AddRange(HandoverChecks.Codegen(handover, policy?.Csharp));
+                errors.AddRange(HandoverChecks.Events(handover, policy?.EventTypes));
                 warnings.AddRange(UiClientCheck.Advisories(handover));
             }
 

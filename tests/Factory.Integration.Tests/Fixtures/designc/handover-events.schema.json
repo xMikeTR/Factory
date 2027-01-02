@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "designc.handover.events/1",
+  "title": "Handover events",
+  "description": "events.json in a frozen handover (handovers/<id>/), written by Core.handoverPlan when at least one typed async arrow carries an event from a domain pack (d.message resolving to pack/Event), listed and hashed in handover.yaml (named there as `events:`) and outside the handover id (it is derived from the model and the packs, which are inside it). One entry per event that an in-scope element publishes or consumes; `publishers` and `consumers` are elements.json ids. `version` is the version on the elements.json interfaces of both ends: the hash of the fields when the payload holds no value object, else of the fields and the value-object definitions they reach, so a change inside a value object is a new version. A field is one of `{name, type}` (a domain primitive: string, int, decimal, bool, date, datetime, money, percent, id), `{name, ref}` (an aggregate id, by aggregate name), `{name, oneOf}` (a closed set of string values, in declared order) or `{name, object}` (a value object, whose fields are in `definitions`). Names are exactly the pack's (rate_on_line stays rate_on_line). Min, max, minLength, maxLength and pattern are not read from the pack and are not here. Transport, topics and envelopes are not part of this contract. Events are sorted by pack then name; publishers, consumers and definitions are sorted; fields keep the pack's order. With no event there is no file and no `events:` key. designc owns this contract; consumers conform to it. docs/handover-events.example.json is the shared fixture.",
+  "type": "object",
+  "required": ["schema", "events"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "designc.handover.events/1" },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["pack", "name", "version", "publishers", "consumers", "fields", "definitions"],
+        "additionalProperties": false,
+        "properties": {
+          "pack": { "type": "string", "description": "The pack id (empty when the pack has none)." },
+          "name": { "type": "string" },
+          "version": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+          "publishers": { "type": "array", "items": { "type": "string" }, "description": "elements.json ids." },
+          "consumers": { "type": "array", "items": { "type": "string" }, "description": "elements.json ids." },
+          "fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
+          "definitions": { "type": "array", "items": { "type": "object", "required": ["name", "fields"], "additionalProperties": false,
+            "properties": { "name": { "type": "string" }, "fields": { "type": "array", "items": { "$ref": "#/$defs/field" } } } },
+            "description": "The value objects the payload reaches, transitively, sorted by name." }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "field": {
+      "oneOf": [
+        { "type": "object", "required": ["name", "type"], "additionalProperties": false, "properties": { "name": { "type": "string" },
+          "type": { "enum": ["string", "int", "decimal", "bool", "date", "datetime", "money", "percent", "id"] } } },
+        { "type": "object", "required": ["name", "ref"], "additionalProperties": false, "properties": { "name": { "type": "string" }, "ref": { "type": "string" } } },
+        { "type": "object", "required": ["name", "oneOf"], "additionalProperties": false, "properties": { "name": { "type": "string" },
+          "oneOf": { "type": "array", "minItems": 1, "items": { "type": "string" } } } },
+        { "type": "object", "required": ["name", "object"], "additionalProperties": false, "properties": { "name": { "type": "string" }, "object": { "type": "string" } } }
+      ]
+    }
+  }
+}

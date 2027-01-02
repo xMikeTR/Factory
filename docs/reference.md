@@ -89,6 +89,11 @@ and the message names the missing relationship `From → To`.
   `Handover.RelationshipDesigns` (`relationshipDesigns` in the frozen JSON, written only when not empty) and feeds only
   the task brief's "Relationships the design has already decided" section (after the bound decisions) and the planner's
   package. It never changes the allowed edges. Without it, briefs are byte-identical to before.
+- **`events`** in `handover.yaml` (optional): `events.json`, `designc.handover.events/1`, every event on an in-scope arrow with its
+  payload resolved (named value-object definitions, `oneOf` values, refs). The file must be frozen, carry that schema, name only
+  elements of `elements.json` and carry the version of the event's interfaces there; otherwise it is refused. It becomes
+  `Handover.EventContracts` (`eventContracts` in the frozen JSON, written only when not empty) and is the input of the event
+  codegen in [target-repo.md](target-repo.md). Without it nothing changes and briefs are byte-identical.
 - **`change` and `units`** in `handover.yaml` (a change handover; both optional, older handovers have neither and
   read as before): `change: <name>` (`[a-z0-9-]+`) plus `units: [{id, kind: requirement|item, order, jira?,
   requirements?, elements?, in_scope?, touches?}]`, with unique ids and unique orders from 1. `work_item` stays the

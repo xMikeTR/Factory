@@ -88,6 +88,7 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         var elementIds = resolved?.Elements.Select(e => e.Id).ToList() ?? [];
         var invariants = ReadInvariants(manifest, files, elementIds, errors);
         var relationshipDesigns = RelationshipDesignsReader.Read(manifest, files, elementIds, errors);
+        var eventContracts = EventContractsReader.Read(manifest, files, elementIds, resolved?.Interfaces ?? [], errors);
 
         if (errors.Count > 0) Reject(handoverDir, errors);
         return new Handover(
@@ -135,7 +136,8 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
             Core.ToList(pobserve),
             acceptanceChecks,
             Core.ToList(invariants),
-            Core.ToList(relationshipDesigns));
+            Core.ToList(relationshipDesigns),
+            Core.ToList(eventContracts));
 
         ResolvedModel? Fail(string error) { errors.Add(error); return null; }
     }

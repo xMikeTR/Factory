@@ -948,6 +948,7 @@ let tests: (string * (unit -> unit)) list =
     @ Factory.Core.Tests.AllowedEdgesTests.tests
     @ Factory.Core.Tests.InvariantsTests.tests
     @ Factory.Core.Tests.RelationshipBriefTests.tests
+    @ Factory.Core.Tests.EventContractsTests.tests
     @ Factory.Core.Tests.CodegenTests.tests
     @ Factory.Core.Tests.ApiScenariosTests.tests
     @ Factory.Core.Tests.PropertyTestsTests.tests

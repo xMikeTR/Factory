@@ -75,6 +75,31 @@ type BoundDecision =
       Binds: ElementId list
       Checks: DecisionCheck list }
 
+/// A field of an event payload (designc events.json, designc.handover.events/1), named exactly as the pack names it.
+/// `Primitive` is a domain primitive (string, int, decimal, bool, date, datetime, money, percent, id), `Ref` an aggregate id by
+/// aggregate name, `OneOf` a closed set of string values in declared order, `Object` a value object named in the event's definitions.
+type EventFieldKind =
+    | Primitive of string
+    | Ref of string
+    | OneOf of string list
+    | Object of string
+
+type EventField = { FieldName: string; Kind: EventFieldKind }
+
+/// A value object an event payload reaches.
+type EventDefinition = { DefinitionName: string; DefinitionFields: EventField list }
+
+/// One event on an in-scope arrow, its payload fully resolved (handover.yaml `events`). `Version` is the designc interface version
+/// both ends share. Publishers and consumers are elements.json ids.
+type EventContract =
+    { Pack: string
+      EventName: string
+      EventVersion: string
+      Publishers: string list
+      Consumers: string list
+      EventFields: EventField list
+      Definitions: EventDefinition list }
+
 /// One drawn arrow's design values (handover.yaml `relationships`, designc.handover.relationships/1): the ends are elements.json ids
 /// as drawn (not lifted to code owners; either end may be external), `Label` is the arrow's description ("" when it has none), and
 /// `Properties` are its carried `d.*` values as (name, JSON text of the value), in file order: `"backoff"`, `3`, `["Quote"]`.
@@ -361,7 +386,10 @@ type Handover =
       Invariants: ModelInvariant list
       /// What the design decided on each arrow (handover.yaml `relationships`): retry, timeout, delivery, ...; empty when the handover has
       /// no relationships.json, and for older handover JSON. Briefs only: `Relationships` (the allowed edges) is unchanged by it.
-      RelationshipDesigns: RelationshipDesign list }
+      RelationshipDesigns: RelationshipDesign list
+      /// The events on in-scope arrows with resolved payloads (handover.yaml `events`); empty when the handover has no events.json, and for
+      /// older handover JSON. Generation of the shared publisher and consumer types reads it; the allowed edges are unchanged by it.
+      EventContracts: EventContract list }
 
 // ---------- plan (planner agent output, validated before anything runs) ----------
 

@@ -1,0 +1,91 @@
+{
+  "schema": "designc.handover.events/1",
+  "events": [
+    {
+      "pack": "orders",
+      "name": "OrderPlaced",
+      "version": "ae43a841a13c9c9d",
+      "publishers": [
+        "Shop/Api"
+      ],
+      "consumers": [
+        "Shop/Audit",
+        "Shop/Mail"
+      ],
+      "fields": [
+        {
+          "name": "orderId",
+          "type": "id"
+        },
+        {
+          "name": "total",
+          "object": "Money"
+        },
+        {
+          "name": "lines",
+          "object": "Line"
+        },
+        {
+          "name": "status",
+          "oneOf": [
+            "new",
+            "paid"
+          ]
+        },
+        {
+          "name": "customer",
+          "ref": "Order"
+        }
+      ],
+      "definitions": [
+        {
+          "name": "Line",
+          "fields": [
+            {
+              "name": "price",
+              "object": "Money"
+            },
+            {
+              "name": "rate_on_line",
+              "type": "percent"
+            }
+          ]
+        },
+        {
+          "name": "Money",
+          "fields": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            },
+            {
+              "name": "currency",
+              "oneOf": [
+                "GBP",
+                "USD"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pack": "orders",
+      "name": "Pinged",
+      "version": "c2b01f28311b1b3c",
+      "publishers": [
+        "Shop/Web"
+      ],
+      "consumers": [
+        "Shop/Api"
+      ],
+      "fields": [
+        {
+          "name": "at",
+          "type": "datetime"
+        }
+      ],
+      "definitions": []
+    }
+  ]
+}

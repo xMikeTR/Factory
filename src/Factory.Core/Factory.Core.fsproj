@@ -83,6 +83,8 @@
     <Compile Include="Codegen.fs" />
     <Compile Include="ApiScenarios.fs" />
     <Compile Include="PropertyTests.fs" />
+    <Compile Include="EventContractsJson.fs" />
+    <Compile Include="EventContracts.fs" />
     <Compile Include="GeneratedBoundary.fs" />
     <Compile Include="Json.fs" />
     <Compile Include="Interop.fs" />
