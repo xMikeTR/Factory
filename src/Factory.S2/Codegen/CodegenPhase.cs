@@ -102,7 +102,8 @@ public static class CodegenPhase
             }
             var generatedRepos = list.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal);
             // E2: the property tests (idempotent) are rendered the same way, from the handover's `property_tests` and the scenario rows.
-            var generated = api.ResultValue.Select(f => (f.Item1, f.Item2, f.Item3)).Concat(PropertyTests.files(handover).Select(f => (f.Item1, f.Item2, f.Item3)));
+            var generated = api.ResultValue.Select(f => (f.Item1, f.Item2, f.Item3)).Concat(PropertyTests.files(handover).Concat(UpstreamProofs.files(handover)).Select(f => (f.Item1, f.Item2, f.Item3)))
+                .DistinctBy(f => (f.Item1, f.Item2));
             await WriteFilesAsync(work, generated.Where(f => generatedRepos.Contains(f.Item1)), apiFiles, ct);
             await WriteFilesAsync(work, events.Files, apiFiles, ct);
         }

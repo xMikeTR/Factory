@@ -81,7 +81,7 @@ public sealed class PropertyTestsRunTests
         {
             var handover = (await new DesigncHandoverReader().LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "handover"), new S2Config([]), default))
                 .WithPropertyTests(Element, "contracts/openapi/contract-openapi.yaml", Scenario(),
-                    new PropertyTest(Element, "idempotent", "confirmBooking", FSharpOption<string>.Some("Idempotency-Key")));
+                    new PropertyTest(Element, "idempotent", "confirmBooking", FSharpOption<string>.Some("Idempotency-Key"), FSharpOption<Tuple<string, string>>.None, FSharpOption<int>.None, FSharpOption<int>.None));
             var files = PropertyTests.files(handover).Select(f => (f.Item2, f.Item3)).ToList();
             Assert.Equal(2, files.Count);
             foreach (var (path, text) in files) Write(Path.Combine(project, path), text);

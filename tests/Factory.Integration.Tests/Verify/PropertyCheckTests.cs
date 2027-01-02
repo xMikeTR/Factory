@@ -109,4 +109,24 @@ public sealed class PropertyCheckTests
         Assert.Equal("could_not_run", row.Outcome);
         Assert.Empty(Checks(h));
     }
+
+    /// Slice 3a: a retry or timeout result carries its arrow (`rel`) and what it does not prove, and projects to the same element check with `rel`.
+    [Fact]
+    public void An_arrow_property_check_projects_with_its_rel_and_a_could_not_run_writes_nothing()
+    {
+        var row = (string outcome) => new LedgerEvent("20261007-c4d072ba", "S2", "integration_verify", LedgerKinds.PropertyCheck, Element: Element, Outcome: outcome,
+            Payload: JsonSerializer.Serialize(new
+            {
+                property = "retry", operation = "tagOrders", rel = new { from = Element, to = "Fares Platform/Rates" }, note = "counts attempts only; backoff shape and jitter are not checked",
+                test = "retry: tagOrders of X -> Y", command = "dotnet test", commit = new string('a', 40), exitCode = outcome == "passed" ? 0 : 1, reason = "x",
+            }));
+        var events = RegistryLedgerProjector.Project([row("passed"), row("could_not_run")], new HandoverRef("20261007-c4d072ba", [], "W-ui"), new(5, 3))
+            .Where(e => e.Stream == "checks.jsonl").Select(e => JsonDocument.Parse(e.Line).RootElement.Clone()).ToList();
+        var check = Assert.Single(events);
+        Assert.Equal("retry", check.GetProperty("property").GetString());
+        Assert.Equal("code", check.GetProperty("proof").GetString());
+        Assert.Equal(Element, check.GetProperty("rel").GetProperty("from").GetString());
+        Assert.Equal("Fares Platform/Rates", check.GetProperty("rel").GetProperty("to").GetString());
+        Assert.Contains("backoff shape and jitter are not checked", check.GetProperty("payload").GetProperty("note").GetString());
+    }
 }

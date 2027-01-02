@@ -149,7 +149,7 @@ let tests: (string * (unit -> unit)) list =
           let named path : NamedTest = { Kind = "unit"; Path = path; Command = None; Via = None }
           equal (t [ "T-002" ]) (Regeneration.between { before with Tests = map before [] } { before with Tests = map before [ named "a" ] } plan).Rerun "tests"
           equal all (rerun { before with Tests = map before [] }) "a test map appears"
-          let prop: PropertyTest = { Element = api; Property = "idempotent"; Operation = "op"; Key = None }
+          let prop: PropertyTest = { Element = api; Property = "idempotent"; Operation = "op"; Key = None; Rel = None; Retries = None; TimeoutMs = None }
           equal (t [ "T-002" ]) (rerun { before with PropertyTests = [ prop ] }) "property test"
           equal (t [ "T-003" ]) (Regeneration.between { before with Dependencies = Some [] } { before with Dependencies = Some [ { Element = ElementId worker; Allows = [ ElementId api ] } ] } plan).Rerun "dependencies: the element whose allow list changed"
           equal all (rerun { before with Dependencies = Some [] }) "an allow list appears"

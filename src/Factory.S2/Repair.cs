@@ -42,7 +42,7 @@ public static class Repair
                 LedgerKinds.ApiScenarioFailed =>
                     $"API scenario {S("scenario")} example {(doc.RootElement.TryGetProperty("example", out var ex) ? ex.ToString() : "")} ({S("title")}) failed: {S("message")}",
                 LedgerKinds.PropertyFailed =>
-                    $"Property {S("property")} of {e.Element} failed on integration at {S("commit")}: {S("message")}\nThe same request sent twice must answer the same status and body and leave the stored rows unchanged.",
+                    Verify.PropertyOutcome.RepairLine(S("property"), e.Element, S("commit"), S("message")),
                 LedgerKinds.CiFailed =>
                     $"CI check \"{S("check")}\" failed{(S("commit") is { Length: > 0 } c ? $" at {c}" : "")}. End of its log:\n{S("log")}",
                 LedgerKinds.TokenLintViolation =>

@@ -62,6 +62,36 @@ public class DesigncHandoverReaderTests
     public async Task A_pobserve_spec_that_is_not_a_p_identifier_or_is_listed_twice_is_refused(string line) =>
         await Assert.ThrowsAsync<FactoryRejectedException>(async () => await Load(await WithPropertyTests(line)));
 
+    /// Slice 3a: `retry` and `timeout` entries carry the arrow; an old reader ignored them, and the duplicate check looks at property and arrow too.
+    [Fact]
+    public async Task A_retry_and_a_timeout_entry_are_read_with_their_arrow_and_are_not_duplicates_of_each_other()
+    {
+        const string from = "Fares Platform/Bookings DB", to = "Fares Platform/Escalation Worker";
+        var h = await Load(await WithPropertyTests("property_tests: [{\"element\":\"" + from + "\",\"property\":\"retry\",\"operation\":\"createBooking\",\"rel\":{\"from\":\"" + from + "\",\"to\":\"" + to + "\"},\"retries\":0},{\"element\":\"" + from + "\",\"property\":\"timeout\",\"operation\":\"createBooking\",\"rel\":{\"from\":\"" + from + "\",\"to\":\"" + to + "\"},\"timeout_ms\":300},{\"element\":\"" + from + "\",\"property\":\"circuit\",\"operation\":\"x\"}]"));
+        Assert.Equal([("retry", 0, (int?)null), ("timeout", (int?)null, 300)],
+            h.PropertyTests.Select(t => (t.Property, t.Retries is { } r ? (int?)r.Value : null, t.TimeoutMs is { } m ? (int?)m.Value : null)));
+        Assert.All(h.PropertyTests, t => Assert.Equal(new[] { from, to }, new[] { t.Rel.Value.Item1, t.Rel.Value.Item2 }));
+        Assert.Equal(h.PropertyTests, Core.Core.ParseHandover(Core.Core.HandoverJson(h)).PropertyTests);
+    }
+
+    [Theory]
+    [InlineData("{\"element\":\"Fares Platform/Bookings DB\",\"property\":\"retry\",\"operation\":\"x\",\"rel\":{\"from\":\"Fares Platform/Bookings DB\",\"to\":\"Nope/Api\"},\"retries\":1}", "not between elements")]
+    [InlineData("{\"element\":\"Fares Platform/Bookings DB\",\"property\":\"retry\",\"operation\":\"x\",\"retries\":1}", "needs rel")]
+    [InlineData("{\"element\":\"Fares Platform/Bookings DB\",\"property\":\"timeout\",\"operation\":\"x\",\"rel\":{\"from\":\"Fares Platform/Bookings DB\",\"to\":\"Fares Platform/Escalation Worker\"},\"timeout_ms\":\"soon\"}", "whole number")]
+    public async Task A_retry_or_timeout_entry_without_a_valid_arrow_or_number_is_refused(string entry, string why)
+    {
+        var e = await Assert.ThrowsAsync<FactoryRejectedException>(async () => await Load(await WithPropertyTests("property_tests: [" + entry + "]")));
+        Assert.Contains(why, e.Message);
+    }
+
+    [Fact]
+    public async Task The_same_retry_listed_twice_is_refused()
+    {
+        const string entry = "{\"element\":\"Fares Platform/Bookings DB\",\"property\":\"retry\",\"operation\":\"x\",\"rel\":{\"from\":\"Fares Platform/Bookings DB\",\"to\":\"Fares Platform/Escalation Worker\"},\"retries\":1}";
+        var e = await Assert.ThrowsAsync<FactoryRejectedException>(async () => await Load(await WithPropertyTests("property_tests: [" + entry + "," + entry + "]")));
+        Assert.Contains("listed twice", e.Message);
+    }
+
     [Fact]
     public async Task A_property_test_for_an_unknown_element_or_a_bad_key_is_refused()
     {
