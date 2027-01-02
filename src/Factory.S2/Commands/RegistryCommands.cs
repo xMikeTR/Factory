@@ -6,9 +6,29 @@ using static Factory.S2.CliOptions;
 namespace Factory.S2;
 
 /// The commands that read or write the registry and the run ledger without running agents:
-/// pull-plan, metrics, compare-browser, parity-decisions, intake and gate-shadow.
+/// digest, pull-plan, metrics, compare-browser, parity-decisions, intake and gate-shadow.
 public static class RegistryCommands
 {
+    /// factory-s2 digest: what needs a person, what failed a gate, what is done, what waits. 0, or 1 when rows failed or there are problems.
+    public static async Task<int> DigestAsync(CommandInput i)
+    {
+        var (digest, problems) = await WorkDigestReport.BuildAsync(
+            Required(i.Opts, "registry"), i.Opts.GetValueOrDefault("repo"), i.Opts.GetValueOrDefault("base") ?? "main",
+            long.Parse(i.Opts.GetValueOrDefault("last-look") ?? "0", System.Globalization.CultureInfo.InvariantCulture), int.Parse(i.Opts.GetValueOrDefault("wip") ?? "3", System.Globalization.CultureInfo.InvariantCulture), i.Ct);
+        await i.Out.WriteAsync(WorkDigestReport.Render(digest, problems));
+        if (i.Opts.GetValueOrDefault("notify-state") is { } statePath) await NotifyAsync(i, statePath, digest);
+        return digest.Failed.IsEmpty && problems.Count == 0 ? 0 : 1;
+    }
+
+    /// --notify-state <file>: print NOTIFY only for the alerts the file has not seen, then remember them.
+    private static async Task NotifyAsync(CommandInput i, string statePath, Factory.Core.Digest digest)
+    {
+        var seen = File.Exists(statePath) ? (await File.ReadAllLinesAsync(statePath, i.Ct)).ToHashSet() : [];
+        var fresh = Factory.Core.DigestModule.newAlerts(Microsoft.FSharp.Collections.SetModule.OfSeq(seen), digest);
+        foreach (var key in fresh) await i.Out.WriteLineAsync("NOTIFY " + key);
+        await File.AppendAllLinesAsync(statePath, fresh, i.Ct);
+    }
+
     /// factory-s2 pull-plan --registry <dir> [--repo <dir>] [--base main] [--wip 3]: what to pull next, under the WIP limit.
     public static async Task<int> PullPlanAsync(CommandInput i)
     {
