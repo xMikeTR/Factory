@@ -12,7 +12,11 @@ internal sealed partial class TaskLoop
     private SkeletonsFile? _skeletons;
     private bool _skeletonsRead;
 
-    private SkeletonsFile? Skeletons_() => _skeletonsRead ? _skeletons : (_skeletonsRead = true) ? _skeletons = SkeletonSeed.Load(Svc.Settings.RunDir(RunId)) : null;
+    private SkeletonsFile? Skeletons_()
+    {
+        if (!_skeletonsRead) { _skeletons = SkeletonSeed.Load(Svc.Settings.RunDir(RunId)); _skeletonsRead = true; }
+        return _skeletons;
+    }
 
     /// The brief's section on the gap files of this task's elements; null when there are none, so a run without skeletons briefs as before.
     private string? SkeletonSection()

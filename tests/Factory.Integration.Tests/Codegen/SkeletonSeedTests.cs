@@ -43,7 +43,7 @@ public sealed class SkeletonSeedTests
                 {
                     var path = Path.Combine(workDir, Codegen.outPath(t.Repo, f));
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    await File.WriteAllTextAsync(path, f.EndsWith(".Server.g.cs") ? Interface : $"// {f}\n", ct);
+                    await File.WriteAllTextAsync(path, f.EndsWith(".Server.g.cs", StringComparison.Ordinal) ? Interface : $"// {f}\n", ct);
                 }
             return new CodegenRun("generated", "", targets.SelectMany(t => Codegen.commands(t)).ToList());
         }
