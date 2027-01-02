@@ -239,22 +239,39 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
             return "DENIED: this turn's tool-call limit is reached. The turn is over.";
         }
 
+        // A deliberate exception to "ledger records never block" (PR #132 covered preview, replay, features
+        // and parity, not agent tool calls): an action that cannot be recorded does not happen. Nothing is
+        // counted at admit (TurnBudget counts in Completed), so the budget needs no undo here.
+        var callId = Guid.NewGuid().ToString("N");
+        try { await LogToolDecisionAsync(scope, tier, callId, name, args, decision.Reason, ct); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            context.Terminate = true;
+            return "DENIED: the ledger could not record this call, so it was not run. The turn is over.";
+        }
+
         // The tool itself can still refuse (a path outside the role's writes, a protected path, a
         // command off the allow-list); that is a denial too and is ledgered as one.
         object? result;
         try { result = await next(context, ct); }
-        catch { budget?.Completed(name); throw; } // a call that blew up still ran
+        catch (Exception e)
+        {
+            budget?.Completed(name); // a call that blew up still ran
+            try { await LogToolCallAsync(scope, tier, name, args, "failed", e.GetType().Name, CancellationToken.None, callId: callId); }
+            catch { /* never mask the original exception */ }
+            throw;
+        }
         var text = result switch { string str => str, JsonElement { ValueKind: JsonValueKind.String } j => j.GetString(), _ => null };
         var refused = text is not null && text.StartsWith("DENIED", StringComparison.Ordinal);
         if (refused)
         {
-            await LogToolCallAsync(scope, tier, name, args, "denied", text, ct);
+            await LogToolCallAsync(scope, tier, name, args, "denied", text, ct, callId: callId);
             if (await RefusedAsync(scope, tier, budget, refusals, name, args, ct)) context.Terminate = true;
         }
         else
         {
             refusals.Clear();
-            await LogToolCallAsync(scope, tier, name, args, "allowed", decision.Reason, ct, answer: AnswerOf(name, text));
+            await LogToolCallAsync(scope, tier, name, args, "allowed", decision.Reason, ct, answer: AnswerOf(name, text), callId: callId);
         }
 
         if (!refused && budget?.Completed(name) is { } note)
@@ -288,10 +305,20 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         return refusals[key] >= RepeatRefusalCap;
     }
 
-    private ValueTask LogToolCallAsync(AgentScope scope, ModelTier tier, string tool, Dictionary<string, object?> args, string outcome, string? reason, CancellationToken ct, string? answer = null) =>
-        ledger.AppendAsync(new LedgerEvent(scope.RunId, "S2", scope.Role, LedgerKinds.ToolCall,
+    private ValueTask LogToolCallAsync(AgentScope scope, ModelTier tier, string tool, Dictionary<string, object?> args, string outcome, string? reason, CancellationToken ct, string? answer = null, string? callId = null)
+    {
+        var payload = new Dictionary<string, object?> { ["tool"] = tool, ["args"] = Summarise(args), ["args_sha256"] = CanonicalArgs.Sha256(args), ["reason"] = reason };
+        if (callId is not null) payload["call_id"] = callId;
+        if (answer is not null) payload["answer"] = answer;
+        return ledger.AppendAsync(new LedgerEvent(scope.RunId, "S2", scope.Role, LedgerKinds.ToolCall,
             TaskId: scope.TaskId, TeamId: scope.TeamId, Outcome: outcome, Model: tier.ToString(),
-            Payload: answer is null ? JsonSerializer.Serialize(new { tool, args = Summarise(args), reason }) : JsonSerializer.Serialize(new { tool, args = Summarise(args), reason, answer })), ct);
+            Payload: JsonSerializer.Serialize(payload)), ct);
+    }
+
+    private ValueTask LogToolDecisionAsync(AgentScope scope, ModelTier tier, string callId, string tool, Dictionary<string, object?> args, string? reason, CancellationToken ct) =>
+        ledger.AppendAsync(new LedgerEvent(scope.RunId, "S2", scope.Role, LedgerKinds.ToolDecision,
+            TaskId: scope.TaskId, TeamId: scope.TeamId, Outcome: "allowed", Model: tier.ToString(),
+            Payload: JsonSerializer.Serialize(new { call_id = callId, tool, args = Summarise(args), args_sha256 = CanonicalArgs.Sha256(args), reason })), ct);
 
     /// What a check answered, kept so a loop can be diagnosed from the ledger: the first lines only, never a whole file.
     public const int AnswerChars = 600;
