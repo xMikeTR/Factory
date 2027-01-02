@@ -182,6 +182,19 @@ public abstract class ToolPolicyContract
         Assert.False(Policy.Evaluate(Roles.Implementer, "http_get", Args).Allowed);
     }
 
+    [Theory]
+    [MemberData(nameof(AllRoles))]
+    public void Every_decision_for_a_known_role_carries_a_policy_that_is_in_Loaded(string role)
+    {
+        foreach (var tool in Tools.Append("submit_plan"))
+        {
+            var d = Policy.Evaluate(role, tool, Args);
+            Assert.NotNull(d.Policy);
+            Assert.Contains(d.Policy, Policy.Loaded);
+            Assert.Equal(role, d.Policy.Role);
+        }
+    }
+
     [Fact]
     public void A_denial_names_the_role_and_the_tool()
     {
@@ -194,6 +207,13 @@ public abstract class ToolPolicyContract
 public class RoleAllowListPolicyContract : ToolPolicyContract
 {
     protected override IToolPolicy Policy { get; } = new RoleAllowListPolicy();
+
+    [Fact]
+    public void Loaded_refs_are_in_code_with_no_hash()
+    {
+        Assert.NotEmpty(Policy.Loaded);
+        Assert.All(Policy.Loaded, r => { Assert.Equal("in-code", r.File); Assert.Equal("allowlist", r.Source); Assert.Null(r.Hash); Assert.StartsWith("factory-allowlist@", r.Engine); });
+    }
 }
 
 public class AcsToolPolicyContract : ToolPolicyContract
@@ -233,6 +253,52 @@ public class AcsToolPolicyTests
         Assert.Contains("planner.yaml", d.Reason);
         Assert.Contains("'read'", d.Reason);
         Assert.Contains("hand-authored", d.Reason);
+    }
+
+    [Fact]
+    public void Loaded_lists_every_role_file_with_its_source_and_the_hash_of_its_bytes()
+    {
+        var dir = Dir(("planner.yaml", Planner), ("reviewer.yaml", Planner.Replace("s2-planner", "s2-reviewer").Replace("hand-authored", "mlang@0.3")));
+
+        var loaded = AcsToolPolicy.Load(dir).Loaded;
+
+        Assert.Equal(["s2-planner", "s2-reviewer"], loaded.Select(r => r.Role));
+        Assert.Equal(["hand-authored", "mlang@0.3"], loaded.Select(r => r.Source));
+        Assert.Equal(["planner.yaml", "reviewer.yaml"], loaded.Select(r => r.File));
+        Assert.Equal("sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path.Combine(dir, "planner.yaml")))), loaded[0].Hash);
+        var asm = typeof(AgentGovernance.Policy.PolicyEngine).Assembly;
+        var version = (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm)?.InformationalVersion ?? asm.GetName().Version!.ToString()).Split('+')[0];
+        Assert.All(loaded, r => Assert.Equal("agt@" + version, r.Engine));
+        Assert.Equal("agt@" + AcsToolPolicy.EngineVersion, loaded[0].Engine);
+    }
+
+    [Fact]
+    public void A_file_saved_with_a_utf8_bom_still_loads_and_its_hash_covers_the_bom()
+    {
+        var dir = Directory.CreateTempSubdirectory("acs-").FullName;
+        var path = Path.Combine(dir, "planner.yaml");
+        File.WriteAllText(path, Planner, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        var loaded = Assert.Single(AcsToolPolicy.Load(dir).Loaded);
+
+        Assert.Equal("hand-authored", loaded.Source);
+        Assert.Equal("sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))), loaded.Hash);
+    }
+
+    [Fact]
+    public void Decisions_carry_the_roles_policy_and_the_matched_rule()
+    {
+        var policy = AcsToolPolicy.Load(Dir(("planner.yaml", Planner)));
+        var ref0 = Assert.Single(policy.Loaded);
+
+        var allow = policy.Evaluate(Roles.Planner, "read_file", new Dictionary<string, object?>());
+        var deny = policy.Evaluate(Roles.Planner, "write_file", new Dictionary<string, object?>());
+        var unknown = policy.Evaluate(Roles.Reviewer, "read_file", new Dictionary<string, object?>());
+
+        Assert.Equal((ref0, "read"), (allow.Policy, allow.Rule));
+        Assert.Equal(ref0, deny.Policy);
+        Assert.Null(unknown.Policy);
+        Assert.False(unknown.Allowed);
     }
 
     [Fact]

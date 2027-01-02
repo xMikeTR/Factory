@@ -31,13 +31,14 @@ public sealed class JiraTransitionGate(AcsToolPolicy policy, ILedger ledger, boo
 
         await ledger.AppendAsync(new LedgerEvent(runId, "S2", Role, LedgerKinds.ToolCall,
             Outcome: d.Allowed ? "allowed" : "denied",
-            Payload: JsonSerializer.Serialize(new
+            Payload: JsonSerializer.Serialize(new Dictionary<string, object?>
             {
-                tool = Tool,
-                args = args.ToDictionary(kv => kv.Key, kv => kv.Value?.ToString()),
-                reason = d.Reason,
-                mode = enforce ? "enforce" : "shadow",
-            })), ct);
+                ["tool"] = Tool,
+                ["args"] = args.ToDictionary(kv => kv.Key, kv => kv.Value?.ToString()),
+                ["reason"] = d.Reason,
+                ["mode"] = enforce ? "enforce" : "shadow",
+                ["policy"] = d.PolicyForLedger,
+            }.Where(kv => kv.Value is not null).ToDictionary())), ct);
 
         return new GateDecision(d.Allowed, d.Reason, Enforced: enforce);
     }

@@ -2,10 +2,31 @@ using Factory.Core;
 
 namespace Factory.Harness;
 
-public sealed record PolicyDecision(bool Allowed, string Reason)
+/// Which policy file (or in-code list) governs a role, as loaded: `Hash` is "sha256:<hex>" of the file bytes (null for
+/// the in-code list) and `Engine` names what evaluates it (agt@<version>, factory-allowlist@<Factory.Harness version>).
+public sealed record PolicyRef(string Role, string File, string Source, string? Hash, string Engine)
+{
+    /// The ledger shape of a decision's policy: {file, source, hash, rule, engine}.
+    public object ForLedger(string? rule) => new { file = File, source = Source, hash = Hash, rule, engine = Engine };
+
+    /// An assembly's version without any "+commit" suffix.
+    public static string VersionOf(System.Reflection.Assembly assembly)
+    {
+        var info = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info)) return info.Split('+')[0];
+        return assembly.GetName().Version?.ToString() ?? "none";
+    }
+}
+
+/// `Policy` is the policy that decided (null when none did, e.g. an unknown role); `Rule` the matched rule, when the engine names one.
+public sealed record PolicyDecision(bool Allowed, string Reason, PolicyRef? Policy = null, string? Rule = null)
 {
     public static PolicyDecision Allow(string reason = "allowed") => new(true, reason);
     public static PolicyDecision Deny(string reason) => new(false, reason);
+
+    /// The ledger `policy` object, or null (so the key is omitted) when no policy decided.
+    public object? PolicyForLedger => Policy?.ForLedger(Rule);
 }
 
 /// Evaluated before every tool call, in the agent middleware.
@@ -16,6 +37,9 @@ public sealed record PolicyDecision(bool Allowed, string Reason)
 /// either policy.
 public interface IToolPolicy
 {
+    /// What is actually in memory: one ref per role this policy knows, ordered by role. run_started records it.
+    IReadOnlyList<PolicyRef> Loaded { get; }
+
     PolicyDecision Evaluate(string role, string toolName, IReadOnlyDictionary<string, object?> args);
 }
 
@@ -48,7 +72,17 @@ public sealed class RoleAllowListPolicy : IToolPolicy
         [Roles.Diagnosis] = ["read_file", "list_files", "playwright_cli", "submit_diagnosis"],
     };
 
+    private static readonly IReadOnlyDictionary<string, PolicyRef> Refs = Allowed.Keys.ToDictionary(r => r, r => new PolicyRef(r, "in-code", "allowlist", null, "factory-allowlist@" + PolicyRef.VersionOf(typeof(PolicyRef).Assembly)));
+
+    public IReadOnlyList<PolicyRef> Loaded { get; } = Refs.Values.OrderBy(r => r.Role, StringComparer.Ordinal).ToList();
+
     public PolicyDecision Evaluate(string role, string toolName, IReadOnlyDictionary<string, object?> args)
+    {
+        var decision = Decide(role, toolName, args);
+        return Refs.TryGetValue(role, out var r) ? decision with { Policy = r } : decision;
+    }
+
+    private static PolicyDecision Decide(string role, string toolName, IReadOnlyDictionary<string, object?> args)
     {
         if (!(Allowed.TryGetValue(role, out var tools) && tools.Contains(toolName)))
             return PolicyDecision.Deny($"role '{role}' may not call '{toolName}'");

@@ -21,14 +21,26 @@ public static partial class Procedures
         return refs.OrderBy(r => r.Id, StringComparer.Ordinal).ToList();
     }
 
-    /// run_started payload: {"procedures":[{id, version, hash}]}, what TraceReader reads back.
+    /// run_started payload: {"procedures":[{id, version, hash}], "policies":[{role, file, source, hash}], "engine":{name, version}}, what TraceReader reads back.
+    /// `procedures`' policy:* entries are the files shipped beside the binary; `policies` and `engine` are what the tool policy in use
+    /// loaded and decides with (which may be another directory, or the in-code allow-list, which has no file and a null hash).
     /// With `resumeArgs` (the `run` command line, see ResumeCommand) it also carries {"resume":{"args":[...]}}, which designc shows as the resume command.
-    public static string RunStartedPayload(IReadOnlyList<ProcedureRef> refs, IReadOnlyList<string>? resumeArgs = null)
+    public static string RunStartedPayload(IReadOnlyList<ProcedureRef> refs, IReadOnlyList<string>? resumeArgs = null, IReadOnlyList<PolicyRef>? loaded = null)
     {
         var procedures = refs.Select(r => new { id = r.Id, version = r.Version, hash = r.Hash });
+        var policies = (loaded ?? []).OrderBy(p => p.Role, StringComparer.Ordinal).Select(p => new { role = p.Role, file = p.File, source = p.Source, hash = p.Hash }).ToList();
+        var engine = EngineOf(loaded ?? []);
         return resumeArgs is null
-            ? JsonSerializer.Serialize(new { procedures })
-            : JsonSerializer.Serialize(new { procedures, resume = new { args = resumeArgs } });
+            ? JsonSerializer.Serialize(new { procedures, policies, engine })
+            : JsonSerializer.Serialize(new { procedures, policies, engine, resume = new { args = resumeArgs } });
+    }
+
+    /// {name, version} from the refs' Engine ("agt@5.0.0", "factory-allowlist@<version>"); none loaded: "none".
+    private static object EngineOf(IReadOnlyList<PolicyRef> loaded)
+    {
+        if (loaded.Count == 0) return new { name = "none", version = "none" };
+        var parts = loaded[0].Engine.Split('@', 2);
+        return new { name = parts[0], version = parts.Length > 1 ? parts[1] : "none" };
     }
 
     private static IEnumerable<string> Files(string dir, string pattern) =>

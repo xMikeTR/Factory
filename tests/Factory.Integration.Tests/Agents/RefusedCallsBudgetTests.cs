@@ -15,6 +15,7 @@ public class RefusedCallsBudgetTests
 
     private sealed class Policy(params string[] denied) : IToolPolicy
     {
+        public IReadOnlyList<PolicyRef> Loaded => [];
         public PolicyDecision Evaluate(string role, string toolName, IReadOnlyDictionary<string, object?> args) =>
             denied.Contains(toolName) ? PolicyDecision.Deny("no") : PolicyDecision.Allow();
     }

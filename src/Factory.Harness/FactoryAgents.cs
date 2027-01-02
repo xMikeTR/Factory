@@ -151,6 +151,9 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
     public FactoryAgents(GatewayOptions gateway, IToolPolicy policy, ILedger ledger, bool captureContent = false)
         : this(gateway.ChatClientFor, policy, ledger, captureContent) { }
 
+    /// The tool policy every agent here is governed by: run_started records what it loaded.
+    public IToolPolicy Policy => policy;
+
     private Routing.RouteTable? _routes;
     private Func<ModelEntry, IChatClient>? _routedClient;
 
@@ -216,7 +219,7 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         var decision = policy.Evaluate(scope.Role, name, args);
         if (!decision.Allowed)
         {
-            await LogToolCallAsync(scope, tier, name, args, "denied", decision.Reason, ct);
+            await LogToolCallAsync(scope, tier, name, args, "denied", decision.Reason, ct, policyRef: decision.PolicyForLedger);
             if (await RefusedAsync(scope, tier, budget, refusals, name, args, ct)) context.Terminate = true;
             return $"DENIED by policy: {decision.Reason}. This tool is not available to you; do not retry it.";
         }
@@ -243,7 +246,7 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         // and parity, not agent tool calls): an action that cannot be recorded does not happen. Nothing is
         // counted at admit (TurnBudget counts in Completed), so the budget needs no undo here.
         var callId = Guid.NewGuid().ToString("N");
-        try { await LogToolDecisionAsync(scope, tier, callId, name, args, decision.Reason, ct); }
+        try { await LogToolDecisionAsync(scope, tier, callId, name, args, decision, ct); }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             context.Terminate = true;
@@ -257,7 +260,7 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         catch (Exception e)
         {
             budget?.Completed(name); // a call that blew up still ran
-            try { await LogToolCallAsync(scope, tier, name, args, "failed", e.GetType().Name, CancellationToken.None, callId: callId); }
+            try { await LogToolCallAsync(scope, tier, name, args, "failed", e.GetType().Name, CancellationToken.None, callId: callId, policyRef: decision.PolicyForLedger); }
             catch { /* never mask the original exception */ }
             throw;
         }
@@ -265,13 +268,13 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         var refused = text is not null && text.StartsWith("DENIED", StringComparison.Ordinal);
         if (refused)
         {
-            await LogToolCallAsync(scope, tier, name, args, "denied", text, ct, callId: callId);
+            await LogToolCallAsync(scope, tier, name, args, "denied", text, ct, callId: callId, policyRef: decision.PolicyForLedger);
             if (await RefusedAsync(scope, tier, budget, refusals, name, args, ct)) context.Terminate = true;
         }
         else
         {
             refusals.Clear();
-            await LogToolCallAsync(scope, tier, name, args, "allowed", decision.Reason, ct, answer: AnswerOf(name, text), callId: callId);
+            await LogToolCallAsync(scope, tier, name, args, "allowed", decision.Reason, ct, answer: AnswerOf(name, text), callId: callId, policyRef: decision.PolicyForLedger);
         }
 
         if (!refused && budget?.Completed(name) is { } note)
@@ -305,20 +308,25 @@ public sealed class FactoryAgents(Func<string, ModelTier, IChatClient> chatFor, 
         return refusals[key] >= RepeatRefusalCap;
     }
 
-    private ValueTask LogToolCallAsync(AgentScope scope, ModelTier tier, string tool, Dictionary<string, object?> args, string outcome, string? reason, CancellationToken ct, string? answer = null, string? callId = null)
+    private ValueTask LogToolCallAsync(AgentScope scope, ModelTier tier, string tool, Dictionary<string, object?> args, string outcome, string? reason, CancellationToken ct, string? answer = null, string? callId = null, object? policyRef = null)
     {
         var payload = new Dictionary<string, object?> { ["tool"] = tool, ["args"] = Summarise(args), ["args_sha256"] = CanonicalArgs.Sha256(args), ["reason"] = reason };
         if (callId is not null) payload["call_id"] = callId;
         if (answer is not null) payload["answer"] = answer;
+        if (policyRef is not null) payload["policy"] = policyRef;
         return ledger.AppendAsync(new LedgerEvent(scope.RunId, "S2", scope.Role, LedgerKinds.ToolCall,
             TaskId: scope.TaskId, TeamId: scope.TeamId, Outcome: outcome, Model: tier.ToString(),
             Payload: JsonSerializer.Serialize(payload)), ct);
     }
 
-    private ValueTask LogToolDecisionAsync(AgentScope scope, ModelTier tier, string callId, string tool, Dictionary<string, object?> args, string? reason, CancellationToken ct) =>
-        ledger.AppendAsync(new LedgerEvent(scope.RunId, "S2", scope.Role, LedgerKinds.ToolDecision,
+    private ValueTask LogToolDecisionAsync(AgentScope scope, ModelTier tier, string callId, string tool, Dictionary<string, object?> args, PolicyDecision decision, CancellationToken ct)
+    {
+        var payload = new Dictionary<string, object?> { ["call_id"] = callId, ["tool"] = tool, ["args"] = Summarise(args), ["args_sha256"] = CanonicalArgs.Sha256(args), ["reason"] = decision.Reason };
+        if (decision.PolicyForLedger is { } p) payload["policy"] = p;
+        return ledger.AppendAsync(new LedgerEvent(scope.RunId, "S2", scope.Role, LedgerKinds.ToolDecision,
             TaskId: scope.TaskId, TeamId: scope.TeamId, Outcome: "allowed", Model: tier.ToString(),
-            Payload: JsonSerializer.Serialize(new { call_id = callId, tool, args = Summarise(args), args_sha256 = CanonicalArgs.Sha256(args), reason })), ct);
+            Payload: JsonSerializer.Serialize(payload)), ct);
+    }
 
     /// What a check answered, kept so a loop can be diagnosed from the ledger: the first lines only, never a whole file.
     public const int AnswerChars = 600;
