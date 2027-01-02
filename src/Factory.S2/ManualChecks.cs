@@ -25,7 +25,7 @@ public static class ManualChecks
         if (string.IsNullOrWhiteSpace(by)) return "--by needs the name of the person who did the check";
         if (outcome is not ("done" or "deferred")) return $"--outcome is done or deferred, not '{outcome}'";
         if (outcome == "deferred" && string.IsNullOrWhiteSpace(note)) return "a deferred check needs --note saying why";
-        if (enforcement is MergeEnforcement.Tiered t && Merge.countedManual(enforcement, Microsoft.FSharp.Collections.ListModule.OfSeq([ToRecord(new(check, by, outcome, note))])).IsEmpty)
+        if (enforcement is MergeEnforcement.Tiered t && Factory.Core.Merge.countedManual(enforcement, Microsoft.FSharp.Collections.ListModule.OfSeq([ToRecord(new(check, by, outcome, note))])).IsEmpty)
             return $"{by} is not a merge approver ({string.Join(", ", t.approvers)})";
         await ledger.AppendAsync(new LedgerEvent(runId, "S2", "merge", LedgerKinds.ManualCheck, TaskId: check.Split(':')[0], Outcome: outcome,
             Payload: JsonSerializer.Serialize(new Row(check, by.Trim(), outcome, string.IsNullOrWhiteSpace(note) ? null : note.Trim()))), ct);
@@ -43,7 +43,7 @@ public static class ManualChecks
 
     /// "<check>, deferred by <who>: <note>" for each counted deferral, for the PR body and the merge row.
     public static IReadOnlyList<string> Deferred(MergeEnforcement enforcement, IEnumerable<ManualRecord> records) =>
-        Merge.countedManual(enforcement, Microsoft.FSharp.Collections.ListModule.OfSeq(records))
+        Factory.Core.Merge.countedManual(enforcement, Microsoft.FSharp.Collections.ListModule.OfSeq(records))
             .Where(r => r.Outcome.IsDeferred).Select(r => $"{r.Check}, deferred by {r.By}: {((ManualOutcome.Deferred)r.Outcome).note}").ToList();
 
     private static ManualRecord ToRecord(Row r) =>
