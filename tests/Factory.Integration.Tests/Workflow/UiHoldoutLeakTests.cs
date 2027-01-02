@@ -49,9 +49,9 @@ public sealed class UiHoldoutLeakTests
         // dispatch, ui-baseline.json and briefs, the handover copies), and the registry except the one place the holdout lives.
         var integration = svc.Git.IntegrationPath(TeamHarness.RunId);
         var runRoot = Path.GetDirectoryName(integration)!;
-        Assert.True(Directory.Exists(runRoot) && Directory.Exists(svc.Settings.RunDir(TeamHarness.RunId)));
-        var registryHoldout = Path.Combine(svc.Settings.RegistryPath, "ui", "holdout");
-        var roots = new[] { svc.Settings.StateDir, svc.Settings.RegistryPath };
+        Assert.True(Directory.Exists(runRoot) && Directory.Exists(svc.Settings.Workspace.RunDir(TeamHarness.RunId)));
+        var registryHoldout = Path.Combine(svc.Settings.Workspace.RegistryPath, "ui", "holdout");
+        var roots = new[] { svc.Settings.Workspace.StateDir, svc.Settings.Workspace.RegistryPath };
         var read = 0;
         foreach (var file in roots.SelectMany(Files).Where(f => !f.StartsWith(registryHoldout)).Distinct())
         {
@@ -59,9 +59,9 @@ public sealed class UiHoldoutLeakTests
             Assert.False(Holds(File.ReadAllBytes(file), Marker), $"{file} holds the holdout marker");
         }
         Assert.True(read > 20, $"only {read} files were read");
-        Assert.Contains(Files(svc.Settings.RunDir(TeamHarness.RunId)), f => f.EndsWith("handover.json") || f.EndsWith("ui-baseline.json"));
+        Assert.Contains(Files(svc.Settings.Workspace.RunDir(TeamHarness.RunId)), f => f.EndsWith("handover.json") || f.EndsWith("ui-baseline.json"));
         Assert.Contains(Files(runRoot), f => f.EndsWith("BordereauxList.tsx"));
-        Assert.True(Directory.Exists(Path.Combine(svc.Settings.RegistryPath, "ledger", "runs")) && Files(Path.Combine(svc.Settings.RegistryPath, "ledger", "runs")).Any(),
+        Assert.True(Directory.Exists(Path.Combine(svc.Settings.Workspace.RegistryPath, "ledger", "runs")) && Files(Path.Combine(svc.Settings.Workspace.RegistryPath, "ledger", "runs")).Any(),
             "the registry run stream exists and was read");
 
         // The run ledger, row by row, as the JSON it would be written as; and the repair brief built from it.
@@ -73,7 +73,7 @@ public sealed class UiHoldoutLeakTests
         Assert.DoesNotContain(Marker, result!.Detail);
 
         // Nothing in git either: not on any branch of the repo.
-        var log = await s.Harness.GitIn(svc.Settings.RepoPath, "log", "--all", "-S" + Marker, "--oneline");
+        var log = await s.Harness.GitIn(svc.Settings.Workspace.RepoPath, "log", "--all", "-S" + Marker, "--oneline");
         Assert.True(string.IsNullOrWhiteSpace(log.Output), log.Output);
     }
 }

@@ -146,7 +146,7 @@ public class UiGuardLoopTests
 
     private static async Task<TeamHarness> ContractHarnessAsync(ScriptedChatClient model, params UiItem[] contract)
     {
-        var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: UiOn, shapeSettings: st => st with { UiContract = contract });
+        var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), qualityPolicy: UiOn, shapeSettings: st => st with { Ui = st.Ui with { UiContract = contract } });
         var wt = await h.Services.Git.EnsureTeamAsync(TeamHarness.RunId, "team-T-001", CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(wt, Page), WithButton);
         await h.Services.Git.CommitAllAsync(wt, "page", CancellationToken.None);

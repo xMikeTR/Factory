@@ -156,10 +156,10 @@ public class PullRequestBodyTests
     {
         var root = Directory.CreateTempSubdirectory("pr-body").FullName;
         var state = Path.Combine(root, "state");
-        var settings = new FactorySettings(Path.Combine(root, "repo"), "", "main", state, 3, new Limits(8, 3), ["ls"], "true", null, null, null);
+        var settings = new FactorySettings(new WorkspaceSettings(Path.Combine(root, "repo"), "", "main", state), new TaskSettings(new Limits(8, 3), ["ls"]), new VerifySettings(IntegrationTestCommand: "true"), new UiSettings(), new CodegenSettings(), new MergeSettings());
         var ledger = new JsonlLedger(Path.Combine(state, "ledger.jsonl"));
         var sandboxes = new LocalSandboxFactory();
-        var git = new GitWorkspace(settings.RepoPath, state);
+        var git = new GitWorkspace(settings.Workspace.RepoPath, state);
         using var svc = new FactoryServices(settings, ledger, new FactoryAgents(_ => new ScriptedChatClient(), new RoleAllowListPolicy(), ledger),
             new HeuristicConfigurator(), git, new VerifyRunner(ledger, sandboxes, git), sandboxes, new DryRunPullRequests(state),
             new ScriptedReviewer(Independence.SameFamily));

@@ -28,8 +28,8 @@ public static class SkeletonSeed
 
     public static async Task SeedAsync(FactoryServices svc, string runId, Handover handover, CancellationToken ct)
     {
-        var runDir = svc.Settings.RunDir(runId);
-        if (!svc.Settings.CodegenSkeletons || !svc.Settings.CodegenOn || System.IO.File.Exists(PathOf(runDir))) return;
+        var runDir = svc.Settings.Workspace.RunDir(runId);
+        if (!svc.Settings.Codegen.CodegenSkeletons || !svc.Settings.Codegen.CodegenOn || System.IO.File.Exists(PathOf(runDir))) return;
         if (!System.IO.File.Exists(Path.Combine(CodegenPhase.WorkDir(runDir), "manifest.json"))) return; // nothing was generated, so there is no interface to implement
         var repos = handover.Elements.Select(e => e.Repo is { } r ? r.Value : ".").Distinct().Order(StringComparer.Ordinal).ToList();
 

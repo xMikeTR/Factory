@@ -47,7 +47,7 @@ public static class Checkpoint
     /// approved commit S2, the full check of every built unit against S2 before the next unit. Returns how the run ends, or null to go on.
     public static async Task<RunFinished?> ResumeGateAsync(FactoryServices svc, string runId, ApprovedRegistry approved, CancellationToken ct)
     {
-        var drift = await RegistryApproval.DriftAsync(svc.Settings.RegistryPath, approved.Commit, ct);
+        var drift = await RegistryApproval.DriftAsync(svc.Settings.Workspace.RegistryPath, approved.Commit, ct);
         if (drift.Count > 0) return await EndAsync(svc, runId, DriftStatus, "drift", approved.Change, DriftMessage(runId, approved.Change, drift), commits: drift, ct: ct);
         if (approved.ReapprovedFrom is not { } from) return null;
 
@@ -72,7 +72,7 @@ public static class Checkpoint
     /// it still fits; otherwise the tasks that no longer map (an element the design dropped) or the validator's errors, and the plan is left as it was.
     internal static async Task<(string? Problem, string? From, string? To)> RebasePlanAsync(FactoryServices svc, string runId, CancellationToken ct)
     {
-        var path = svc.Settings.PlanPath(runId);
+        var path = svc.Settings.Workspace.PlanPath(runId);
         if (!File.Exists(path)) return (null, null, null);
         var handover = RunFiles.Handover(svc.Settings, runId);
         var plan = JsonNode.Parse(await File.ReadAllTextAsync(path, ct))!;
@@ -87,7 +87,7 @@ public static class Checkpoint
         var json = plan.ToJsonString();
         // No page rule here (PageNotWritten): it is a planning-time check against the base branch. A resumed run keeps its plan, and the
         // task gate and the page check still hold the page to its placements.
-        var validation = Core.Core.ValidatePlan(handover, json, svc.Settings.RepoNames);
+        var validation = Core.Core.ValidatePlan(handover, json, svc.Settings.Workspace.RepoNames);
         if (!validation.IsValid) return ($"the stored plan no longer fits it ({string.Join("; ", validation.Errors)})", from, handover.Digest);
         await File.WriteAllTextAsync(path, json, ct);
         return (null, from, handover.Digest);

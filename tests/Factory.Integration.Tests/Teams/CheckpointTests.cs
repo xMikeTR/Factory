@@ -60,9 +60,9 @@ public class CheckpointTests
             File.WriteAllText(Path.Combine(repo, "tests", "Fares.Api.Tests", "second.sh"), verifyOfSecond + "\n");
         });
         var change = Change(h.Handover, Unit("u1", 1, Db), Unit("u2", 2, Api));
-        Directory.CreateDirectory(Path.GetDirectoryName(h.Services.Settings.HandoverCopyPath(Run))!);
-        await File.WriteAllTextAsync(h.Services.Settings.HandoverCopyPath(Run), Core.Core.HandoverJson(change));
-        await File.WriteAllTextAsync(h.Services.Settings.PlanPath(Run), Plan(change, verifyOfSecond));
+        Directory.CreateDirectory(Path.GetDirectoryName(h.Services.Settings.Workspace.HandoverCopyPath(Run))!);
+        await File.WriteAllTextAsync(h.Services.Settings.Workspace.HandoverCopyPath(Run), Core.Core.HandoverJson(change));
+        await File.WriteAllTextAsync(h.Services.Settings.Workspace.PlanPath(Run), Plan(change, verifyOfSecond));
         var wt = h.Services.Git.IntegrationPath(Run);
         var shas = new List<string>();
         async Task Commit(string file, string unit)
@@ -133,15 +133,15 @@ public class CheckpointTests
         var b = await BuildAsync("test -f src/Fares.Api/second.txt");
         using var _ = b.H;
         await PassGatesAsync(b);
-        var copy = b.H.Services.Settings.HandoverCopyPath(Run);
+        var copy = b.H.Services.Settings.Workspace.HandoverCopyPath(Run);
         var oldDigest = b.H.Handover.Digest;
         await File.WriteAllTextAsync(copy, (await File.ReadAllTextAsync(copy)).Replace(oldDigest, "digest-of-S2"));
-        var planBefore = await File.ReadAllTextAsync(b.H.Services.Settings.PlanPath(Run));
+        var planBefore = await File.ReadAllTextAsync(b.H.Services.Settings.Workspace.PlanPath(Run));
 
         var end = await Checkpoint.ResumeGateAsync(b.H.Services, Run, Approved(b, from: new string('a', 40)), default);
 
         Assert.Null(end); // goes on: no planner call, built tasks keep their ids
-        var plan = await File.ReadAllTextAsync(b.H.Services.Settings.PlanPath(Run));
+        var plan = await File.ReadAllTextAsync(b.H.Services.Settings.Workspace.PlanPath(Run));
         Assert.Contains("digest-of-S2", plan);
         Assert.Equal(planBefore.Replace(oldDigest, "digest-of-S2"), plan);
         Assert.Empty(b.H.Rows(LedgerKinds.Plan)); // nothing drafted
@@ -157,7 +157,7 @@ public class CheckpointTests
         var b = await BuildAsync("test -f src/Fares.Api/second.txt");
         using var _ = b.H;
         await PassGatesAsync(b);
-        var planPath = b.H.Services.Settings.PlanPath(Run);
+        var planPath = b.H.Services.Settings.Workspace.PlanPath(Run);
         var before = (await File.ReadAllTextAsync(planPath)).Replace(Db, "Fares Platform/Removed Thing");
         await File.WriteAllTextAsync(planPath, before);
 

@@ -18,7 +18,7 @@ internal sealed partial class TaskLoop
     /// task through, block fails verify on a new hard finding. Soft findings are advisory in every mode: ledgered, never blocking.
     private async Task<VerifyOutcome?> InvariantOutcomeAsync(int attempt, CancellationToken ct)
     {
-        if (handover.Invariants.IsEmpty || Svc.Settings.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
+        if (handover.Invariants.IsEmpty || Svc.Settings.Verify.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
         var started = DateTime.UtcNow;
         var repo = Repo;
         var mode = policy.AllowList?.ModeFor(repo) ?? policy.Mode;

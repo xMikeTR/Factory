@@ -62,7 +62,7 @@ public sealed class UiFeedbackTests : IDisposable
         var ui = UiHandoverDir.Create();
         var json = await HandoverInput.ResolveAsync(ui.Dir, _state, default);
         var handover = Core.ParseHandover(await File.ReadAllTextAsync(json));
-        var runDir = h.Services.Settings.RunDir(TeamHarness.RunId);
+        var runDir = h.Services.Settings.Workspace.RunDir(TeamHarness.RunId);
         HandoverInput.CopyUiPreviewsToRun(handover, json, runDir);
         var git = new GitWorkspace(fx.Repo, Path.Combine(_state, "ws"));
         var integration = await git.EnsureIntegrationAsync(TeamHarness.RunId, "main", default);
@@ -89,7 +89,7 @@ public sealed class UiFeedbackTests : IDisposable
         Assert.Contains("+ - heading \"Bordereaux list\" [level=1]", text);
         Assert.Contains("react.render", text);
         Assert.Null(repair.Images);
-        File.WriteAllText(h.Services.Settings.RepairPath(TeamHarness.RunId), JsonSerializer.Serialize(repair));
+        File.WriteAllText(h.Services.Settings.Workspace.RepairPath(TeamHarness.RunId), JsonSerializer.Serialize(repair));
         Assert.Empty(Repair.Images(h.Services.Settings, TeamHarness.RunId, "T-1"));
         Assert.Empty(Directory.Exists(Path.Combine(runDir, "evidence", "ui", "bordereaux", "ready")) ? Directory.GetFiles(Path.Combine(runDir, "evidence", "ui", "bordereaux", "ready")) : []);
         var brief = new TaskBrief("stable", text, Repair.Images(h.Services.Settings, TeamHarness.RunId, "T-1"));
@@ -111,7 +111,7 @@ public sealed class UiFeedbackTests : IDisposable
         Assert.All(images, i => { Assert.StartsWith("evidence/ui/bordereaux/", i); Assert.True(File.Exists(Path.Combine(runDir, i))); Assert.Contains("-diff-", i); });
         Assert.True(File.Exists(Path.Combine(runDir, images[0].Replace("-diff-", "-actual-"))), "the actual picture is kept beside the diff");
 
-        File.WriteAllText(h.Services.Settings.RepairPath(TeamHarness.RunId), JsonSerializer.Serialize(repair)); // the next run reads this file; Of names the run whose evidence it is
+        File.WriteAllText(h.Services.Settings.Workspace.RepairPath(TeamHarness.RunId), JsonSerializer.Serialize(repair)); // the next run reads this file; Of names the run whose evidence it is
         var bytes = Repair.Images(h.Services.Settings, TeamHarness.RunId, "T-1");
         var brief = new TaskBrief("stable", repair.Feedback["T-1"], bytes);
         Assert.Equal(3, brief.Messages.SelectMany(m => m.Contents).OfType<DataContent>().Count());

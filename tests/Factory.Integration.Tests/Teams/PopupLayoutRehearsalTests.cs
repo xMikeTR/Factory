@@ -55,8 +55,8 @@ public sealed class PopupLayoutRehearsalTests
             Screen("fine", "FineDialog", "", FineSpec, [], Fine, false),
         })));
         var svc = h.Services;
-        Directory.CreateDirectory(svc.Settings.RunDir(TeamHarness.RunId));
-        await File.WriteAllTextAsync(svc.Settings.HandoverCopyPath(TeamHarness.RunId), FCore.HandoverJson(h.Handover));
+        Directory.CreateDirectory(svc.Settings.Workspace.RunDir(TeamHarness.RunId));
+        await File.WriteAllTextAsync(svc.Settings.Workspace.HandoverCopyPath(TeamHarness.RunId), FCore.HandoverJson(h.Handover));
         await UiPlacements.DecideLayoutsAsync(svc, TeamHarness.RunId, default);
         return (h, RunFiles.Handover(svc.Settings, TeamHarness.RunId));
     }
@@ -99,7 +99,7 @@ public sealed class PopupLayoutRehearsalTests
         var (h, hv) = await StartAsync(new ScriptedChatClient(), false);
         using var _ = h;
         Assert.Equal([Renew, Fine], hv.Ui.Where(s => s.Layout is not null).Select(s => s.Layout!.Value.Place!.Value).ToArray());
-        Assert.True(File.Exists(Path.Combine(h.Services.Settings.RunDir(TeamHarness.RunId), "ui-layout.json")));
+        Assert.True(File.Exists(Path.Combine(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId), "ui-layout.json")));
         var files = await UiPlacements.PopupFilesToBuildAsync(h.Services, hv, TeamHarness.RunId, default);
         Assert.Equal([Renew, Fine], files.Select(f => f.File).ToArray());
 
@@ -113,7 +113,7 @@ public sealed class PopupLayoutRehearsalTests
                 verify = new[] { new { name = "exists", kind = "invariant", run = $"test -f {t.Write}", timeoutSeconds = 30 } },
             }),
         });
-        PlanValidation Check(string plan) => FCore.ValidatePlan(hv, plan, h.Services.Settings.RepoNames, new Dictionary<string, string[]>(), null!, 0, files);
+        PlanValidation Check(string plan) => FCore.ValidatePlan(hv, plan, h.Services.Settings.Workspace.RepoNames, new Dictionary<string, string[]>(), null!, 0, files);
 
         var good = Check(Plan(("T-001", Renew, []), ("T-002", Fine, []), ("T-003", Page, ["T-001", "T-002"])));
         Assert.DoesNotContain(good.Errors, e => e.Contains("popup") || e.Contains("Popup"));

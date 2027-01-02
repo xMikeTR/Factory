@@ -43,8 +43,8 @@ public static class RunCommands
 
     /// A split run's repos were saved by `run`: a later command works on those.
     internal static FactorySettings WithSavedRepos(FactorySettings settings, string runId) =>
-        File.Exists(settings.ReposPath(runId))
-            ? settings with { Repos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(settings.ReposPath(runId))) }
+        File.Exists(settings.Workspace.ReposPath(runId))
+            ? settings with { Workspace = settings.Workspace with { Repos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(settings.Workspace.ReposPath(runId))) } }
             : settings;
 
     /// factory-s2 repro: a read-only agent reproduces a reported escape and the steps are ledgered (`reproduction`). Intake still needs the failing spec. A paid call.
@@ -52,12 +52,12 @@ public static class RunCommands
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), i.Opts.GetValueOrDefault("registry"), i.Opts.GetValueOrDefault("base"));
         var runId = i.Opts.GetValueOrDefault("run-id") ?? $"repro-{DateTime.UtcNow:yyyyMMdd-HHmmss}";
-        Directory.CreateDirectory(settings.StateDir);
+        Directory.CreateDirectory(settings.Workspace.StateDir);
         using var cts = CancelOnCtrlC();
         var env = ProcessEnvironment();
         using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-        using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
-        await using var checkout = await services.Git.BaselineCheckoutAsync(runId, cts.Token, i.Opts.GetValueOrDefault("branch") ?? settings.BaseBranch);
+        using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", runId)));
+        await using var checkout = await services.Git.BaselineCheckoutAsync(runId, cts.Token, i.Opts.GetValueOrDefault("branch") ?? settings.Workspace.BaseBranch);
         var steps = await InvestigationRunner.ReproduceAsync(services, runId, Required(i.Opts, "summary"), checkout.Path, cts.Token);
         await i.Out.WriteLineAsync(steps ?? "not reproduced: the agent recorded no steps");
         return steps is null ? 1 : 0;
@@ -67,15 +67,18 @@ public static class RunCommands
     public static async Task<int> RerunAsync(CommandInput i)
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), i.Opts.GetValueOrDefault("registry"), i.Opts.GetValueOrDefault("base"));
-        Directory.CreateDirectory(settings.StateDir);
+        Directory.CreateDirectory(settings.Workspace.StateDir);
         using var cts = CancelOnCtrlC();
 
         var handover = Core.ParseHandover(await File.ReadAllTextAsync(
-            await HandoverInput.ResolveAsync(Required(i.Opts, "handover"), settings.StateDir, cts.Token), cts.Token));
+            await HandoverInput.ResolveAsync(Required(i.Opts, "handover"), settings.Workspace.StateDir, cts.Token), cts.Token));
         settings = settings with
         {
-            References = RequireReferences(handover, i.Args, settings.RepoPath, settings.RegistryPath, i.Error),
-            Repos = i.Repos.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)),
+            Workspace = settings.Workspace with
+            {
+                References = RequireReferences(handover, i.Args, settings.Workspace.RepoPath, settings.Workspace.RegistryPath, i.Error),
+                Repos = i.Repos.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)),
+            },
         };
         var validation = Core.ValidatePlan(handover, await File.ReadAllTextAsync(Required(i.Opts, "plan"), cts.Token));
         if (!validation.IsValid) throw new FactoryRejectedException("plan rejected", validation.Errors);
@@ -87,7 +90,7 @@ public static class RunCommands
 
         var env = ProcessEnvironment();
         using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-        using var services = Services(settings, prefix, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", prefix)));
+        using var services = Services(settings, prefix, env, new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", prefix)));
 
         var report = await TaskRerun.RunAsync(services, handover, task, k, prefix, cts.Token);
         foreach (var a in report.Attempts)
@@ -101,8 +104,8 @@ public static class RunCommands
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), i.Opts.GetValueOrDefault("registry"), i.Opts.GetValueOrDefault("base"));
         var runId = Required(i.Opts, "run-id");
-        Directory.CreateDirectory(settings.StateDir);
-        using var services = Services(settings, runId, ProcessEnvironment(), new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+        Directory.CreateDirectory(settings.Workspace.StateDir);
+        using var services = Services(settings, runId, ProcessEnvironment(), new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", runId)));
         if (services.Qa is not AgentQaRunner qa) throw new FactoryRejectedException("no QA environment: the repo has no .factory/qa-env.yaml", []);
         using var cts = CancelOnCtrlC();
 
@@ -119,12 +122,12 @@ public static class RunCommands
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), null, i.Opts.GetValueOrDefault("base"));
         var runId = Required(i.Opts, "run-id");
-        if (!File.Exists(settings.PlanPath(runId))) { await i.Error.WriteLineAsync($"no run {runId} with a plan in {settings.StateDir}"); return 1; }
-        var plan = Core.ValidatePlan(Core.ParseHandover(await File.ReadAllTextAsync(settings.HandoverCopyPath(runId), i.Ct)), await File.ReadAllTextAsync(settings.PlanPath(runId), i.Ct));
+        if (!File.Exists(settings.Workspace.PlanPath(runId))) { await i.Error.WriteLineAsync($"no run {runId} with a plan in {settings.Workspace.StateDir}"); return 1; }
+        var plan = Core.ValidatePlan(Core.ParseHandover(await File.ReadAllTextAsync(settings.Workspace.HandoverCopyPath(runId), i.Ct)), await File.ReadAllTextAsync(settings.Workspace.PlanPath(runId), i.Ct));
         if (!plan.IsValid) { await i.Error.WriteLineAsync($"run {runId}: its stored plan no longer validates"); return 1; }
-        using var manualLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+        using var manualLedger = new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl"));
         var why = await ManualChecks.RecordAsync(manualLedger, runId, Core.Dispatch(plan.Plan),
-            (settings.MergePolicy ?? Core.DefaultMergePolicy).Enforcement, Required(i.Opts, "check"), Required(i.Opts, "by"),
+            (settings.Merge.MergePolicy ?? Core.DefaultMergePolicy).Enforcement, Required(i.Opts, "check"), Required(i.Opts, "by"),
             i.Opts.GetValueOrDefault("outcome") ?? "done", i.Opts.GetValueOrDefault("note"), i.Ct);
         await i.Out.WriteLineAsync(why is null ? $"recorded; run again with --run-id {runId} to reach the merge" : $"not recorded: {why}");
         return why is null ? 0 : 1;
@@ -135,10 +138,10 @@ public static class RunCommands
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), null, i.Opts.GetValueOrDefault("base"));
         var runId = Required(i.Opts, "run-id");
-        if (!File.Exists(settings.PlanPath(runId))) { await i.Error.WriteLineAsync($"no run {runId} with a plan in {settings.StateDir}"); return 1; }
+        if (!File.Exists(settings.Workspace.PlanPath(runId))) { await i.Error.WriteLineAsync($"no run {runId} with a plan in {settings.Workspace.StateDir}"); return 1; }
         var logPath = Required(i.Opts, "log");
         var log = logPath == "-" ? await i.In.ReadToEndAsync(i.Ct) : await File.ReadAllTextAsync(logPath, i.Ct);
-        using var services = Services(settings, runId, new Dictionary<string, string>(), new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+        using var services = Services(settings, runId, new Dictionary<string, string>(), new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", runId)));
         var why = await CiReport.RecordAsync(services, runId, Required(i.Opts, "check"), log,
             (i.Opts.GetValueOrDefault("file") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             i.Opts.GetValueOrDefault("task"), i.Opts.GetValueOrDefault("commit"), i.Ct);
@@ -152,7 +155,7 @@ public static class RunCommands
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), i.Opts.GetValueOrDefault("registry"), i.Opts.GetValueOrDefault("base"));
         var runId = Required(i.Opts, "run-id");
         settings = WithSavedRepos(settings, runId);
-        using var services = Services(settings, runId, ProcessEnvironment(), new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
+        using var services = Services(settings, runId, ProcessEnvironment(), new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", runId)));
         var repos = services.IsSplit
             ? SplitMerge.Order(services.RepoGits.Keys).Select(n => (n, services.RepoGits[n])).ToList()
             : [("", services.Git)];

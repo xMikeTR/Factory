@@ -31,7 +31,7 @@ public class VerifyPolicyFileTests
 
         Assert.Equal("npm run verify", v.Command);
         Assert.Equal("npm run parity", v.Parity);
-        Assert.Equal("npm run verify", FactorySettings.FromEnvironment(repo, null, null).Verify!.Command);
+        Assert.Equal("npm run verify", FactorySettings.FromEnvironment(repo, null, null).Verify.Convention!.Command);
     }
 
     /// FactorySettings reads the whole file strictly: every section of policy.yaml must be known to the merge reader.
@@ -40,7 +40,7 @@ public class VerifyPolicyFileTests
     {
         var repo = RepoWith("routing:\n  canaryShare: 0.1\nverify:\n  command: npm run verify\n");
 
-        Assert.Equal("npm run verify", FactorySettings.FromEnvironment(repo, null, null).Verify!.Command);
+        Assert.Equal("npm run verify", FactorySettings.FromEnvironment(repo, null, null).Verify.Convention!.Command);
     }
 
     [Fact]

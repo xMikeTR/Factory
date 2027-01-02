@@ -56,11 +56,11 @@ public class CiReportTests
     public async Task A_recorded_failure_reaches_the_registry_as_an_outcome_on_the_blamed_task()
     {
         using var h = await HarnessAsync();
-        Directory.CreateDirectory(h.Services.Settings.RegistryPath);
+        Directory.CreateDirectory(h.Services.Settings.Workspace.RegistryPath);
 
         Assert.Null(await CiReport.RecordAsync(h.Services, Run, "unit tests", "log", ["src/Fares.Api/Booking.cs"], null, "abc1234", default));
 
-        var line = Assert.Single(File.ReadAllLines(Path.Combine(h.Services.Settings.RegistryPath, "ledger", "pipeline.jsonl")), l => l.Contains("\"kind\":\"outcome\""));
+        var line = Assert.Single(File.ReadAllLines(Path.Combine(h.Services.Settings.Workspace.RegistryPath, "ledger", "pipeline.jsonl")), l => l.Contains("\"kind\":\"outcome\""));
         Assert.Empty(DesigncSchema.Validate(line));
         var row = JsonDocument.Parse(line).RootElement;
         Assert.Equal("T-002", row.GetProperty("task").GetString());
@@ -117,8 +117,8 @@ public class CiReportTests
         using var h = await HarnessAsync();
         void Chain(string run, string of)
         {
-            Directory.CreateDirectory(h.Services.Settings.RunDir(run));
-            File.WriteAllText(h.Services.Settings.RepairPath(run), JsonSerializer.Serialize(new RepairFile(of, new Dictionary<string, string>())));
+            Directory.CreateDirectory(h.Services.Settings.Workspace.RunDir(run));
+            File.WriteAllText(h.Services.Settings.Workspace.RepairPath(run), JsonSerializer.Serialize(new RepairFile(of, new Dictionary<string, string>())));
         }
         Assert.Equal(0, Repair.Rounds(h.Services.Settings, Run));
         Chain("fix-1", Run); Chain("fix-2", "fix-1");
@@ -132,8 +132,8 @@ public class CiReportTests
     public async Task A_corrupt_repair_file_counts_as_a_round_and_gives_no_feedback_instead_of_throwing()
     {
         using var h = await HarnessAsync();
-        Directory.CreateDirectory(h.Services.Settings.RunDir("fix-1"));
-        File.WriteAllText(h.Services.Settings.RepairPath("fix-1"), "{ not json");
+        Directory.CreateDirectory(h.Services.Settings.Workspace.RunDir("fix-1"));
+        File.WriteAllText(h.Services.Settings.Workspace.RepairPath("fix-1"), "{ not json");
         Assert.Equal(1, Repair.Rounds(h.Services.Settings, "fix-1"));
         Assert.Null(Repair.Feedback(h.Services.Settings, "fix-1", "T-001"));
     }

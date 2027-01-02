@@ -47,13 +47,16 @@ public sealed class TeamHarness : IDisposable
         Repo = Path.Combine(root, "repo");
         Handover = handover;
         var state = Path.Combine(root, "state");
-        var settings = new FactorySettings(Repo, Path.Combine(root, "registry"), "main", state, 3, limits,
-            commands ?? ["dotnet build", "dotnet test", "ls"], suiteCommand, null, mergePolicy, qualityPolicy, DesigncDir: designcDir);
+        var settings = new FactorySettings(
+            new WorkspaceSettings(Repo, Path.Combine(root, "registry"), "main", state, DesigncDir: designcDir),
+            new TaskSettings(limits, commands ?? ["dotnet build", "dotnet test", "ls"]),
+            new VerifySettings(IntegrationTestCommand: suiteCommand, QualityPolicy: qualityPolicy),
+            new UiSettings(), new CodegenSettings(), new MergeSettings(mergePolicy));
         if (shapeSettings is not null) settings = shapeSettings(settings);
         ISandboxFactory sandboxes = new GatedSandboxFactory(new LocalSandboxFactory(), new HeavyGate(2));
         if (wrapSandboxes is not null) sandboxes = wrapSandboxes(sandboxes);
         // A named repo gets its own workspace, as ServiceWiring does for `--repo Name=path`.
-        var repoGits = settings.Repos?.ToDictionary(r => r.Key, r => new GitWorkspace(r.Value, state, r.Key));
+        var repoGits = settings.Workspace.Repos?.ToDictionary(r => r.Key, r => new GitWorkspace(r.Value, state, r.Key));
         var git = repoGits?.Values.FirstOrDefault(g => g.RepoPath == Repo) ?? new GitWorkspace(Repo, state);
         Services = new FactoryServices(settings, Ledger,
             new FactoryAgents(models, new RoleAllowListPolicy(), Ledger),
@@ -146,7 +149,7 @@ public sealed class TeamHarness : IDisposable
         return path;
     }
 
-    public string StateDir => Services.Settings.StateDir;
+    public string StateDir => Services.Settings.Workspace.StateDir;
 
     public IEnumerable<LedgerEvent> Rows(string kind) => Ledger.Events.Where(e => e.Kind == kind);
 

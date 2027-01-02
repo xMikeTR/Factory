@@ -28,10 +28,10 @@ public sealed class RunRouting(FactoryServices svc)
         // What the ledgers have shown so far; once routed, the route rows pin the ladders for this run (see EnsureRoutedAsync).
         var known = routing.Catalog.Select(m => m.Id).ToHashSet();
         var now = DateTimeOffset.UtcNow;
-        var stats = await LearningReader.StatsAsync(svc.Settings.StateDir, known.Contains, routing.Config.Learning, now, ct, svc.Settings.RegistryPath);
+        var stats = await LearningReader.StatsAsync(svc.Settings.Workspace.StateDir, known.Contains, routing.Config.Learning, now, ct, svc.Settings.Workspace.RegistryPath);
         // Phase 4: imported prices replace the catalog's placeholders; the item's and the user's spend set the budget state.
         var (catalog, _) = BudgetStore.ApplyPrices(routing.Catalog, Prices, DateOnly.FromDateTime(now.UtcDateTime));
-        var (budget, budgetWarnings) = await BudgetStateReader.ReadAsync(svc.Settings.StateDir, svc.Ledger, CostBudgetPolicyFile.Load(svc.Settings.RepoPath),
+        var (budget, budgetWarnings) = await BudgetStateReader.ReadAsync(svc.Settings.Workspace.StateDir, svc.Ledger, CostBudgetPolicyFile.Load(svc.Settings.Workspace.RepoPath),
             handover.WorkItem is { } wi ? wi.Value : null, now, ct);
         foreach (var w in budgetWarnings) Console.Error.WriteLine("budget: " + w);
         var table = RunRouter.Route(runId, handover, tasks, catalog, routing.Config, stats: stats, budget: budget);
@@ -47,7 +47,7 @@ public sealed class RunRouting(FactoryServices svc)
 
     /// Imported prices (phase 4), read once per process; empty when nothing was imported, so no cost is recorded.
     private IReadOnlyList<PriceRow>? _prices;
-    public IReadOnlyList<PriceRow> Prices => _prices ??= BudgetStore.LoadPrices(svc.Settings.StateDir);
+    public IReadOnlyList<PriceRow> Prices => _prices ??= BudgetStore.LoadPrices(svc.Settings.Workspace.StateDir);
 
     /// The cost of a turn (the model id's catalog model name is what the import prices) at the price in force today; null when the model has no imported price (the row stays cost-less).
     public decimal? CostOf(string? modelId, Microsoft.Extensions.AI.UsageDetails? usage) =>

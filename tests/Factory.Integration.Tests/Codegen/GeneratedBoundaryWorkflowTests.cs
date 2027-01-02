@@ -78,7 +78,7 @@ public sealed class GeneratedBoundaryWorkflowTests
         model.Enqueue(SubmitPlan(plan), Say("submitted"), Say("Approach: add the quotes view"), Call("declare_done", new { summary = "test already on main" }), Say("done"));
         foreach (var t in turns) model.Enqueue(Turn(t));
         var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), codegen: new FakeCodeGenerator(), shapeHandover: b => Shape(b, spec),
-            shapeSettings: s => s with { CodegenTypescript = ["."], CodegenCsharp = csharp ? null : [], CodegenHandWritten = mode });
+            shapeSettings: s => s with { Codegen = s.Codegen with { CodegenTypescript = ["."], CodegenCsharp = csharp ? null : [], CodegenHandWritten = mode } });
         var result = await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), new Approver(), default);
         return (h, model, result);
     }
@@ -97,7 +97,7 @@ public sealed class GeneratedBoundaryWorkflowTests
     {
         var integration = h.Services.Git.IntegrationPath(TeamHarness.RunId);
         var diff = await GitAsync(integration, "diff", "-U0", "main", "--", ".", ":(exclude)generated");
-        var (ops, dtos) = CodegenPhase.BoundaryInputs(h.Services.Settings.RunDir(TeamHarness.RunId), ".");
+        var (ops, dtos) = CodegenPhase.BoundaryInputs(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId), ".");
         Assert.NotEmpty(ops);
         var added = Diff.addedLines(diff).Select(f => Tuple.Create(f.Item1, f.Item2));
         return GeneratedBoundary.findings(ListModule.OfSeq(ops), ListModule.OfSeq(dtos.Select(d => Tuple.Create(d.Source, d.Name))), ListModule.OfSeq(added)).ToList();

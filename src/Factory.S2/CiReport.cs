@@ -38,8 +38,8 @@ public static class CiReport
             await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "ci", LedgerKinds.CiFailed, TaskId: id, Outcome: "failed",
                 Payload: JsonSerializer.Serialize(new { check, log = tail, files, commit })), ct);
         // The run has ended, so nothing else will sync it: the failure reaches designc as an `outcome` now.
-        if (Directory.Exists(svc.Settings.RegistryPath))
-            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.RegistryPath, runId, HandoverRef.From(RunFiles.Handover(svc.Settings, runId)), svc.Settings.TaskLimits, ct);
+        if (Directory.Exists(svc.Settings.Workspace.RegistryPath))
+            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.Workspace.RegistryPath, runId, HandoverRef.From(RunFiles.Handover(svc.Settings, runId)), svc.Settings.Tasks.TaskLimits, ct);
         return null;
     }
 }

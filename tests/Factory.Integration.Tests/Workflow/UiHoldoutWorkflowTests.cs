@@ -116,8 +116,8 @@ public sealed class UiHoldoutWorkflowTests
     private static void PriorFailure(UiWorkflowSetup s, string priorRunId, string payload = "{\"screen\":\"bordereaux\",\"state\":\"ready\"}")
     {
         var svc = s.Harness.Services;
-        Directory.CreateDirectory(svc.Settings.RunDir(priorRunId));
-        File.Copy(s.HandoverJson, svc.Settings.HandoverCopyPath(priorRunId));
+        Directory.CreateDirectory(svc.Settings.Workspace.RunDir(priorRunId));
+        File.Copy(s.HandoverJson, svc.Settings.Workspace.HandoverCopyPath(priorRunId));
         s.Harness.Ledger.AppendAsync(new LedgerEvent(priorRunId, "S2", "integration_verify", LedgerKinds.HoldoutFailed, TaskId: "T-001", Payload: payload)).AsTask().GetAwaiter().GetResult();
     }
 

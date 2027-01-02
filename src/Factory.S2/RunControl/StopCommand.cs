@@ -26,13 +26,13 @@ public static class StopCommand
         var (runId, pause) = Parse(args, opts);
         if (runId is null) { error.WriteLine("usage: factory-s2 stop <run-id> [--pause] [--repo <dir>]"); return 2; }
         var settings = FactorySettings.FromEnvironment(opts.GetValueOrDefault("repo") ?? ".", opts.GetValueOrDefault("registry"), opts.GetValueOrDefault("base"));
-        var runDir = settings.RunDir(runId);
+        var runDir = settings.Workspace.RunDir(runId);
         var rows = new List<LedgerEvent>();
-        using var ledger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+        using var ledger = new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl"));
         await foreach (var e in ledger.ReadAsync(runId, ct)) rows.Add(e);
         if (!rows.Any(r => r.Kind == LedgerKinds.RunStarted))
         {
-            error.WriteLine($"No run with id {runId} in {settings.StateDir} (is --repo the code repo the run used?).");
+            error.WriteLine($"No run with id {runId} in {settings.Workspace.StateDir} (is --repo the code repo the run used?).");
             return 1;
         }
         var last = rows.FindLastIndex(r => r.Kind == LedgerKinds.RunStarted);

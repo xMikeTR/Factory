@@ -75,7 +75,7 @@ public sealed class GeneratedBriefsTests
         var model = new ScriptedChatClient();
         model.Enqueue(SubmitPlan(plan), Say("submitted"));
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3), codegen: codegen ? new FakeCodeGenerator() : null, shapeHandover: Shape,
-            shapeSettings: s => s with { CodegenOn = codegen });
+            shapeSettings: s => s with { Codegen = s.Codegen with { CodegenOn = codegen } });
         try
         {
             await WorkflowHost.RunAsync(S2Workflow.Build(h.Services), new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), new Approver(), default);

@@ -48,7 +48,7 @@ public sealed class PObserveRunTests : IDisposable
         var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), wrapSandboxes: inner => box = new FakePObserve(inner, exits), shapeSettings: settings);
         _harnesses.Add(h);
         // the handover's frozen behaviour/: one spec at the top, one in a nested P project
-        var behaviour = Path.Combine(h.Services.Settings.RegistryPath, "handovers", Id, "behaviour");
+        var behaviour = Path.Combine(h.Services.Settings.Workspace.RegistryPath, "handovers", Id, "behaviour");
         Directory.CreateDirectory(Path.Combine(behaviour, "generated", "audit"));
         File.WriteAllText(Path.Combine(behaviour, "bookings.p"), "event eCommitted: int;\nspec NoLostUpdate observes eCommitted { start state S { } }\n");
         File.WriteAllText(Path.Combine(behaviour, "generated", "audit", "audit.p"), "event eAudited: int;\nspec AuditOrder observes eAudited { start state S { } }\n");
@@ -93,7 +93,7 @@ public sealed class PObserveRunTests : IDisposable
         if (Environment.GetEnvironmentVariable("FACTORY_TEST_DOCKER") != "1") return; // opt-in
         var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), wrapSandboxes: _ => new DockerSandboxFactory(new DockerSandboxOptions(RestoreOnStart: false)));
         _harnesses.Add(h);
-        var behaviour = Directory.CreateDirectory(Path.Combine(h.Services.Settings.RegistryPath, "handovers", Id, "behaviour")).FullName;
+        var behaviour = Directory.CreateDirectory(Path.Combine(h.Services.Settings.Workspace.RegistryPath, "handovers", Id, "behaviour")).FullName;
         File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures/handover/behaviour/bookings-writes.p"), Path.Combine(behaviour, "bookings-writes.p"));
         var logs = Directory.CreateDirectory(Path.Combine(h.Repo, "artifacts", "test-logs")).FullName;
         await File.WriteAllLinesAsync(Path.Combine(logs, "test.log"), log);
@@ -112,7 +112,7 @@ public sealed class PObserveRunTests : IDisposable
     [Fact]
     public async Task FACTORY_POBSERVE_CMD_still_wins_and_runs_once_with_no_spec()
     {
-        var (h, box) = await HarnessAsync([], s => s with { PObserveCommand = "pobserve-check \"somewhere\" NoLostUpdate logs" });
+        var (h, box) = await HarnessAsync([], s => s with { Verify = s.Verify with { PObserveCommand = "pobserve-check \"somewhere\" NoLostUpdate logs" } });
 
         var outcomes = await PObserveRun.RunAsync(h.Services, "run-7", With(h.Handover, "NoLostUpdate", "AuditOrder"), h.Repo, TimeSpan.FromMinutes(1), default);
 
@@ -124,7 +124,7 @@ public sealed class PObserveRunTests : IDisposable
     [Fact]
     public async Task A_handover_without_a_list_runs_nothing_and_the_logs_folder_is_configurable()
     {
-        var (h, box) = await HarnessAsync([], s => s with { PObserveLogs = "build/logs" });
+        var (h, box) = await HarnessAsync([], s => s with { Verify = s.Verify with { PObserveLogs = "build/logs" } });
 
         Assert.Empty(await PObserveRun.RunAsync(h.Services, "run-7", With(h.Handover), h.Repo, TimeSpan.FromMinutes(1), default));
         Assert.Empty(box.Commands);
@@ -138,7 +138,7 @@ public sealed class PObserveRunTests : IDisposable
     public async Task A_handover_whose_behaviour_is_not_frozen_fails_each_spec_instead_of_passing()
     {
         var (h, _) = await HarnessAsync([]);
-        Directory.Delete(Path.Combine(h.Services.Settings.RegistryPath, "handovers", Id), recursive: true);
+        Directory.Delete(Path.Combine(h.Services.Settings.Workspace.RegistryPath, "handovers", Id), recursive: true);
 
         var outcomes = await PObserveRun.RunAsync(h.Services, "run-7", With(h.Handover, "NoLostUpdate"), h.Repo, TimeSpan.FromMinutes(1), default);
 

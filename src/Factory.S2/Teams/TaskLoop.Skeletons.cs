@@ -14,7 +14,7 @@ internal sealed partial class TaskLoop
 
     private SkeletonsFile? Skeletons_()
     {
-        if (!_skeletonsRead) { _skeletons = SkeletonSeed.Load(Svc.Settings.RunDir(RunId)); _skeletonsRead = true; }
+        if (!_skeletonsRead) { _skeletons = SkeletonSeed.Load(Svc.Settings.Workspace.RunDir(RunId)); _skeletonsRead = true; }
         return _skeletons;
     }
 

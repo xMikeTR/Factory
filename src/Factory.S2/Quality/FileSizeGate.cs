@@ -67,7 +67,7 @@ public static class FileSizeGate
 
     /// Existing files at or near the file-size limit, for the plan check (null when the rule does not block).
     public static async Task<IReadOnlyDictionary<string, int>?> NearLimitFilesAsync(FactoryServices svc, string runId, CancellationToken ct) =>
-        svc.Settings.FileSizeRule.Mode == QualityMode.Block
-            ? await NearLimitAsync(svc.RepoGits.Values.Append(svc.Git), runId, svc.Settings.BaseBranch, svc.Settings.FileSizeRule.MaxLines, ct)
+        svc.Settings.Verify.FileSizeRule.Mode == QualityMode.Block
+            ? await NearLimitAsync(svc.RepoGits.Values.Append(svc.Git), runId, svc.Settings.Workspace.BaseBranch, svc.Settings.Verify.FileSizeRule.MaxLines, ct)
             : null;
 }

@@ -29,7 +29,7 @@ public sealed class EventCodegenTests
             shapeHandover: b => b.WithEvents(Events(Element, fieldType ?? "decimal")), shapeSettings: settings);
 
     private static string Out(TeamHarness h, string rel) =>
-        Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.RunDir(TeamHarness.RunId)), "out", ".", rel);
+        Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)), "out", ".", rel);
 
     [Fact]
     public async Task Events_alone_generate_the_record_and_its_round_trip_test_without_running_the_external_generator()
@@ -57,7 +57,7 @@ public sealed class EventCodegenTests
         {
             using var h = await HarnessAsync();
             await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-            var manifest = await File.ReadAllTextAsync(Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile));
+            var manifest = await File.ReadAllTextAsync(Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile));
             return (manifest, await File.ReadAllTextAsync(Out(h, Csharp)), await File.ReadAllTextAsync(Out(h, RoundTrip)));
         }
         Assert.Equal(await RunAsync(), await RunAsync());
@@ -77,7 +77,7 @@ public sealed class EventCodegenTests
     public async Task The_policy_override_changes_the_generated_type()
     {
         var types = MapModule.OfSeq(new[] { Tuple.Create("id", "Guid"), Tuple.Create("money", "string") });
-        using var h = await HarnessAsync(settings: s => s with { CodegenEventTypes = types });
+        using var h = await HarnessAsync(settings: s => s with { Codegen = s.Codegen with { CodegenEventTypes = types } });
         await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
         Assert.Contains("Guid OrderId", await File.ReadAllTextAsync(Out(h, Csharp)));
     }
@@ -101,7 +101,7 @@ public sealed class EventCodegenTests
     {
         using var h = await HarnessAsync();
         await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-        var events = CodegenPhase.BoundaryEvents(h.Services.Settings.RunDir(TeamHarness.RunId), ".");
+        var events = CodegenPhase.BoundaryEvents(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId), ".");
         Assert.Equal([("orders", "OrderPlaced", "cs")], events.ToArray());
         var added = ListModule.OfSeq(new[] { Tuple.Create("src/Own.cs", ListModule.OfSeq(new[] { Tuple.Create(3, "public record OrderPlaced(string Id);") })) });
         var found = GeneratedBoundary.allFindings(FSharpList<GeneratedBoundary.Op>.Empty, FSharpList<Tuple<string, string>>.Empty,
@@ -116,7 +116,7 @@ public sealed class EventCodegenTests
     {
         using var h = await HarnessAsync();
         await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-        var files = CodegenPhase.GeneratedFiles(h.Services.Settings.RunDir(TeamHarness.RunId));
+        var files = CodegenPhase.GeneratedFiles(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
         var task = Plans.Task("T-001", Plans.Auto("x", "true"));
         var brief = Factory.S2.Teams.Briefs.Task(h.Handover, task, [], null, null, null, generated: files).Text;
         Assert.Contains("## Event contracts generated for this design", brief);

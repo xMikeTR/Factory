@@ -17,7 +17,7 @@ public static class PObserveRun
         string stage = "integration_verify")
     {
         var s = svc.Settings;
-        if (s.PObserveCommand is { } command)
+        if (s.Verify.PObserveCommand is { } command)
             return [await svc.Verify.RunCommandAsync(runId, "PObserve", command, workDir, timeout, ct, stage: stage)];
         if (handover.PObserve.IsEmpty) return [];
 
@@ -26,13 +26,13 @@ public static class PObserveRun
         try
         {
             // A missing frozen behaviour/ leaves no scratch: pobserve-check then fails to find specs, which reads as "error", never a pass.
-            var prepared = PModel.Prepare(Path.Combine(s.RegistryRead, "handovers", handover.Id), scratch);
+            var prepared = PModel.Prepare(Path.Combine(s.Workspace.RegistryRead, "handovers", handover.Id), scratch);
             var projects = prepared is null ? [] : PModel.Projects(prepared);
             foreach (var spec in handover.PObserve.OrderBy(p => p.Spec, StringComparer.Ordinal))
             {
                 var dir = prepared is null ? SpecsDir : FolderOf(prepared, projects, spec.Spec) is { Length: > 0 } f ? $"{SpecsDir}/{f}" : SpecsDir;
-                outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"PObserve {spec.Spec}", $"pobserve-check \"{dir}\" {spec.Spec} \"{s.PObserveLogs}\"",
-                    workDir, timeout, ct, stage: stage, spec: spec.Spec, logs: s.PObserveLogs));
+                outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"PObserve {spec.Spec}", $"pobserve-check \"{dir}\" {spec.Spec} \"{s.Verify.PObserveLogs}\"",
+                    workDir, timeout, ct, stage: stage, spec: spec.Spec, logs: s.Verify.PObserveLogs));
             }
         }
         finally

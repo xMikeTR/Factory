@@ -20,9 +20,9 @@ public static class AnsweredQuestions
         await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
             if (e.Kind == LedgerKinds.NeedsDecision) rows.Add(e);
         if (rows.Count == 0) return "";
-        var registry = string.IsNullOrEmpty(svc.Settings.RegistryPath)
+        var registry = string.IsNullOrEmpty(svc.Settings.Workspace.RegistryPath)
             ? new Dictionary<string, NeedsDecisionResolution>()
-            : (await new RegistryNeedsDecisions(svc.Settings.RegistryPath).ResolutionsAsync(ct)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            : (await new RegistryNeedsDecisions(svc.Settings.Workspace.RegistryPath).ResolutionsAsync(ct)).ToDictionary(kv => kv.Key, kv => kv.Value);
         return Section(rows, registry) is { } section ? "\n" + section : "";
     }
 

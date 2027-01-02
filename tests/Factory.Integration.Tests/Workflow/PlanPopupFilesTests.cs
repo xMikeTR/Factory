@@ -91,7 +91,7 @@ public sealed class PlanPopupFilesTests
             Assert.Equal(0, (await Factory.Harness.ProcessRunner.RunAsync("git", args, other, TimeSpan.FromSeconds(30))).ExitCode);
         // The primary repo lacks the popup file; the Ui repo has it built, so nothing is left to build and the file is not asked for twice.
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), UiHandoverDir.Create(),
-            shapeSettings: st => st with { Repos = new Dictionary<string, string> { ["Ui"] = other } });
+            shapeSettings: st => st with { Workspace = st.Workspace with { Repos = new Dictionary<string, string> { ["Ui"] = other } } });
         using var _ = s.Harness;
         Assert.Empty(await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, null), TeamHarness.RunId, default));
         var moved = await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, "src/old/RenewDialog.tsx"), TeamHarness.RunId, default);

@@ -219,14 +219,14 @@ public class FileSizeGateTests
     {
         var (h, _) = await Team();
         using var _ = h;
-        var repo = h.Services.Settings.RepoPath;
+        var repo = h.Services.Settings.Workspace.RepoPath;
         Directory.CreateDirectory(Path.Combine(repo, Dir));
         File.WriteAllText(Path.Combine(repo, Dir + "Near.cs"), Lines(9));
         File.WriteAllText(Path.Combine(repo, Dir + "Small.cs"), Lines(3));
         await h.GitIn(repo, "add", "-A");
         await h.GitIn(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files");
 
-        var near = await FileSizeGate.NearLimitAsync([h.Services.Git], TeamHarness.RunId, h.Services.Settings.BaseBranch, 10, CancellationToken.None);
+        var near = await FileSizeGate.NearLimitAsync([h.Services.Git], TeamHarness.RunId, h.Services.Settings.Workspace.BaseBranch, 10, CancellationToken.None);
 
         Assert.Equal(9, near[Dir + "Near.cs"]);
         Assert.False(near.ContainsKey(Dir + "Small.cs"));

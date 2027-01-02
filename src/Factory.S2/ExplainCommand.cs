@@ -27,13 +27,13 @@ public static class ExplainCommand
     public static async Task<int> RunAsync(string[] args, IReadOnlyDictionary<string, string> opts, TextWriter output, TextWriter error, CancellationToken ct)
     {
         var settings = FactorySettings.FromEnvironment(opts.GetValueOrDefault("repo") ?? ".", opts.GetValueOrDefault("registry"), opts.GetValueOrDefault("base"));
-        var ledgerPath = Path.Combine(settings.StateDir, "ledger.jsonl");
+        var ledgerPath = Path.Combine(settings.Workspace.StateDir, "ledger.jsonl");
         var given = RunIdOf(args) ?? opts.GetValueOrDefault("run-id");
         var latest = given is null;
-        var runId = given ?? LatestRun(settings.StateDir);
+        var runId = given ?? LatestRun(settings.Workspace.StateDir);
         if (runId is null)
         {
-            error.WriteLine($"no runs in {Path.Combine(settings.StateDir, "ledger.runs")}: nothing to explain (is --repo the code repo the run used?)");
+            error.WriteLine($"no runs in {Path.Combine(settings.Workspace.StateDir, "ledger.runs")}: nothing to explain (is --repo the code repo the run used?)");
             return 1;
         }
         var rows = new List<LedgerEvent>();
@@ -41,7 +41,7 @@ public static class ExplainCommand
         await foreach (var e in ledger.ReadAsync(runId, ct)) rows.Add(e);
         if (rows.Count == 0)
         {
-            error.WriteLine($"no ledger rows for run {runId} in {Path.Combine(settings.StateDir, "ledger.runs")}");
+            error.WriteLine($"no ledger rows for run {runId} in {Path.Combine(settings.Workspace.StateDir, "ledger.runs")}");
             return 1;
         }
 
@@ -52,11 +52,11 @@ public static class ExplainCommand
             output.WriteLine(RunExplainer.ToJson(explanation));
             return 0;
         }
-        var raw = new RawPaths(ledger.RunFile(runId), settings.RunDir(runId), Path.Combine(settings.StateDir, "worktrees", runId));
+        var raw = new RawPaths(ledger.RunFile(runId), settings.Workspace.RunDir(runId), Path.Combine(settings.Workspace.StateDir, "worktrees", runId));
         if (opts.ContainsKey("save"))
         {
-            Directory.CreateDirectory(settings.RunDir(runId));
-            var file = Path.Combine(settings.RunDir(runId), "explain.md");
+            Directory.CreateDirectory(settings.Workspace.RunDir(runId));
+            var file = Path.Combine(settings.Workspace.RunDir(runId), "explain.md");
             await File.WriteAllTextAsync(file, Render(explanation, raw, latest, markdown: true, notes), ct);
             output.WriteLine(file);
             return 0;

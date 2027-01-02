@@ -21,7 +21,7 @@ public sealed class UiAcceptanceHoldout(FactoryServices svc, string? designcDir)
     private static string Fixed(string why) => "could_not_run: " + why;
 
     private Task<(Generated? Spec, string? Why)> GenerateAsync(UiHoldoutCase c, CancellationToken ct) =>
-        GenerateSpecAsync(designcDir!, svc.Settings.RegistryRead, c, ct);
+        GenerateSpecAsync(designcDir!, svc.Settings.Workspace.RegistryRead, c, ct);
 
     /// Runs designc's `holdout-spec --json` for one case and parses its output.
     public static async Task<(Generated? Spec, string? Why)> GenerateSpecAsync(string designcDir, string registryPath, UiHoldoutCase c, CancellationToken ct)
@@ -103,7 +103,7 @@ public sealed class UiAcceptanceHoldout(FactoryServices svc, string? designcDir)
                 await File.WriteAllTextAsync(file, p.Text, ct);
             }
             var paths = planned.Select(p => p.Path).ToList();
-            var command = svc.Settings.AcceptanceCommand + " " + string.Join(" ", paths.Select(p => "'" + p + "'"));
+            var command = svc.Settings.Verify.AcceptanceCommand + " " + string.Join(" ", paths.Select(p => "'" + p + "'"));
             var (outcome, found, skipped) = await svc.Verify.AcceptanceAsync(runId, command, scratch.Path, paths, ct, stage: "holdout_acceptance", logTail: false);
             result = outcome;
             failures = found.ToList();

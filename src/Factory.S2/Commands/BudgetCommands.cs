@@ -14,8 +14,8 @@ public static class BudgetCommands
         var settings = FactorySettings.FromEnvironment(
             Required(i.Opts, "repo"), i.Opts.GetValueOrDefault("registry"), i.Opts.GetValueOrDefault("base"));
         var policy = Factory.Harness.Policy.BudgetPolicyFile.Load(Path.GetFullPath(Required(i.Opts, "repo")));
-        using var spendLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
-        var spend = await Factory.Harness.Registry.ItemBudgetReport.SpendAsync(settings.StateDir, spendLedger, i.Ct);
+        using var spendLedger = new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl"));
+        var spend = await Factory.Harness.Registry.ItemBudgetReport.SpendAsync(settings.Workspace.StateDir, spendLedger, i.Ct);
         var readings = Factory.Harness.Registry.ItemBudgetReport.Readings(policy, spend);
         await i.Out.WriteAsync(readings.Count == 0 ? "no item has a budget limit (set budget: in .factory/policy.yaml)\n"
             : Factory.Harness.Registry.ItemBudgetReport.Render(readings));
@@ -29,12 +29,12 @@ public static class BudgetCommands
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), null, null);
         if (!i.Opts.ContainsKey("prices") && !i.Opts.ContainsKey("spend")) throw new FactoryRejectedException("nothing to import", ["pass --prices <file> and/or --spend <file>"]);
-        var result = await Factory.Harness.Spending.BudgetStore.ImportAsync(settings.StateDir,
+        var result = await Factory.Harness.Spending.BudgetStore.ImportAsync(settings.Workspace.StateDir,
             i.Opts.TryGetValue("prices", out var pf) ? await File.ReadAllTextAsync(pf, i.Ct) : null,
             i.Opts.TryGetValue("spend", out var sf) ? await File.ReadAllTextAsync(sf, i.Ct) : null,
             DateTimeOffset.UtcNow, i.Ct);
         if (result.Errors.Count > 0) throw new FactoryRejectedException("the budget import is invalid; nothing was imported", [.. result.Errors]);
-        await i.Out.WriteLineAsync($"imported {result.PricesAdded} new price row(s), {result.SpendRows} spend row(s) into {Path.Combine(settings.StateDir, "budget")}");
+        await i.Out.WriteLineAsync($"imported {result.PricesAdded} new price row(s), {result.SpendRows} spend row(s) into {Path.Combine(settings.Workspace.StateDir, "budget")}");
         return 0;
     }
 
@@ -49,9 +49,9 @@ public static class BudgetCommands
         var routing = Factory.Harness.Policy.RoutingPolicyFile.Load(Path.GetFullPath(Required(i.Opts, "repo")));
         var known = catalog.Models.Select(m => m.Id).ToHashSet();
         var stats = await Factory.Harness.Routing.LearningReader.StatsAsync(
-            settings.StateDir, known.Contains, routing.Learning, DateTimeOffset.UtcNow, i.Ct, settings.RegistryPath);
+            settings.Workspace.StateDir, known.Contains, routing.Learning, DateTimeOffset.UtcNow, i.Ct, settings.Workspace.RegistryPath);
         var (priced, unmatched) = Factory.Harness.Spending.BudgetStore.ApplyPrices(
-            catalog.Models, Factory.Harness.Spending.BudgetStore.LoadPrices(settings.StateDir), DateOnly.FromDateTime(DateTime.UtcNow));
+            catalog.Models, Factory.Harness.Spending.BudgetStore.LoadPrices(settings.Workspace.StateDir), DateOnly.FromDateTime(DateTime.UtcNow));
         var rows = Factory.Harness.Routing.RouterStatsReport.Rows(stats, priced, i.Opts.GetValueOrDefault("role"));
         await i.Out.WriteAsync(Factory.Harness.Routing.RouterStatsReport.Render(rows, i.Opts.ContainsKey("json")));
         if (unmatched.Count > 0)

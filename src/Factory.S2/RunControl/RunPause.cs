@@ -8,7 +8,7 @@ namespace Factory.S2;
 /// "paused by you". The same run id resumes it like any parked run (stored plan kept, ledger replayed).
 internal static class RunPause
 {
-    public static bool Requested(FactoryServices svc, string runId) => StopRequest.PauseRequested(svc.Settings.RunDir(runId));
+    public static bool Requested(FactoryServices svc, string runId) => StopRequest.PauseRequested(svc.Settings.Workspace.RunDir(runId));
 
     /// How the park reads, and what `explain` quotes: the command that resumes.
     public static string Message(string resumeLine, string runId) =>

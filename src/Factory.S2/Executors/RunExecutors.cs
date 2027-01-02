@@ -143,7 +143,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
     private async Task<DecisionAnswer[]?> AnswerBlockedAsync(string runId, BlockedTask[] blocked, IWorkflowContext context, CancellationToken ct)
     {
         var ids = await NeedsDecisionIdsAsync(runId, blocked, ct);
-        var resolutions = await new RegistryNeedsDecisions(svc.Settings.RegistryPath).ResolutionsAsync(ct);
+        var resolutions = await new RegistryNeedsDecisions(svc.Settings.Workspace.RegistryPath).ResolutionsAsync(ct);
         // A resolution naming an option the agent never offered answers nothing: the ND stays open.
         var answered = blocked.Select(b => (b, Answer: resolutions.TryGetValue(ids[b.TaskId], out var r)
             ? Core.AnswerDecision(ToNeedsDecision(b), r.Option!, r.Note!) : (FSharpResult<string, string>?)null)).ToList();
@@ -182,7 +182,7 @@ internal sealed class WaveExecutor(FactoryServices svc) : Executor("Waves")
             else raised.Add((e.TaskId ?? "", p.Question ?? "", p.Id));
         }
 
-        var registry = new RegistryNeedsDecisions(svc.Settings.RegistryPath);
+        var registry = new RegistryNeedsDecisions(svc.Settings.Workspace.RegistryPath);
         var ids = new Dictionary<string, string>();
         foreach (var b in blocked)
         {
@@ -290,7 +290,7 @@ internal sealed class IntegrationVerifyExecutor(FactoryServices svc) : Executor(
             return;
         }
         // UI mutants are a report, never a gate: they run once everything else has passed, only when mutation is on.
-        if (failed.Count == 0 && svc.Settings.QualityPolicy?.Mutation is { Mode: not QualityMode.Off })
+        if (failed.Count == 0 && svc.Settings.Verify.QualityPolicy?.Mutation is { Mode: not QualityMode.Off })
             await _check.UiMutantsAsync(msg.RunId, timeout, cancellationToken);
         object next = failed.Count > 0
             ? IntegrationVerdict(msg.RunId, failed)
@@ -339,8 +339,8 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var s = svc.Settings;
         await svc.StageAsync(msg.RunId, "merge", "opening the pull request and applying the merge policy", ct: cancellationToken);
         // Registry main moved past the approved design (someone else's design merged): no code PR until the design is brought up to date.
-        if (RegistryApproval.Recorded(s.RunDir(msg.RunId)) is { } approved
-            && await RegistryApproval.DriftAsync(s.RegistryPath, approved.Commit, cancellationToken) is { Count: > 0 } drift)
+        if (RegistryApproval.Recorded(s.Workspace.RunDir(msg.RunId)) is { } approved
+            && await RegistryApproval.DriftAsync(s.Workspace.RegistryPath, approved.Commit, cancellationToken) is { Count: > 0 } drift)
         {
             var text = Checkpoint.DriftMessage(msg.RunId, approved.Change, drift);
             await Checkpoint.LogAsync(svc, msg.RunId, "drift", approved.Change, text, commits: drift, ct: cancellationToken);
@@ -352,7 +352,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var teams = dispatch.Waves.SelectMany(w => w.Teams).ToList();
         var (lines, files) = await DiffStatsAsync(msg.RunId, cancellationToken);
 
-        var policy = s.MergePolicy ?? Core.DefaultMergePolicy;
+        var policy = s.Merge.MergePolicy ?? Core.DefaultMergePolicy;
         var verdict = Core.DecideMerge(policy, new MergeInput(Core.ToList(teams), handover, lines, Core.ToList(files)));
         // Manual checks a person recorded with `factory-s2 verify` (done or deferred) clear their blocks in any mode.
         var manual = Core.ToList(await ManualChecks.ReadAsync(svc.Ledger, msg.RunId, cancellationToken));
@@ -368,7 +368,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         string url;
         if (order is not null)
         {
-            prs = await SplitMerge.OpenAsync(order, msg.RunId, s.BaseBranch, svc.PullRequestsFor,
+            prs = await SplitMerge.OpenAsync(order, msg.RunId, s.Workspace.BaseBranch, svc.PullRequestsFor,
                 repo => $"{UnitReport.Title(handover, teams.Sum(t => t.Tasks.Length))} ({repo})",
                 _ => body, cancellationToken,
                 push: repo => svc.PullRequestsFor(repo) is GhCliPullRequests or AzCliPullRequests ? svc.RepoGits[repo].PushAsync(branch, cancellationToken) : Task.CompletedTask);
@@ -377,7 +377,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         else
         {
             if (svc.PullRequests is GhCliPullRequests or AzCliPullRequests) await svc.Git.PushAsync(branch, cancellationToken);
-            url = await svc.PullRequests.EnsurePullRequestAsync(branch, s.BaseBranch,
+            url = await svc.PullRequests.EnsurePullRequestAsync(branch, s.Workspace.BaseBranch,
                 UnitReport.Title(handover, teams.Sum(t => t.Tasks.Length)), body, cancellationToken);
         }
 
@@ -405,12 +405,12 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
     /// Lines and files changed against the base, summed over every repo of a split run.
     private async Task<(int Lines, List<string> Files)> DiffStatsAsync(string runId, CancellationToken ct)
     {
-        if (!svc.IsSplit) return await WithoutSeededFilesAsync(runId, svc.Git, await svc.Git.DiffStatsAsync(runId, svc.Settings.BaseBranch, ct), ct, repo: ".");
+        if (!svc.IsSplit) return await WithoutSeededFilesAsync(runId, svc.Git, await svc.Git.DiffStatsAsync(runId, svc.Settings.Workspace.BaseBranch, ct), ct, repo: ".");
         var lines = 0;
         var files = new List<string>();
         foreach (var repo in SplitMerge.Order(svc.RepoGits.Keys))
         {
-            var (l, f) = await WithoutSeededFilesAsync(runId, svc.RepoGits[repo], await svc.RepoGits[repo].DiffStatsAsync(runId, svc.Settings.BaseBranch, ct), ct, isUiRepo: repo == "Ui", repo: repo);
+            var (l, f) = await WithoutSeededFilesAsync(runId, svc.RepoGits[repo], await svc.RepoGits[repo].DiffStatsAsync(runId, svc.Settings.Workspace.BaseBranch, ct), ct, isUiRepo: repo == "Ui", repo: repo);
             lines += l;
             files.AddRange(f);
         }
@@ -425,8 +425,8 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
     {
         if (diff.Files.Count == 0) return diff;
         var integration = git.IntegrationPath(runId);
-        var seeded = isUiRepo ? await UiContractSeed.UnchangedSeededAsync(integration, svc.Settings.RunDir(runId), ct) : [];
-        seeded.UnionWith(CodegenPhase.UnchangedSeeded(integration, svc.Settings.RunDir(runId), repo));
+        var seeded = isUiRepo ? await UiContractSeed.UnchangedSeededAsync(integration, svc.Settings.Workspace.RunDir(runId), ct) : [];
+        seeded.UnionWith(CodegenPhase.UnchangedSeeded(integration, svc.Settings.Workspace.RunDir(runId), repo));
         if (isUiRepo) seeded.UnionWith(AcceptanceSeed.UnchangedSeeded(integration, RunFiles.Handover(svc.Settings, runId)));
         return (diff.Lines, diff.Files.Where(f => !seeded.Contains(f)).ToList());
     }
@@ -442,7 +442,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             case { IsOpenForReview: true }:
                 // The factory never merges in review mode: the run ends at the PR and a person merges it.
                 await Final(context, new RunFinished(runId, "ready_for_review",
-                    svc.PullRequests is DryRunPullRequests ? $"merge {branch} into {s.BaseBranch} yourself ({url})" : url), cancellationToken: cancellationToken);
+                    svc.PullRequests is DryRunPullRequests ? $"merge {branch} into {s.Workspace.BaseBranch} yourself ({url})" : url), cancellationToken: cancellationToken);
                 break;
             case MergeAction.Blocked when verdict.Blocks.All(b => b.IsManualVerifyPending):
                 // Nothing failed: the run waits on a person doing a check, so it parks and says how to record it.
@@ -498,7 +498,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
                         $"merge_refused {url}: the host would not merge commit {head} (the PR head probably moved after approval, or a required check is pending). Nothing was merged. Look at the PR and re-run with --run-id. {e.Message}"), cancellationToken: cancellationToken);
                     break;
                 }
-                if (RegistryApproval.Recorded(s.RunDir(runId)) is { } registry)
+                if (RegistryApproval.Recorded(s.Workspace.RunDir(runId)) is { } registry)
                 {
                     // A change run: the code is merged, now the registry PR at the approved commit. One `merged` row carries both.
                     var code = new CodeMerge(url, head, by, singleOperator, registry.Commit);
@@ -517,9 +517,9 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             case { IsMergeNow: true } when svc.PullRequests is DryRunPullRequests:
                 // No PR host can merge: a person merges the branch and says so, so the run never claims a merge that did not happen.
                 await context.SendMessageAsync(new MergeApprovalRequest(runId, url, verdict.Tier.ToString(),
-                    [$"no pull request host: merge {branch} into {s.BaseBranch} yourself", .. verdict.Reasons]), cancellationToken: cancellationToken);
+                    [$"no pull request host: merge {branch} into {s.Workspace.BaseBranch} yourself", .. verdict.Reasons]), cancellationToken: cancellationToken);
                 break;
-            case { IsMergeNow: true } when RegistryApproval.Recorded(s.RunDir(runId)) is not null:
+            case { IsMergeNow: true } when RegistryApproval.Recorded(s.Workspace.RunDir(runId)) is not null:
                 // Host auto-merge completes the code PR later, unpinned and without the registry PR: a change run ships both together or neither.
                 await Final(context, new RunFinished(runId, "parked",
                     $"auto_merge_refused {url}: a change run completes its code PR and its registry PR together, each pinned to the commit that was approved, and host auto-merge cannot do that. " +
@@ -550,7 +550,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var checks = pending.OfType<MergeBlock.ManualVerifyPending>().Select(b => b.check).ToList();
         var lines = checks.Select(c => $"{WaitAdvice.ManualPrefix}{c} ({instructions.GetValueOrDefault(c, "no instructions")})");
         return string.Join("\n", lines) +
-            $"\nRecord it with: {WaitAdvice.RecordCheckCommand(svc.Settings.RepoPath, runId, checks[0])}, then run again with --run-id {runId}";
+            $"\nRecord it with: {WaitAdvice.RecordCheckCommand(svc.Settings.Workspace.RepoPath, runId, checks[0])}, then run again with --run-id {runId}";
     }
 
     private async ValueTask HandleApprovalAsync(MergeApprovalResponse msg, IWorkflowContext context, CancellationToken cancellationToken = default)
@@ -580,9 +580,9 @@ internal sealed class FinalizeExecutor(FactoryServices svc) : Executor("Finalize
     {
         RunGuard.Complete(msg.RunId); // a stop during Finalize cannot replace the result
         await svc.LogAsync(msg.RunId, "finalize", LedgerKinds.Run, outcome: msg.Status, payload: JsonSerializer.Serialize(msg), ct: cancellationToken);
-        if (Directory.Exists(svc.Settings.RegistryPath))
+        if (Directory.Exists(svc.Settings.Workspace.RegistryPath))
         {
-            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.RegistryPath, msg.RunId, HandoverRef.From(RunFiles.Handover(svc.Settings, msg.RunId)), svc.Settings.TaskLimits, cancellationToken);
+            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.Workspace.RegistryPath, msg.RunId, HandoverRef.From(RunFiles.Handover(svc.Settings, msg.RunId)), svc.Settings.Tasks.TaskLimits, cancellationToken);
         }
         await context.YieldOutputAsync(msg, cancellationToken);
     }

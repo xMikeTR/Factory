@@ -40,7 +40,7 @@ public sealed class TeamRunner(FactoryServices svc, Handover handover, string ru
         var worktree = await svc.Git.EnsureTeamAsync(runId, teamId, ct);
         IReadOnlyList<TestResult>? baseline;
         await using (await svc.Git.LeaveAsFoundAsync(worktree, ct))
-            baseline = SuiteDiscovery.Plan(svc.Settings.IntegrationTestCommand, worktree) is SuitePlan.Command suite
+            baseline = SuiteDiscovery.Plan(svc.Settings.Verify.IntegrationTestCommand, worktree) is SuitePlan.Command suite
                 ? await svc.Verify.BaselineAsync(runId, teamId, suite.Item, worktree, ct) : null;
 
         foreach (var task in team.Tasks.Except(carried))
@@ -69,7 +69,7 @@ internal sealed partial class TaskLoop(
 {
     private readonly string _teamId = team.Id.Value; private Team OwnTeam => team;
     private readonly string _taskId = task.Id.Value;
-    private readonly Limits _limits = svc.Settings.TaskLimits;
+    private readonly Limits _limits = svc.Settings.Tasks.TaskLimits;
     // What the other part of this class (TaskLoop.Quality.cs) reads: a primary constructor's parameters are not visible outside this part.
     private FactoryServices Svc => svc;
     private string RunId => runId;
@@ -224,7 +224,7 @@ internal sealed partial class TaskLoop(
         List<VerifyOutcome> green;
         await using (await svc.Git.LeaveAsFoundAsync(worktree, ct))
         {
-            green = await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, conventionCommand: svc.Settings.Verify?.Command);
+            green = await svc.Verify.RunTaskAsync(runId, _teamId, task, attempt, worktree, ct, conventionCommand: svc.Settings.Verify.Convention?.Command);
             // P2P on the tests this task names (and the ones its change affects): exit codes, so it runs without a JUnit-writing suite too.
             if (green.Count > 0 && green.All(o => o.ExitCode == 0)
                 && await svc.Verify.P2pAsync(runId, _teamId, task, attempt, TestPlan.ofHandover(handover, task)?.Value, svc.Git, worktree, ct, UiPageTests.Excludes(handover, task)) is { } named)
@@ -232,7 +232,7 @@ internal sealed partial class TaskLoop(
             // A task whose tests the handover names is checked on those (P2P above); the whole suite waits for the full check.
             var ownTests = TestPlan.ofHandover(handover, task)?.Value is { } own && !TestPlan.isEmpty(own);
             if (green.Count > 0 && green.All(o => o.ExitCode == 0) && baseline is not null && !ownTests
-                && SuiteDiscovery.Plan(svc.Settings.IntegrationTestCommand, worktree) is SuitePlan.Command suite
+                && SuiteDiscovery.Plan(svc.Settings.Verify.IntegrationTestCommand, worktree) is SuitePlan.Command suite
                 && await svc.Verify.RegressionAsync(runId, _teamId, task, baseline, suite.Item, worktree, ct) is { } regressed)
                 green.Add(regressed); // P2P: a test that passed before fails now, so this is not green
         }
@@ -531,7 +531,7 @@ internal sealed partial class TaskLoop(
         await using var check = OpenCheck(worktree, budget, ct);
         var workspace = Workspace(signals, sandbox, writable);
         var agent = svc.Agents.Create(new AgentScope(runId, role, _teamId, _taskId), tier,
-            Briefs.Prompt(prompt), role == Roles.Implementer ? workspace.ImplementerTools(svc.Settings.PlaywrightCli) : role == Roles.TestAuthor ? workspace.TestAuthorTools() : workspace.ExecutorTools(), budget);
+            Briefs.Prompt(prompt), role == Roles.Implementer ? workspace.ImplementerTools(svc.Settings.Tasks.PlaywrightCli) : role == Roles.TestAuthor ? workspace.TestAuthorTools() : workspace.ExecutorTools(), budget);
         await RefreshNearLimitAsync(writable, ct);
         var brief = Brief(writable, await ContextPackAsync(ct));
         _handoff = null; // the brief above carried it
@@ -544,7 +544,7 @@ internal sealed partial class TaskLoop(
         // At a cap the turn counts as done (verify or the red run judges the worktree) unless nothing was written; the row says which cap (calls, refusals, repeated checks, free calls).
         if (budget.Exhausted || budget.RefusalsExhausted || budget.RepeatsExhausted || budget.ExemptExhausted) signals.Capped = true;
         await LogTurnAsync("act", role, tier, response.Usage,
-            new { role, tool_calls = budget.Calls, handoff = budget.IdleHandoff ? "idle" : null, browser = svc.Settings.BrowserVariant, files = signals.FilesWritten, done = signals.DoneSummary, capped = budget.Exhausted, refusal_capped = budget.RefusalsExhausted, repeat_capped = budget.RepeatsExhausted, exempt_capped = budget.ExemptExhausted, exempt_calls = budget.ExemptCalls, refused_calls = budget.Refusals, needs_decision = signals.NeedsDecision?.Question, returned_to_test_author = signals.ReturnedToTestAuthor }, ct);
+            new { role, tool_calls = budget.Calls, handoff = budget.IdleHandoff ? "idle" : null, browser = svc.Settings.Tasks.BrowserVariant, files = signals.FilesWritten, done = signals.DoneSummary, capped = budget.Exhausted, refusal_capped = budget.RefusalsExhausted, repeat_capped = budget.RepeatsExhausted, exempt_capped = budget.ExemptExhausted, exempt_calls = budget.ExemptCalls, refused_calls = budget.Refusals, needs_decision = signals.NeedsDecision?.Question, returned_to_test_author = signals.ReturnedToTestAuthor }, ct);
     }
 
     /// The TestAuthor declared done: run its tests without the implementation. They must fail;
@@ -589,7 +589,7 @@ internal sealed partial class TaskLoop(
 
     /// The whole plan's tasks; a run with no stored plan (a bare team) has only its own team's.
     private List<PlannedTask> PlanTasks() => _planTasks ??=
-        File.Exists(svc.Settings.PlanPath(runId)) ? RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks.ToList() : team.Tasks.ToList();
+        File.Exists(svc.Settings.Workspace.PlanPath(runId)) ? RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks.ToList() : team.Tasks.ToList();
     private List<PlannedTask>? _planTasks;
 
     private static readonly FSharpList<DecisionOption> UiOptions = Core.ToList(new[]
@@ -651,9 +651,9 @@ internal sealed partial class TaskLoop(
     private async Task<List<UiViolation>> UiViolationsAsync(CancellationToken ct)
     {
         // Bound screens (a handover with a `ui` section) switch the guard on even when the policy has no ui section.
-        var ui = svc.Settings.QualityPolicy?.Ui ?? (handover.Ui.IsEmpty ? null : new UiPolicy([], []));
+        var ui = svc.Settings.Verify.QualityPolicy?.Ui ?? (handover.Ui.IsEmpty ? null : new UiPolicy([], []));
         if (ui is null) return [];
-        var contract = (svc.Settings.UiContract ?? []).Concat(OwnedPlacements()).ToList();
+        var contract = (svc.Settings.Ui.UiContract ?? []).Concat(OwnedPlacements()).ToList();
         var (violations, baseline) = await UiGate.CheckWithBaselineAsync(svc.Git, worktree, runId, ui, contract, await UiAcceptedAsync(ct), ct);
         _uiBaseline = baseline;
         return violations.ToList();
@@ -687,7 +687,7 @@ internal sealed partial class TaskLoop(
     /// call endpoints raw). Mode is `codegen.handWritten`. Report logs and lets the task through; block fails verify and names the generated code to use.
     private async Task<VerifyOutcome?> BoundaryOutcomeAsync(int attempt, CancellationToken ct)
     {
-        var mode = svc.Settings.CodegenHandWritten;
+        var mode = svc.Settings.Codegen.CodegenHandWritten;
         if (mode == QualityMode.Off) return null;
         var started = DateTime.UtcNow;
         if (await BoundaryFindingsAsync(ct) is not { } found) return null;
@@ -712,7 +712,7 @@ internal sealed partial class TaskLoop(
     /// The findings in this task's added lines, or null when the manifest lists no generated files for the task's repo.
     private async Task<List<GeneratedBoundary.Finding>?> BoundaryFindingsAsync(CancellationToken ct)
     {
-        var (ops, dtos) = CodegenPhase.BoundaryInputs(svc.Settings.RunDir(runId), Repo ?? "."); var events = CodegenPhase.BoundaryEvents(svc.Settings.RunDir(runId), Repo ?? ".");
+        var (ops, dtos) = CodegenPhase.BoundaryInputs(svc.Settings.Workspace.RunDir(runId), Repo ?? "."); var events = CodegenPhase.BoundaryEvents(svc.Settings.Workspace.RunDir(runId), Repo ?? ".");
         if (ops.Count == 0 && dtos.Count == 0 && events.Count == 0) return null;
         var added = Diff.addedLines(await svc.Git.TaskDiffAsync(worktree, runId, ct))
             .Where(f => task.Writes.Any(w => Core.Matches(w, f.Item1)))
@@ -724,7 +724,7 @@ internal sealed partial class TaskLoop(
     /// will change. Null when mutation is off or there is nothing to mutate; a tool that timed out kills nothing.
     private async Task<int?> KilledMutantsAsync(CancellationToken ct)
     {
-        if (svc.Mutation is not { } runner || svc.Settings.QualityPolicy?.Mutation is not { Mode: not QualityMode.Off }) return null;
+        if (svc.Mutation is not { } runner || svc.Settings.Verify.QualityPolicy?.Mutation is not { Mode: not QualityMode.Off }) return null;
         var files = (await svc.Git.RepoFilesAsync(worktree, ct))
             .Where(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && task.Writes.Any(w => Core.Matches(w, p))).ToList();
         if (files.Count == 0) return null;
@@ -781,7 +781,7 @@ internal sealed partial class TaskLoop(
     /// survivors as a brief for the TestAuthor. A tool that timed out returns exit 124 (never evidence).
     private async Task<VerifyOutcome?> MutationOutcomeAsync(int attempt, CancellationToken ct)
     {
-        if (svc.Mutation is not { } runner || svc.Settings.QualityPolicy?.Mutation is not { Mode: not QualityMode.Off } policy) return null;
+        if (svc.Mutation is not { } runner || svc.Settings.Verify.QualityPolicy?.Mutation is not { Mode: not QualityMode.Off } policy) return null;
         var ranges = await QualityGate.ChangedRangesAsync(svc.Git, worktree, runId, ct);
         if (ranges.Count == 0) return null;
         var started = DateTime.UtcNow;
@@ -895,8 +895,8 @@ internal sealed partial class TaskLoop(
             : $"These changes were outside your writes and were reverted: {_reverted}\n\n{_lastFailures}".TrimEnd();
         if (_repair is not null) failures = $"{_repair}\n\n{failures}".TrimEnd();
         if (_handoff is not null) failures = $"{_handoff}\n\n{failures}".TrimEnd();
-        return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId)),
-            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks(), FileLimit, _nearLimit, _legacyDebt, SkeletonSection()) with { Images = _repairImages };
+        return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.Workspace.RunDir(runId)),
+            HandoverInput.RunMapsFolder(svc.Settings.Workspace.RunDir(runId)), PlanTasks(), FileLimit, _nearLimit, _legacyDebt, SkeletonSection()) with { Images = _repairImages };
     }
 
     private bool InScope(string path, IEnumerable<PathPattern> writable) =>
@@ -947,9 +947,9 @@ internal sealed partial class TaskLoop(
         Workspace(signals, sandbox, writableAreas.ToList());
 
     private ScopedWorkspace Workspace(TurnSignals signals, Factory.Harness.Sandbox.ICommandSandbox? sandbox, IReadOnlyList<PathPattern> writable) =>
-        new(worktree, writable.ToList(), handover.ProtectedPaths.ToList(), svc.Settings.CommandAllowList, signals, sandbox,
-            svc.Settings.QualityPolicy is { Mode: not QualityMode.Off } or { Ui: not null } || svc.Settings.FileSizeRule.Mode != QualityMode.Off ? ct => FastFindingsAsync(writable, ct) : null,
-            svc.Settings.References, referenceMaps: new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList()));
+        new(worktree, writable.ToList(), handover.ProtectedPaths.ToList(), svc.Settings.Tasks.CommandAllowList, signals, sandbox,
+            svc.Settings.Verify.QualityPolicy is { Mode: not QualityMode.Off } or { Ui: not null } || svc.Settings.Verify.FileSizeRule.Mode != QualityMode.Off ? ct => FastFindingsAsync(writable, ct) : null,
+            svc.Settings.Workspace.References, referenceMaps: new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.Workspace.RunDir(runId)), handover.References.ToList()));
 
     private async Task<TaskState> ApplyAsync(TaskState state, TaskEvent ev, CancellationToken ct)
     {

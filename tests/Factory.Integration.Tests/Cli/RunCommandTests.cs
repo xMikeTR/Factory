@@ -212,7 +212,7 @@ public sealed class RunCommandTests : IDisposable
         var output = new StringWriter();
         var error = new StringWriter();
 
-        var start = await RunCommand.StartFromRegistryAsync(settings with { MergePolicy = null }, opts, "change", () => new ApprovingHost(sha), output, error, CancellationToken.None);
+        var start = await RunCommand.StartFromRegistryAsync(settings with { Merge = settings.Merge with { MergePolicy = null } }, opts, "change", () => new ApprovingHost(sha), output, error, CancellationToken.None);
 
         Assert.Equal(("refused", 4), (start.Refusal!.Status, start.Refusal.ExitCode));
         Assert.Equal($"refused: registry_handover_missing: 20261221-bbbb is not in the registry at {sha}; freeze and send the change again" + Environment.NewLine, error.ToString());

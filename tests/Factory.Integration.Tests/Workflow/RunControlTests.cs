@@ -33,7 +33,7 @@ public class RunControlTests
     {
         public TeamHarness H { get; }
         public TaskAwareModel Model { get; }
-        public string RunDir => H.Services.Settings.RunDir(Run);
+        public string RunDir => H.Services.Settings.Workspace.RunDir(Run);
         private readonly string _handover;
 
         private Fixture(TeamHarness h, TaskAwareModel model, string handover) { (H, Model, _handover) = (h, model, handover); }
@@ -335,7 +335,7 @@ public class RunControlTests
     {
         var pr = new StopsDuringPr(Run);
         // two named repos make the run a split run (one PR per repo); Api is the fixture repo, Ui a second small repo
-        using var f2 = await Fixture.CreateAsync(pullRequests: pr, shape: st => st with { Repos = new Dictionary<string, string> { ["Api"] = st.RepoPath, ["Ui"] = SecondRepo() } });
+        using var f2 = await Fixture.CreateAsync(pullRequests: pr, shape: st => st with { Workspace = st.Workspace with { Repos = new Dictionary<string, string> { ["Api"] = st.Workspace.RepoPath, ["Ui"] = SecondRepo() } } });
         Assert.True(f2.H.Services.IsSplit);
         pr.RunDir = f2.RunDir;
         f2.Model.ForTask("T-001", Works(One)).ForTask("T-002", Works(Two));
@@ -565,6 +565,6 @@ public class RunControlTests
         });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => code);
         Assert.Equal("cancelled", JsonDocument.Parse(File.ReadAllText(RunOutcomeFile.PathIn(f.RunDir))).RootElement.GetProperty("status").GetString());
-        Assert.False(File.Exists(f.H.Services.Settings.PlanPath(Run)));
+        Assert.False(File.Exists(f.H.Services.Settings.Workspace.PlanPath(Run)));
     }
 }

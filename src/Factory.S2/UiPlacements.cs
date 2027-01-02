@@ -38,7 +38,7 @@ public static class UiPlacements
             var git = PageGit(svc, handover, file);
             var ids = await PlacementIdsAsync(svc, git, runId, there, ct);
             bool exists;
-            await using (var baseline = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch))
+            await using (var baseline = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.Workspace.BaseBranch))
                 exists = File.Exists(Path.Combine(baseline.Path, file));
             var moved = group.Select(s => s.Layout!.Value.MovedFrom).FirstOrDefault(m => m is not null);
             var built = exists && group.All(s => UiCodeCheck.placementIds(s.Spec.Text).All(ids.Contains));
@@ -56,7 +56,7 @@ public static class UiPlacements
     public static async Task DecideLayoutsAsync(FactoryServices svc, string runId, CancellationToken ct)
     {
         var handover = RunFiles.Handover(svc.Settings, runId);
-        var runDir = svc.Settings.RunDir(runId);
+        var runDir = svc.Settings.Workspace.RunDir(runId);
         if (!handover.Ui.Any(s => s.Layout is not null)) return;
         if (File.Exists(Path.Combine(runDir, "ui-layout.json"))) { UiContractSeed.DecideLayouts(handover, runDir, ""); return; }
         var open = new Dictionary<GitWorkspace, (IAsyncDisposable Hold, string Path)>();
@@ -66,7 +66,7 @@ public static class UiPlacements
             {
                 var git = PageGit(svc, handover, file);
                 if (open.ContainsKey(git)) continue;
-                var baseline = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
+                var baseline = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.Workspace.BaseBranch);
                 open[git] = (baseline, baseline.Path);
             }
             UiContractSeed.DecideLayouts(handover, runDir, f => open[PageGit(svc, handover, f)].Path);
@@ -78,8 +78,8 @@ public static class UiPlacements
     private static async Task<HashSet<string>> PlacementIdsAsync(FactoryServices svc, GitWorkspace git, string runId, Dictionary<GitWorkspace, HashSet<string>> there, CancellationToken ct)
     {
         if (there.TryGetValue(git, out var known)) return known;
-        var (globs, testGlobs) = Quality.UiGate.Globs(svc.Settings.QualityPolicy?.Ui);
-        await using var baseline = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
+        var (globs, testGlobs) = Quality.UiGate.Globs(svc.Settings.Verify.QualityPolicy?.Ui);
+        await using var baseline = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.Workspace.BaseBranch);
         var ids = Quality.UiInventory.Scan(baseline.Path, globs, testGlobs)
             .Where(i => i.Kind.Tag == UiItemKind.Tags.PlacementId).Select(i => i.Id).ToHashSet();
         there[git] = ids;

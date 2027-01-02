@@ -28,7 +28,7 @@ public class FileSizeRunnerTests
             Call("write_file", new { path = NewFile, content = Body(2) }), Call("write_file", new { path = Sibling, content = "// the names\n// moved here\n" }),
             Call("declare_done", new { summary = "split it" }), Say("done"));
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3),
-            shapeSettings: s => s with { FileSize = new FileSizePolicy(QualityMode.Block, 5) });
+            shapeSettings: s => s with { Verify = s.Verify with { FileSize = new FileSizePolicy(QualityMode.Block, 5) } });
 
         var result = await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId)
             .RunAsync(TeamHarness.TeamOf(Plans.Task("T-001", Plans.Auto("file exists", $"test -f {NewFile}"))), NoAnswers, default);
@@ -48,7 +48,7 @@ public class FileSizeRunnerTests
             Call("declare_done", new { summary = "tests" }), Say("done"),
             Call("write_file", new { path = NewFile, content = Body(7) }), Call("declare_done", new { summary = "one big file" }), Say("done"));
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3),
-            shapeSettings: s => s with { FileSize = new FileSizePolicy(QualityMode.Report, 5) });
+            shapeSettings: s => s with { Verify = s.Verify with { FileSize = new FileSizePolicy(QualityMode.Report, 5) } });
 
         var result = await new TeamRunner(h.Services, h.Handover, TeamHarness.RunId)
             .RunAsync(TeamHarness.TeamOf(Plans.Task("T-001", Plans.Auto("file exists", $"test -f {NewFile}"))), NoAnswers, default);

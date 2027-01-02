@@ -90,7 +90,7 @@ public static class PairedMerge
             }
 
             // Registry main moved while the code was built or merged: the registry PR is no longer the design that was approved.
-            if (await RegistryApproval.DriftAsync(s.RegistryPath, reg.Commit, ct) is { Count: > 0 } drift)
+            if (await RegistryApproval.DriftAsync(s.Workspace.RegistryPath, reg.Commit, ct) is { Count: > 0 } drift)
             {
                 var text = $"the code PR {code.Pr} is already merged (at {code.Head}), but registry main has moved since the design was approved; " +
                     $"new on main: {string.Join("; ", drift.Take(5))}{(drift.Count > 5 ? $"; and {drift.Count - 5} more" : "")}. " +
@@ -116,7 +116,7 @@ public static class PairedMerge
             if (code.RegistryAtMerge is not null && !string.Equals(code.RegistryAtMerge, reg.Commit, StringComparison.OrdinalIgnoreCase))
                 await svc.LogAsync(runId, "merge", LedgerKinds.Merge, outcome: CheckedOutcome, payload: JsonSerializer.Serialize(new { commit = reg.Commit }), ct: ct);
 
-            var approvers = s.MergePolicy?.Enforcement is MergeEnforcement.Tiered t ? [.. t.approvers] : new List<string>();
+            var approvers = s.Merge.MergePolicy?.Enforcement is MergeEnforcement.Tiered t ? [.. t.approvers] : new List<string>();
             if (await RegistryApproval.VerifyAsync(host, reg.Pr, reg.Commit, approvers, ct) is { } refusal)
                 return await RefusedAsync(svc, runId, reg, code, refusal.ToString(), ct);
             await host.MergeAsync(reg.Pr, reg.Commit, ct);
@@ -131,7 +131,7 @@ public static class PairedMerge
     /// The failures of the full check run on a fresh checkout of the code repo's base branch (origin's when it has one), empty when it passes.
     private static async Task<List<VerifyOutcome>> FullCheckOnCodeMainAsync(FactoryServices svc, string runId, CancellationToken ct)
     {
-        var baseBranch = svc.Settings.BaseBranch;
+        var baseBranch = svc.Settings.Workspace.BaseBranch;
         await ProcessRunner.RunAsync("git", ["-c", "core.hooksPath=/dev/null", "fetch", "origin", baseBranch], svc.Git.RepoPath, TimeSpan.FromMinutes(5), ct: ct);
         var remote = await ProcessRunner.RunAsync("git", ["rev-parse", "--verify", "-q", $"refs/remotes/origin/{baseBranch}"], svc.Git.RepoPath, TimeSpan.FromMinutes(1), ct: ct);
         await using var checkout = await svc.Git.BaselineCheckoutAsync(runId, ct, remote.Succeeded ? $"origin/{baseBranch}" : baseBranch);

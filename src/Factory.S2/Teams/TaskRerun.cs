@@ -47,11 +47,11 @@ public static class TaskRerun
         CancellationToken ct)
     {
         var team = new Team(TeamId.NewTeamId("team-" + task.Id.Value), Core.ToList([task]), task.Writes, task.Elements);
-        await svc.Git.EnsureIntegrationAsync(runId, svc.Settings.BaseBranch, ct);
+        await svc.Git.EnsureIntegrationAsync(runId, svc.Settings.Workspace.BaseBranch, ct);
         var worktree = await svc.Git.EnsureTeamAsync(runId, team.Id.Value, ct);
         IReadOnlyList<TestResult>? baseline;
         await using (await svc.Git.LeaveAsFoundAsync(worktree, ct))
-            baseline = SuiteDiscovery.Plan(svc.Settings.IntegrationTestCommand, worktree) is SuitePlan.Command suite
+            baseline = SuiteDiscovery.Plan(svc.Settings.Verify.IntegrationTestCommand, worktree) is SuitePlan.Command suite
                 ? await svc.Verify.BaselineAsync(runId, team.Id.Value, suite.Item, worktree, ct) : null;
 
         var stop = await new TaskLoop(svc, handover, runId, team, task, worktree, baseline).RunAsync(NoAnswers, ct);

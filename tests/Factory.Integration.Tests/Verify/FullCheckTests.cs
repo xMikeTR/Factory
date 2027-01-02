@@ -68,12 +68,12 @@ public sealed class FullCheckTests : IDisposable
                 if (tokens is not null) json["designTokens"] = tokens;
                 return Core.ParseHandover(json.ToJsonString());
             },
-            shapeSettings: s => s with { AcceptanceCommand = acceptanceCommand ?? s.AcceptanceCommand, TokenLintCommand = tokenLintCommand });
+            shapeSettings: s => s with { Verify = s.Verify with { AcceptanceCommand = acceptanceCommand ?? s.Verify.AcceptanceCommand }, Ui = s.Ui with { TokenLintCommand = tokenLintCommand } });
         _harnesses.Add(h);
-        var copy = h.Services.Settings.HandoverCopyPath(Run);
+        var copy = h.Services.Settings.Workspace.HandoverCopyPath(Run);
         Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
         await File.WriteAllTextAsync(copy, Core.HandoverJson(h.Handover));
-        await File.WriteAllTextAsync(h.Services.Settings.PlanPath(Run), Plan(h.Handover));
+        await File.WriteAllTextAsync(h.Services.Settings.Workspace.PlanPath(Run), Plan(h.Handover));
         return h;
     }
 

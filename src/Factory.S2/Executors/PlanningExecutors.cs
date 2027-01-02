@@ -27,9 +27,9 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
 
     private async ValueTask HandleStartAsync(StartRun msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
-        var runDir = svc.Settings.RunDir(msg.RunId);
+        var runDir = svc.Settings.Workspace.RunDir(msg.RunId);
         Directory.CreateDirectory(runDir);
-        var handoverCopy = svc.Settings.HandoverCopyPath(msg.RunId);
+        var handoverCopy = svc.Settings.Workspace.HandoverCopyPath(msg.RunId);
         if (!File.Exists(handoverCopy)) File.Copy(msg.HandoverPath, handoverCopy);
         var handover = RunFiles.Handover(svc.Settings, msg.RunId); // fail fast on a malformed package
         HandoverInput.CopyUiPreviewsToRun(handover, msg.HandoverPath, runDir);
@@ -37,7 +37,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         HandoverInput.CopyAcceptanceSpecsToRun(handover, msg.HandoverPath, runDir);
         // A resume is a new attempt, and names the procedures it runs with: each trace says which prompts and policies ran it.
         await svc.LogAsync(msg.RunId, "start", LedgerKinds.RunStarted,
-            payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.RepoPath), msg.ResumeArgs), ct: cancellationToken);
+            payload: Procedures.RunStartedPayload(Procedures.Fingerprint(AppContext.BaseDirectory, svc.Settings.Workspace.RepoPath), msg.ResumeArgs), ct: cancellationToken);
         // Once per run: a resume reads the row back and does not write it again.
         if (!handover.UiUnchecked.IsEmpty)
         {
@@ -57,17 +57,17 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         }
 
         // Zero model calls: a design that cannot be planned fails here, not after the planner's attempts. A stored plan skips it (the validator decides).
-        if (!File.Exists(svc.Settings.PlanPath(msg.RunId)) && Core.PlanPreflight(handover) is { Length: > 0 } blocked)
+        if (!File.Exists(svc.Settings.Workspace.PlanPath(msg.RunId)) && Core.PlanPreflight(handover) is { Length: > 0 } blocked)
         {
             await context.SendMessageAsync(new RunFinished(msg.RunId, "plan_preflight", string.Join("\n", blocked)), cancellationToken: cancellationToken);
             return;
         }
 
         // Also zero model calls: frozen acceptance checks that cannot start (a runner, config or package missing) stop the run here with the cause.
-        if (!File.Exists(svc.Settings.PlanPath(msg.RunId)) && !handover.AcceptanceSpecs.IsEmpty)
+        if (!File.Exists(svc.Settings.Workspace.PlanPath(msg.RunId)) && !handover.AcceptanceSpecs.IsEmpty)
         {
             var uiRepo = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } uiWs ? uiWs : svc.Git;
-            if (await RunnableChecksPreflight.RefusalAsync(uiRepo.RepoPath, svc.Settings.BaseBranch, svc.Settings.AcceptanceCommand,
+            if (await RunnableChecksPreflight.RefusalAsync(uiRepo.RepoPath, svc.Settings.Workspace.BaseBranch, svc.Settings.Verify.AcceptanceCommand,
                     HandoverInput.RunSpecsFolder(runDir), handover, cancellationToken) is { } unrunnable)
             {
                 await context.SendMessageAsync(new RunFinished(msg.RunId, "checks_unrunnable", unrunnable), cancellationToken: cancellationToken);
@@ -77,7 +77,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
 
         await svc.StageAsync(msg.RunId, "planning", "planning the tasks", ct: cancellationToken);
 
-        if (Factory.Harness.Policy.QualityPolicyFile.UnknownAllowListRepos(svc.Settings.QualityPolicy, svc.Settings.RepoNames) is { Count: > 0 } badRepos)
+        if (Factory.Harness.Policy.QualityPolicyFile.UnknownAllowListRepos(svc.Settings.Verify.QualityPolicy, svc.Settings.Workspace.RepoNames) is { Count: > 0 } badRepos)
             throw new FactoryRejectedException(".factory/policy.yaml quality.allowList is invalid", [.. badRepos]);
 
         // Generated contract code is an input to planning, not a nicety: no plan is drafted without it (when there is something to generate).
@@ -97,7 +97,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         await SeedFromEarlierPlanAsync(msg, handover, cancellationToken);
 
         // Resume: a stored plan that still validates is reused, not regenerated.
-        if (File.Exists(svc.Settings.PlanPath(msg.RunId)))
+        if (File.Exists(svc.Settings.Workspace.PlanPath(msg.RunId)))
         {
             await context.SendMessageAsync(new PlanDraft(msg.RunId, 0), cancellationToken: cancellationToken);
             return;
@@ -113,10 +113,10 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
     private async Task SeedFromEarlierPlanAsync(StartRun msg, Handover handover, CancellationToken ct)
     {
         var runId = msg.RunId;
-        if (msg.Since is not { } since || File.Exists(svc.Settings.PlanPath(runId))) return;
-        var earlier = await File.ReadAllTextAsync(svc.Settings.PlanPath(since), ct);
+        if (msg.Since is not { } since || File.Exists(svc.Settings.Workspace.PlanPath(runId))) return;
+        var earlier = await File.ReadAllTextAsync(svc.Settings.Workspace.PlanPath(since), ct);
         // A repair keeps its blamed-task selection: it never redrafts here.
-        var reasons = File.Exists(svc.Settings.RepairPath(runId)) ? [] : Core.RedraftReasons(RunFiles.Handover(svc.Settings, since), handover, earlier);
+        var reasons = File.Exists(svc.Settings.Workspace.RepairPath(runId)) ? [] : Core.RedraftReasons(RunFiles.Handover(svc.Settings, since), handover, earlier);
         if (reasons.Length > 0)
         {
             foreach (var reason in reasons) await Console.Error.WriteLineAsync($"redraft: {reason}");
@@ -126,8 +126,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         }
         var plan = JsonNode.Parse(earlier)!;
         plan["handover"] = new JsonObject { ["id"] = handover.Id, ["digest"] = handover.Digest };
-        await File.WriteAllTextAsync(svc.Settings.SincePath(runId), since, ct);
-        await File.WriteAllTextAsync(svc.Settings.PlanPath(runId), plan.ToJsonString(), ct);
+        await File.WriteAllTextAsync(svc.Settings.Workspace.SincePath(runId), since, ct);
+        await File.WriteAllTextAsync(svc.Settings.Workspace.PlanPath(runId), plan.ToJsonString(), ct);
     }
 
     private async ValueTask HandleRejectedAsync(PlanRejected msg, IWorkflowContext context, CancellationToken cancellationToken = default)
@@ -135,7 +135,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         var errors = Core.NormaliseErrors(msg.Errors);
         var lastPath = LastErrorsPath(msg.RunId);
         var repeated = File.Exists(lastPath) && JsonSerializer.Deserialize<string[]>(await File.ReadAllTextAsync(lastPath, cancellationToken))!.SequenceEqual(errors);
-        if (repeated || msg.Attempt >= svc.Settings.MaxPlannerAttempts)
+        if (repeated || msg.Attempt >= svc.Settings.Tasks.MaxPlannerAttempts)
         {
             var head = repeated
                 ? "The planner repeated the same errors, so it stopped early:\n- "
@@ -146,22 +146,22 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             return;
         }
         await File.WriteAllTextAsync(lastPath, JsonSerializer.Serialize(errors), cancellationToken);
-        var previous = File.Exists(svc.Settings.PlanPath(msg.RunId)) ? await File.ReadAllTextAsync(svc.Settings.PlanPath(msg.RunId), cancellationToken) : null;
+        var previous = File.Exists(svc.Settings.Workspace.PlanPath(msg.RunId)) ? await File.ReadAllTextAsync(svc.Settings.Workspace.PlanPath(msg.RunId), cancellationToken) : null;
         await DraftAsync(msg.RunId, msg.Attempt + 1, previous, msg.Errors, context, cancellationToken);
     }
 
-    private string LastErrorsPath(string runId) => Path.Combine(svc.Settings.RunDir(runId), "plan-last-errors.json");
+    private string LastErrorsPath(string runId) => Path.Combine(svc.Settings.Workspace.RunDir(runId), "plan-last-errors.json");
 
     private async Task DraftAsync(string runId, int attempt, string? previous, string[]? errors, IWorkflowContext context, CancellationToken ct)
     {
-        var handoverJson = await File.ReadAllTextAsync(svc.Settings.HandoverCopyPath(runId), ct);
+        var handoverJson = await File.ReadAllTextAsync(svc.Settings.Workspace.HandoverCopyPath(runId), ct);
         using var schema = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "prompts", "plan.schema.json"), ct));
         // Whether each page gets a generated machine file is decided here, from the base branch, so the plan is drafted knowing it; the seed keeps it.
         if (UiOverlay.pages(RunFiles.Handover(svc.Settings, runId).Ui).Any(p => p.Machine is not null) || RunFiles.Handover(svc.Settings, runId).Ui.Any(s => s.Layout is not null))
         {
             var uiGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-            await using var baseline = await uiGit.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
-            UiContractSeed.DecideMachines(RunFiles.Handover(svc.Settings, runId), svc.Settings.RunDir(runId), baseline.Path);
+            await using var baseline = await uiGit.BaselineCheckoutAsync(runId, ct, svc.Settings.Workspace.BaseBranch);
+            UiContractSeed.DecideMachines(RunFiles.Handover(svc.Settings, runId), svc.Settings.Workspace.RunDir(runId), baseline.Path);
         }
         // Where each popup with a planned layout goes is decided against the repo that owns its file and kept the same way.
         await UiPlacements.DecideLayoutsAsync(svc, runId, ct);
@@ -176,9 +176,9 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         if (Core.WriteScopeBrief(handover) is { } writeScope)
             brief += "\n\n" + writeScope.TrimEnd();
         // Only when something was generated: otherwise the brief is byte-identical to what it always was.
-        if (CodegenPhase.BriefSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) is { } generated)
+        if (CodegenPhase.BriefSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.Workspace.RunDir(runId))) is { } generated)
             brief += "\n\n" + generated.TrimEnd();
-        if (Briefs.EventsSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId))) is { } events)
+        if (Briefs.EventsSection(handover, CodegenPhase.GeneratedFiles(svc.Settings.Workspace.RunDir(runId))) is { } events)
             brief += "\n\n" + events.TrimEnd();
         if (UiGeneratedTestsBrief.Section(handover) is { } uiTests)
             brief += "\n\n" + uiTests.TrimEnd();
@@ -188,7 +188,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             brief += "\n\n" + popupFiles.TrimEnd();
         if (BaselineProbe.Brief(svc.Settings, runId) is { } probe)
             brief += "\n\n" + probe.TrimEnd();
-        var mapSource = new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), handover.References.ToList());
+        var mapSource = new ReferenceMapSource(HandoverInput.RunMapsFolder(svc.Settings.Workspace.RunDir(runId)), handover.References.ToList());
         if (ReferenceMaps.BriefSection(mapSource) is { } refMaps)
             brief += "\n\n" + refMaps.TrimEnd();
         if (errors is not null)
@@ -209,13 +209,13 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         var popupFilesToBuild = await UiPlacements.PopupFilesToBuildAsync(svc, handover, runId, ct);
         var nearLimit = await Quality.FileSizeGate.NearLimitFilesAsync(svc, runId, ct);
         var signals = new TurnSignals();
-        var ws = new ScopedWorkspace(svc.Settings.RepoPath, [], [], [], signals, referenceMaps: mapSource);
+        var ws = new ScopedWorkspace(svc.Settings.Workspace.RepoPath, [], [], [], signals, referenceMaps: mapSource);
         var agent = svc.Agents.Create(new AgentScope(runId, Roles.Planner), ModelTier.Frontier, Briefs.Prompt("planner"),
-            ws.PlannerTools(schema.RootElement, plan => Core.ValidatePlan(handover, plan, svc.Settings.RepoNames, pagesMissing, nearLimit, svc.Settings.FileSizeRule.MaxLines, popupFilesToBuild).Errors), TurnBudget.ForPlanning("submit_plan"));
+            ws.PlannerTools(schema.RootElement, plan => Core.ValidatePlan(handover, plan, svc.Settings.Workspace.RepoNames, pagesMissing, nearLimit, svc.Settings.Verify.FileSizeRule.MaxLines, popupFilesToBuild).Errors), TurnBudget.ForPlanning("submit_plan"));
         var response = await agent.RunAsync(brief, cancellationToken: ct);
 
-        if (signals.SubmittedPlan is { } plan) await File.WriteAllTextAsync(svc.Settings.PlanPath(runId), plan, ct);
-        else File.Delete(svc.Settings.PlanPath(runId));
+        if (signals.SubmittedPlan is { } plan) await File.WriteAllTextAsync(svc.Settings.Workspace.PlanPath(runId), plan, ct);
+        else File.Delete(svc.Settings.Workspace.PlanPath(runId));
         await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "plan", LedgerKinds.Plan, Outcome: "drafted",
             Model: "frontier", TokensIn: response.Usage?.InputTokenCount, TokensOut: response.Usage?.OutputTokenCount,
             Payload: JsonSerializer.Serialize(new { attempt })), ct);
@@ -236,10 +236,10 @@ internal sealed class PlanValidatorExecutor(FactoryServices svc) : Executor("Pla
 
     private async ValueTask HandleAsync(PlanDraft msg, IWorkflowContext context, CancellationToken cancellationToken = default)
     {
-        var path = svc.Settings.PlanPath(msg.RunId);
+        var path = svc.Settings.Workspace.PlanPath(msg.RunId);
         var handover = RunFiles.Handover(svc.Settings, msg.RunId);
         var validation = File.Exists(path)
-            ? Core.ValidatePlan(handover, await File.ReadAllTextAsync(path, cancellationToken), svc.Settings.RepoNames, await UiPlacements.PagesMissingPlacementsAsync(svc, handover, msg.RunId, cancellationToken), await Quality.FileSizeGate.NearLimitFilesAsync(svc, msg.RunId, cancellationToken), svc.Settings.FileSizeRule.MaxLines, await UiPlacements.PopupFilesToBuildAsync(svc, handover, msg.RunId, cancellationToken))
+            ? Core.ValidatePlan(handover, await File.ReadAllTextAsync(path, cancellationToken), svc.Settings.Workspace.RepoNames, await UiPlacements.PagesMissingPlacementsAsync(svc, handover, msg.RunId, cancellationToken), await Quality.FileSizeGate.NearLimitFilesAsync(svc, msg.RunId, cancellationToken), svc.Settings.Verify.FileSizeRule.MaxLines, await UiPlacements.PopupFilesToBuildAsync(svc, handover, msg.RunId, cancellationToken))
             : new PlanValidation(null!, ["No plan was submitted: call submit_plan with the whole plan."]);
         // The probe's rule joins the validator's: a task only on satisfied elements needs a stated reason.
         if (validation.IsValid && BaselineProbe.PlanErrors(svc.Settings, msg.RunId, await File.ReadAllTextAsync(path, cancellationToken)) is { Length: > 0 } probeErrors)
@@ -275,7 +275,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         await AcceptanceBaseline.CompleteAsync(msg.RunId); // before any task starts: its sandbox is done, so nothing else shares the port
         var dispatch = RunFiles.Dispatch(svc.Settings, msg.RunId);
         var json = Core.DispatchJson(dispatch);
-        await File.WriteAllTextAsync(svc.Settings.DispatchPath(msg.RunId), json, cancellationToken);
+        await File.WriteAllTextAsync(svc.Settings.Workspace.DispatchPath(msg.RunId), json, cancellationToken);
         await svc.LogAsync(msg.RunId, "dispatch", LedgerKinds.Dispatch, outcome: $"{dispatch.Waves.Length} waves", payload: json, ct: cancellationToken);
         // FACTORY_ROUTING=catalog: every (task, role) is routed once, before any wave; a pair with no eligible model refuses the run
         await svc.Router.RouteAsync(msg.RunId, RunFiles.Handover(svc.Settings, msg.RunId), RunFiles.ValidatedPlan(svc.Settings, msg.RunId).Plan.Tasks, logRows: true, cancellationToken);
@@ -283,7 +283,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
 
         // A split project cuts an integration branch in every repo; a single-repo run, the one.
         foreach (var git in svc.RepoGits.Count > 0 ? svc.RepoGits.Values : [svc.Git])
-            await git.EnsureIntegrationAsync(msg.RunId, svc.Settings.BaseBranch, cancellationToken);
+            await git.EnsureIntegrationAsync(msg.RunId, svc.Settings.Workspace.BaseBranch, cancellationToken);
         // The generated contract code (read-only to agents, drift-checked), seeded before any task starts.
         await CodegenPhase.SeedAsync(svc, msg.RunId, cancellationToken);
         await SkeletonSeed.SeedAsync(svc, msg.RunId, RunFiles.Handover(svc.Settings, msg.RunId), cancellationToken); // gap files (codegen.skeletons: on), after the contracts they implement
@@ -292,7 +292,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         if (!uiHandover.Ui.IsEmpty)
         {
             var uiGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-            var machines = await UiContractSeed.SeedAsync(uiGit, msg.RunId, uiGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
+            var machines = await UiContractSeed.SeedAsync(uiGit, msg.RunId, uiGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.Workspace.RunDir(msg.RunId), cancellationToken);
             foreach (var m in machines)
                 await svc.LogAsync(msg.RunId, "dispatch", LedgerKinds.UiMachineFile, outcome: m.File is null ? "skipped" : "generated",
                     payload: JsonSerializer.Serialize(new { screen = m.Screen, file = m.File, reason = m.Reason }), ct: cancellationToken);
@@ -301,7 +301,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         if (!uiHandover.AcceptanceSpecs.IsEmpty)
         {
             var specGit = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-            var replaced = await AcceptanceSeed.SeedAsync(specGit, msg.RunId, specGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.RunDir(msg.RunId), cancellationToken);
+            var replaced = await AcceptanceSeed.SeedAsync(specGit, msg.RunId, specGit.IntegrationPath(msg.RunId), uiHandover, svc.Settings.Workspace.RunDir(msg.RunId), cancellationToken);
             if (replaced.Count > 0)
                 await svc.LogAsync(msg.RunId, "dispatch", LedgerKinds.AcceptanceReplaced, outcome: "replaced",
                     payload: System.Text.Json.JsonSerializer.Serialize(new { paths = replaced, reason = "an earlier Factory run seeded exactly these files (seed record or git history)" }), ct: cancellationToken);
@@ -313,15 +313,15 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
     private async Task RegenerationAsync(string runId, CancellationToken ct)
     {
         var s = svc.Settings;
-        if (!File.Exists(s.SincePath(runId)) || File.Exists(s.RegenerationPath(runId))) return;
-        var since = (await File.ReadAllTextAsync(s.SincePath(runId), ct)).Trim();
+        if (!File.Exists(s.Workspace.SincePath(runId)) || File.Exists(s.Workspace.RegenerationPath(runId))) return;
+        var since = (await File.ReadAllTextAsync(s.Workspace.SincePath(runId), ct)).Trim();
         var plan = RunFiles.ValidatedPlan(svc.Settings, runId);
-        if (File.Exists(s.RepairPath(runId))) // a repair re-runs the blamed tasks, whatever the decisions did
+        if (File.Exists(s.Workspace.RepairPath(runId))) // a repair re-runs the blamed tasks, whatever the decisions did
         {
-            var repair = JsonSerializer.Deserialize<RepairFile>(await File.ReadAllTextAsync(s.RepairPath(runId), ct))!;
+            var repair = JsonSerializer.Deserialize<RepairFile>(await File.ReadAllTextAsync(s.Workspace.RepairPath(runId), ct))!;
             var rerun = repair.Feedback.Keys.ToArray();
             var repairJson = JsonSerializer.Serialize(new RegenerationFile(since, [], rerun));
-            await File.WriteAllTextAsync(s.RegenerationPath(runId), repairJson, ct);
+            await File.WriteAllTextAsync(s.Workspace.RegenerationPath(runId), repairJson, ct);
             await svc.LogAsync(runId, "regenerate", LedgerKinds.Plan,
                 outcome: $"repair of {repair.Of}: {rerun.Length} of {plan.Plan.Tasks.Length} tasks re-run", payload: repairJson, ct: ct);
             return;
@@ -331,7 +331,7 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
             r.Changed.Select(d => d.Value).ToArray(), r.Rerun.Select(t => t.Value).ToArray(),
             r.Reasons.Select(x => new RerunReasonFile(x.Input, x.Id, x.Tasks.Select(t => t.Value).ToArray())).ToArray()));
         foreach (var line in Core.RegenerationLines(r)) await Console.Error.WriteLineAsync(line);
-        await File.WriteAllTextAsync(s.RegenerationPath(runId), json, ct);
+        await File.WriteAllTextAsync(s.Workspace.RegenerationPath(runId), json, ct);
         await svc.LogAsync(runId, "regenerate", LedgerKinds.Plan,
             outcome: $"{r.Rerun.Length} of {plan.Plan.Tasks.Length} tasks re-run", payload: json, ct: ct);
     }

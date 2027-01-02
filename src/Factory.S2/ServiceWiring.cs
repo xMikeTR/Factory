@@ -21,8 +21,8 @@ public static class ServiceWiring
 {
     /// S2's own ledger, projecting each attempt start, task state change and end onto the registry as it happens.
     public static Factory.Harness.Registry.RegistryProgressLedger ProgressLedger(FactorySettings settings) => new Factory.Harness.Registry.RegistryProgressLedger(
-        new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl")), settings.RegistryPath,
-        id => Factory.Harness.Registry.HandoverRef.From(Factory.Core.Core.ParseHandover(File.ReadAllText(settings.HandoverCopyPath(id)))), settings.TaskLimits);
+        new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl")), settings.Workspace.RegistryPath,
+        id => Factory.Harness.Registry.HandoverRef.From(Factory.Core.Core.ParseHandover(File.ReadAllText(settings.Workspace.HandoverCopyPath(id)))), settings.Tasks.TaskLimits);
 
     /// The `change` a stored handover copy names (handover.json), or null: no file, no change, or one that does not read.
     public static string? ChangeNameOf(string handoverCopyPath)
@@ -48,13 +48,13 @@ public static class ServiceWiring
         // alone; there is no automatic fallback to it.
         // The private npm feed's login (FACTORY_NPMRC) is checked before anything starts; it may be nowhere an agent's code can read.
         var npmFeed = FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")).Contains("docker")
-            ? NpmFeedFromEnvironment([("the repo", settings.RepoPath), .. (settings.Repos ?? new Dictionary<string, string>()).Select(r => ($"the repo {r.Key}", (string?)r.Value)),
-                ("the registry", settings.RegistryPath), ("the factory's state folder", settings.StateDir)])
+            ? NpmFeedFromEnvironment([("the repo", settings.Workspace.RepoPath), .. (settings.Workspace.Repos ?? new Dictionary<string, string>()).Select(r => ($"the repo {r.Key}", (string?)r.Value)),
+                ("the registry", settings.Workspace.RegistryPath), ("the factory's state folder", settings.Workspace.StateDir)])
             : null;
         ISandboxFactory SandboxNamed(string name) => name switch
         {
             "docker" => new DockerSandboxFactory(new DockerSandboxOptions(
-                Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Npm?.Rebuild, NpmFeed: npmFeed), ledger, runId),
+                Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Verify.Npm?.Rebuild, NpmFeed: npmFeed), ledger, runId),
             _ => new LocalSandboxFactory(),
         };
         ISandboxFactory inner = new FallbackSandboxFactory(
@@ -62,7 +62,7 @@ public static class ServiceWiring
             (name, why) => ledger.AppendAsync(new LedgerEvent(runId, "S2", "sandbox_skipped", LedgerKinds.Verify, Outcome: name,
                 Payload: System.Text.Json.JsonSerializer.Serialize(new { sandbox = name, reason = why })), default).AsTask());
         // Heavy commands share the machine's CPU across teams; a timeout is re-run once alone (FACTORY_HEAVY_SLOTS).
-        var flaky = settings.QualityPolicy?.Flaky ?? [];
+        var flaky = settings.Verify.QualityPolicy?.Flaky ?? [];
         ISandboxFactory sandboxes = new GatedSandboxFactory(inner, new HeavyGate(
             int.TryParse(Environment.GetEnvironmentVariable("FACTORY_HEAVY_SLOTS"), out var slots) && slots > 0 ? slots : HeavyGate.DefaultSlots,
             // Across processes too: another Factory on this machine may be running its tests. Say so, in the console and the ledger.
@@ -90,25 +90,25 @@ public static class ServiceWiring
                 double.Parse(Environment.GetEnvironmentVariable("FACTORY_ROUTER_MIN_CONFIDENCE") ?? "0.7", System.Globalization.CultureInfo.InvariantCulture))
             : new HeuristicConfigurator();
         // A change handover builds on `change/<name>`: the static branch name asks the run's stored handover copy for it.
-        GitWorkspace.ChangeOf = runId => ChangeNameOf(settings.HandoverCopyPath(runId));
+        GitWorkspace.ChangeOf = runId => ChangeNameOf(settings.Workspace.HandoverCopyPath(runId));
         // A named repo gets its own workspace (own worktrees); the primary repo's is `git`, as in a single-repo run.
-        var repoGits = (settings.Repos ?? new Dictionary<string, string>())
-            .ToDictionary(r => r.Key, r => new GitWorkspace(r.Value, settings.StateDir, r.Key));
-        var git = repoGits.Values.FirstOrDefault(g => g.RepoPath == settings.RepoPath) ?? new GitWorkspace(settings.RepoPath, settings.StateDir);
+        var repoGits = (settings.Workspace.Repos ?? new Dictionary<string, string>())
+            .ToDictionary(r => r.Key, r => new GitWorkspace(r.Value, settings.Workspace.StateDir, r.Key));
+        var git = repoGits.Values.FirstOrDefault(g => g.RepoPath == settings.Workspace.RepoPath) ?? new GitWorkspace(settings.Workspace.RepoPath, settings.Workspace.StateDir);
         var gateways = ModelGateways.FromEnvironment(env, mergesAreDryRun: pullRequests is DryRunPullRequests);
         var agents = new FactoryAgents(gateways, toolPolicy, ledger, FactoryTelemetry.CaptureContent(env));
         // FACTORY_ROUTING=catalog routes each task through the model catalog; unset or `env`: the FACTORY_MODEL_* variables, as before.
-        var routing = RoutingSetup.FromEnvironment(env, settings.RepoPath, gateways);
+        var routing = RoutingSetup.FromEnvironment(env, settings.Workspace.RepoPath, gateways);
         // QA runs only for a repo that describes a QA environment (.factory/qa-env.yaml); its requirements are the plan's tasks
         // (default source, until the handover carries requirements of its own).
         FactoryServices? built = null;
-        var qaEnv = QaEnvFile.Load(settings.RepoPath);
+        var qaEnv = QaEnvFile.Load(settings.Workspace.RepoPath);
         var dockerOptions = new DockerSandboxOptions(
-            Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Npm?.Rebuild, NpmFeed: npmFeed);
+            Image: Environment.GetEnvironmentVariable("FACTORY_RUNNER_IMAGE") ?? "factory-s2-runner:latest", NpmRebuild: settings.Verify.Npm?.Rebuild, NpmFeed: npmFeed);
         // The qa-env.yaml services run on their own docker network for the length of one QA run; the QA sandboxes join it (docker only).
         IQaRunner? qa = qaEnv is null ? null
-            : new AgentQaRunner(agents, git, sandboxes, settings.BaseBranch,
-                id => RunFiles.ValidatedPlan(built!.Settings, id).Plan.Tasks.Select(t => $"{t.Id.Value}: {t.Title}").ToList(), settings.CommandAllowList,
+            : new AgentQaRunner(agents, git, sandboxes, settings.Workspace.BaseBranch,
+                id => RunFiles.ValidatedPlan(built!.Settings, id).Plan.Tasks.Select(t => $"{t.Id.Value}: {t.Title}").ToList(), settings.Tasks.CommandAllowList,
                 environment: inner is DockerSandboxFactory ? ct => QaEnvironment.StartAsync(qaEnv, dockerOptions, ct) : null);
         built = new FactoryServices(
             settings,
@@ -119,16 +119,16 @@ public static class ServiceWiring
             new VerifyRunner(ledger, sandboxes, git),
             sandboxes,
             pullRequests,
-            new AgentReviewer(agents, gateways.ReviewerIndependence, settings.CommandAllowList),
+            new AgentReviewer(agents, gateways.ReviewerIndependence, settings.Tasks.CommandAllowList),
             mutation: new StrykerRunner(sandboxes, fullTimeout: Factory.S2.Quality.MutationFull.Timeout(Environment.GetEnvironmentVariable("FACTORY_MUTATION_FULL_TIMEOUT_MIN"))),
             qa: qa,
             context: ContextRecording.Source(Environment.GetEnvironmentVariable("FACTORY_CONTEXT_SOURCE"),
-                Environment.GetEnvironmentVariable("FACTORY_CONTEXT_DIR"), Environment.GetEnvironmentVariable("FACTORY_DESIGNC_CORE"), settings.RegistryPath),
+                Environment.GetEnvironmentVariable("FACTORY_CONTEXT_DIR"), Environment.GetEnvironmentVariable("FACTORY_DESIGNC_CORE"), settings.Workspace.RegistryPath),
             injectContext: ContextRecording.Inject(Environment.GetEnvironmentVariable("FACTORY_CONTEXT_INJECT")),
             routing: routing,
             repoGits: repoGits,
             repoPullRequests: repoPullRequests is null ? null
-                : (settings.Repos ?? new Dictionary<string, string>()).ToDictionary(r => r.Key, r => repoPullRequests(r.Key, r.Value)));
+                : (settings.Workspace.Repos ?? new Dictionary<string, string>()).ToDictionary(r => r.Key, r => repoPullRequests(r.Key, r.Value)));
         return built;
     }
 }

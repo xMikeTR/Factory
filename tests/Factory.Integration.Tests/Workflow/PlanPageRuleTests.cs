@@ -65,7 +65,7 @@ public sealed class PlanPageRuleTests
         await Commit(other, "commit", "-q", "-m", "base");
         // The primary repo has no page at all; the page lives in the repo named Ui.
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), ui, seed: repo => File.Delete(Path.Combine(repo, Page)),
-            shapeSettings: st => st with { Repos = new Dictionary<string, string> { ["Ui"] = other } });
+            shapeSettings: st => st with { Workspace = st.Workspace with { Repos = new Dictionary<string, string> { ["Ui"] = other } } });
         using var _ = s.Harness;
         var missing = await Factory.S2.UiPlacements.PagesMissingPlacementsAsync(s.Harness.Services, s.Handover, TeamHarness.RunId, default);
         Assert.Empty(missing);
