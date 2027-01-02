@@ -21,17 +21,17 @@ public enum CommandNeeds
 }
 
 /// What a command gets when it runs: its own arguments (the command name taken off), the parsed options, the --repo map and the console.
+/// `StaleImage` is what the RunSandbox preflight found wrong with the runner image, left for `run` to judge once it has read the handover.
 public sealed record CommandInput(string Name, string[] Args, Dictionary<string, string> Opts, RepoMap Repos,
-    TextReader In, TextWriter Out, TextWriter Error, CancellationToken Ct);
+    TextReader In, TextWriter Out, TextWriter Error, CancellationToken Ct, Factory.Harness.Sandbox.SandboxProblem? StaleImage = null);
 
 /// One entry of the command table: the single source of `factory-s2 help`, of what the command needs before it starts and of
-/// where it runs. `Run` null means the command still runs from the switch in Program.cs (moved out one slice at a time).
+/// where it runs.
 public sealed record CliCommand(string Name, string Group, string Summary, string Usage, string[] Flags, string Example, string Exit,
     CommandNeeds Needs = CommandNeeds.Config, Func<CommandInput, Task<int>>? Run = null);
 
 /// `factory-s2 help` and `factory-s2 help <command>`. The table below is the one place the command list lives: adding a command
-/// is one entry here (with its Run) and its section in docs/cli.md. A test fails when the table, the switch in Program.cs and
-/// docs/cli.md disagree.
+/// is one entry here (with its Run) and its section in docs/cli.md. A test fails when the table and docs/cli.md disagree.
 public static class CliHelp
 {
     public static readonly string[] Groups = ["Set up", "Run", "Debug", "Track work", "Rarely used"];
@@ -97,7 +97,7 @@ public static class CliHelp
              "--reference key=path   bind a read-only reference (repeatable)", "--allow-stale-handover   run a handover although the registry holds a newer one for the same item (warns)"],
             "factory-s2 run --handover ../registry/handovers/fares-v3 --repo . --registry ../registry --run-id first",
             "0 merged / auto_merge_enabled / ready_for_review, 3 parked or checkpoint, 1 anything else, 4 refused (budget), 2 usage error",
-            needs: CommandNeeds.Config | CommandNeeds.RunSandbox),
+            needs: CommandNeeds.Config | CommandNeeds.RunSandbox, run: RunCommand.RunAsync),
         C("rerun", "Run", "Run one task k times, fresh each time. No merge.",
             "factory-s2 rerun --handover <h.json | dir> --plan <plan.json> --task T-001 [--k 3] --repo <dir> [--registry <dir>] [--base main]",
             ["--task <id>   the task", "--k <n>   attempts (default 3)", "--plan <file>   the plan"], "factory-s2 rerun --handover h.json --plan plan.json --task T-001 --k 3 --repo .", "0",

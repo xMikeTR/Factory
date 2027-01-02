@@ -4,9 +4,9 @@ using Xunit;
 
 namespace Factory.Integration.Tests.Cli;
 
-/// The command list lives in CliHelp.All (help, needs and entry point) and docs/cli.md. A command whose entry has no Run yet still
-/// runs from a `case` label in Program.cs. These tests fail when they disagree, so a new command cannot ship undocumented, a
-/// removed one cannot linger in the docs, and a command cannot run from both the table and the switch.
+/// The command list lives in CliHelp.All (help, needs and entry point) and docs/cli.md; every command runs from the table, and
+/// Program.cs's switch keeps only `help`. These tests fail when they disagree, so a new command cannot ship undocumented, a
+/// removed one cannot linger in the docs, and a command cannot go back to a `case` label in the switch.
 public class CliHelpTests
 {
     private static string RepoRoot()
@@ -37,7 +37,7 @@ public class CliHelpTests
     {
         var dispatched = Dispatched();
         var helped = CliHelp.All.Select(c => c.Name).Order().ToArray();
-        Assert.True(dispatched.Length > 20, "found too few `case` labels in Program.cs; did the dispatch change shape?");
+        Assert.True(dispatched.Length > 20, "found too few dispatched commands; did the dispatch change shape?");
         Assert.True(dispatched.SequenceEqual(helped), "Program.cs vs CliHelp.All: " + Diff(dispatched, helped));
     }
 
@@ -50,10 +50,10 @@ public class CliHelpTests
     }
 
     [Fact]
-    public void Only_the_commands_that_share_run_state_are_left_in_the_switch()
+    public void Every_command_runs_from_the_table_and_the_switch_keeps_only_help()
     {
-        Assert.Equal(["run"], SwitchCases());
-        Assert.Equal(["run"], CliHelp.All.Where(c => c.Run is null).Select(c => c.Name).Order().ToArray());
+        Assert.Empty(SwitchCases());
+        Assert.Empty(CliHelp.All.Where(c => c.Run is null).Select(c => c.Name));
     }
 
     [Fact]
