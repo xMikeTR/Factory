@@ -3,7 +3,7 @@ using Factory.Core;
 namespace Factory.Harness;
 
 /// Which policy file (or in-code list) governs a role, as loaded: `Hash` is "sha256:<hex>" of the file bytes (null for
-/// the in-code list) and `Engine` names what evaluates it (agt@<version>, factory-allowlist).
+/// the in-code list) and `Engine` names what evaluates it (agt@<version>, factory-allowlist@<Factory.Harness version>).
 public sealed record PolicyRef(string Role, string File, string Source, string? Hash, string Engine)
 {
     /// The ledger shape of a decision's policy: {file, source, hash, rule, engine}.
@@ -72,7 +72,7 @@ public sealed class RoleAllowListPolicy : IToolPolicy
         [Roles.Diagnosis] = ["read_file", "list_files", "playwright_cli", "submit_diagnosis"],
     };
 
-    private static readonly IReadOnlyDictionary<string, PolicyRef> Refs = Allowed.Keys.ToDictionary(r => r, r => new PolicyRef(r, "in-code", "allowlist", null, "factory-allowlist"));
+    private static readonly IReadOnlyDictionary<string, PolicyRef> Refs = Allowed.Keys.ToDictionary(r => r, r => new PolicyRef(r, "in-code", "allowlist", null, "factory-allowlist@" + PolicyRef.VersionOf(typeof(PolicyRef).Assembly)));
 
     public IReadOnlyList<PolicyRef> Loaded { get; } = Refs.Values.OrderBy(r => r.Role, StringComparer.Ordinal).ToList();
 

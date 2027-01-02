@@ -35,12 +35,12 @@ public static partial class Procedures
             : JsonSerializer.Serialize(new { procedures, policies, engine, resume = new { args = resumeArgs } });
     }
 
-    /// {name, version} from the refs' Engine ("agt@5.0.0"); an engine with no version (the allow-list) takes the Factory.Harness version; none loaded: "none".
+    /// {name, version} from the refs' Engine ("agt@5.0.0", "factory-allowlist@<version>"); none loaded: "none".
     private static object EngineOf(IReadOnlyList<PolicyRef> loaded)
     {
         if (loaded.Count == 0) return new { name = "none", version = "none" };
         var parts = loaded[0].Engine.Split('@', 2);
-        return new { name = parts[0], version = parts.Length > 1 ? parts[1] : PolicyRef.VersionOf(typeof(PolicyRef).Assembly) };
+        return new { name = parts[0], version = parts.Length > 1 ? parts[1] : "none" };
     }
 
     private static IEnumerable<string> Files(string dir, string pattern) =>

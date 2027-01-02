@@ -212,7 +212,7 @@ public class RoleAllowListPolicyContract : ToolPolicyContract
     public void Loaded_refs_are_in_code_with_no_hash()
     {
         Assert.NotEmpty(Policy.Loaded);
-        Assert.All(Policy.Loaded, r => { Assert.Equal("in-code", r.File); Assert.Equal("allowlist", r.Source); Assert.Null(r.Hash); Assert.Equal("factory-allowlist", r.Engine); });
+        Assert.All(Policy.Loaded, r => { Assert.Equal("in-code", r.File); Assert.Equal("allowlist", r.Source); Assert.Null(r.Hash); Assert.StartsWith("factory-allowlist@", r.Engine); });
     }
 }
 
@@ -270,6 +270,19 @@ public class AcsToolPolicyTests
         var version = (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm)?.InformationalVersion ?? asm.GetName().Version!.ToString()).Split('+')[0];
         Assert.All(loaded, r => Assert.Equal("agt@" + version, r.Engine));
         Assert.Equal("agt@" + AcsToolPolicy.EngineVersion, loaded[0].Engine);
+    }
+
+    [Fact]
+    public void A_file_saved_with_a_utf8_bom_still_loads_and_its_hash_covers_the_bom()
+    {
+        var dir = Directory.CreateTempSubdirectory("acs-").FullName;
+        var path = Path.Combine(dir, "planner.yaml");
+        File.WriteAllText(path, Planner, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        var loaded = Assert.Single(AcsToolPolicy.Load(dir).Loaded);
+
+        Assert.Equal("hand-authored", loaded.Source);
+        Assert.Equal("sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))), loaded.Hash);
     }
 
     [Fact]

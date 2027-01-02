@@ -36,7 +36,8 @@ public sealed class AcsToolPolicy : IToolPolicy
             var role = "s2-" + Path.GetFileNameWithoutExtension(path);
             // One read: the hash, the header and the parsed policy all come from the same bytes.
             var bytes = File.ReadAllBytes(path);
-            var yaml = System.Text.Encoding.UTF8.GetString(bytes);
+            // ReadAllText dropped a UTF-8 BOM; keep doing so for the text (the hash stays over the raw bytes).
+            var yaml = System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
             var source = yaml.Split('\n').Select(l => l.Trim())
                 .FirstOrDefault(l => l.StartsWith("# source:", StringComparison.Ordinal))?["# source:".Length..].Trim();
             if (string.IsNullOrEmpty(source)) { errors.Add($"{file}: no '# source:' header (hand-authored | mlang@<version>)"); continue; }
