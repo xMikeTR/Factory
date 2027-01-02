@@ -13,18 +13,18 @@ namespace Factory.S2;
 
 using Core = Factory.Core.Core; // "Core" alone binds to the namespace Factory.Core from inside Factory.*
 
-/// repro, rerun, qa, verify, ci-report and mutation-full: commands that act on one run's folder or repo. `run`, `close` and
-/// `ux-review` still run from the switch in Program.cs.
+/// repro, rerun, qa, verify, ci-report and mutation-full: commands that act on one run's folder or repo. Only `run`
+/// still runs from the switch in Program.cs.
 public static class RunCommands
 {
-    private static Dictionary<string, string> ProcessEnvironment() =>
+    internal static Dictionary<string, string> ProcessEnvironment() =>
         Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
 
     /// Ctrl+C cancels the token the command works under, for as long as the command runs: disposing unhooks the handler,
     /// so a later Ctrl+C in the same process never reaches a disposed source.
-    private static CtrlCScope CancelOnCtrlC() => new();
+    internal static CtrlCScope CancelOnCtrlC() => new();
 
-    private sealed class CtrlCScope : IDisposable
+    internal sealed class CtrlCScope : IDisposable
     {
         private readonly CancellationTokenSource _cts = new();
         private readonly ConsoleCancelEventHandler _handler;
@@ -42,7 +42,7 @@ public static class RunCommands
     }
 
     /// A split run's repos were saved by `run`: a later command works on those.
-    private static FactorySettings WithSavedRepos(FactorySettings settings, string runId) =>
+    internal static FactorySettings WithSavedRepos(FactorySettings settings, string runId) =>
         File.Exists(settings.ReposPath(runId))
             ? settings with { Repos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(settings.ReposPath(runId))) }
             : settings;
