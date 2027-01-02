@@ -95,7 +95,7 @@ public sealed class P2pPerTestTests
         Assert.DoesNotContain(model.Requests.SelectMany(r => r), m => m.Text.Contains("These tests passed before this task and fail now") && m.Text.Contains("already red"));
         Assert.Contains("already red", rows[1].Payload);
         Assert.Contains("already_red", rows[1].Payload);
-        Assert.DoesNotContain("src/a.test.ts :: already red", rows[0].Payload.Split("\"already_red\"")[0]);
+        Assert.DoesNotContain("src/a.test.ts :: already red", rows[0].Payload!.Split("\"already_red\"")[0]);
         var baseline = h.Rows(LedgerKinds.Verify).Single(e => e.Stage == "p2p_baseline");
         Assert.Contains("src/a.test.ts :: already red", baseline.Payload);
     }

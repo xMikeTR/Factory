@@ -81,7 +81,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
             throw new FactoryRejectedException(".factory/policy.yaml quality.allowList is invalid", [.. badRepos]);
 
         // Generated contract code is an input to planning, not a nicety: no plan is drafted without it (when there is something to generate).
-        if (await CodegenPhase.GenerateAsync(svc, msg.RunId, handover, cancellationToken) is { } codegenFailed)
+        if (await new CodegenPhase(svc.Settings.Codegen, svc.Settings.Workspace, svc.CodeGenerator, svc.Git, svc.RepoGits, svc.Ledger).GenerateAsync(msg.RunId, handover, cancellationToken) is { } codegenFailed)
         {
             await context.SendMessageAsync(codegenFailed, cancellationToken: cancellationToken);
             return;
@@ -285,8 +285,8 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         foreach (var git in svc.RepoGits.Count > 0 ? svc.RepoGits.Values : [svc.Git])
             await git.EnsureIntegrationAsync(msg.RunId, svc.Settings.Workspace.BaseBranch, cancellationToken);
         // The generated contract code (read-only to agents, drift-checked), seeded before any task starts.
-        await CodegenPhase.SeedAsync(svc, msg.RunId, cancellationToken);
-        await SkeletonSeed.SeedAsync(svc, msg.RunId, RunFiles.Handover(svc.Settings, msg.RunId), cancellationToken); // gap files (codegen.skeletons: on), after the contracts they implement
+        await new CodegenPhase(svc.Settings.Codegen, svc.Settings.Workspace, svc.CodeGenerator, svc.Git, svc.RepoGits, svc.Ledger).SeedAsync(msg.RunId, cancellationToken);
+        await SkeletonSeed.SeedAsync(svc.Settings.Codegen, svc.Settings.Workspace, svc.Git, svc.RepoGits, svc.Ledger, msg.RunId, RunFiles.Handover(svc.Settings, msg.RunId), cancellationToken); // gap files (codegen.skeletons: on), after the contracts they implement
         // The ui: check's spec, manifests, approved pictures and page test, once, by the Factory, in the repo that holds the UI.
         var uiHandover = RunFiles.Handover(svc.Settings, msg.RunId);
         if (!uiHandover.Ui.IsEmpty)

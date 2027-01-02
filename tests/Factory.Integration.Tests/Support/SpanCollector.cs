@@ -14,6 +14,8 @@ public sealed class SpanCollector : IDisposable
 
     public SpanCollector()
     {
+        // The root first: the listener is global, so a parallel test's span can stop the moment it is added, and TraceId reads _root.
+        _root = new Activity("test").Start();
         _listener = new ActivityListener
         {
             ShouldListenTo = s => s.Name == FactoryTelemetry.SourceName,
@@ -21,7 +23,6 @@ public sealed class SpanCollector : IDisposable
             ActivityStopped = a => { if (a.TraceId == TraceId) _spans.Enqueue(a); },
         };
         ActivitySource.AddActivityListener(_listener);
-        _root = new Activity("test").Start();
     }
 
     public ActivityTraceId TraceId => _root.TraceId;
