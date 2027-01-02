@@ -1,21 +1,13 @@
 using Factory.Core;
 using Factory.Harness;
-using Factory.Harness.Governance;
-using Factory.Harness.Policy;
 using Factory.Harness.Sandbox;
-using Factory.Harness.Telemetry;
 using Factory.S2;
-using Factory.S2.Git;
-using Factory.S2.Quality;
 using Factory.S2.Setup;
-using Factory.S2.Teams;
-using Factory.S2.Verify;
 using static Factory.S2.CliOptions;
-using static Factory.S2.ServiceWiring;
 
 // factory-s2 commands live in one table, CliHelp.All: each entry's help, what it needs before it starts (CommandNeeds) and
-// where it runs. This file applies the needs and calls the entry; a command the table has no Run for yet still runs from the
-// switch below. A test (CliHelpTests) fails when the table, the switch and docs/cli.md disagree.
+// where it runs. This file applies the needs and calls the entry; only `help` and an unknown name are left to the switch below.
+// A test (CliHelpTests) fails when the table and docs/cli.md disagree.
 
 var cmd = args.FirstOrDefault() ?? "help";
 // `factory-s2 <command> --help` and `-h` show that command's help instead of running it; `factory-s2 --help` shows the list.
@@ -52,7 +44,7 @@ try
             Console.Error.WriteLine(sandboxProblem);
             return 2;
         }
-        // A stale runner image (no browser declared) only matters to a run that binds UI pages: the run block refuses that one,
+        // A stale runner image (no browser declared) only matters to a run that binds UI pages: `run` refuses that one,
         // after the handover is read. Other commands and runs get a warning at most.
         if (sandboxNames.Contains("docker") && !(forRun && sandboxNames.Contains("local"))
             && await SandboxPreflight.StaleImageProblemAsync(sandboxNames, ContainerEngine.Name, SandboxPreflight.RealEngine(ContainerEngine.Name),
@@ -65,225 +57,9 @@ try
             Console.Error.WriteLine("warning: " + localWarning);
     }
     if (command?.Run is { } runEntry)
-        return await runEntry(new CommandInput(cmd, args.Skip(1).ToArray(), opts, repoMap, Console.In, Console.Out, Console.Error, CancellationToken.None));
+        return await runEntry(new CommandInput(cmd, args.Skip(1).ToArray(), opts, repoMap, Console.In, Console.Out, Console.Error, CancellationToken.None, staleImageProblem));
     switch (cmd)
     {
-        case "run":
-        {
-            SafeConsole.Install(); // a closed terminal must not be able to crash the run before its end is recorded
-            // --repair <failed run id>: cut from that run's integration branch, re-run only the tasks its failures blame.
-            var repairOf = opts.GetValueOrDefault("repair");
-            // A brand-new project has no repository yet: create it with an empty baseline before anything reads it.
-            if (repairOf is null
-                && await GitWorkspace.EnsureRepoAsync(Required(opts, "repo"),
-                    opts.GetValueOrDefault("base") ?? Environment.GetEnvironmentVariable("FACTORY_BASE_BRANCH") ?? "main",
-                    CancellationToken.None) is { } created)
-                Console.WriteLine(created);
-            // A repair cuts from the failed run's integration branch, which is `change/<name>` for a change run: its stored handover says so.
-            if (repairOf is not null)
-            {
-                var stored = FactorySettings.FromEnvironment(Required(opts, "repo"), opts.GetValueOrDefault("registry"), null);
-                GitWorkspace.ChangeOf = id => ServiceWiring.ChangeNameOf(stored.HandoverCopyPath(id));
-            }
-            var settings = FactorySettings.FromEnvironment(
-                Required(opts, "repo"), opts.GetValueOrDefault("registry"),
-                repairOf is null ? opts.GetValueOrDefault("base") : GitWorkspace.IntegrationBranch(repairOf));
-            settings = settings with
-            {
-                Repos = repoMap.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)),
-            };
-            var runId = opts.GetValueOrDefault("run-id") ?? (repairOf is null ? $"{DateTime.UtcNow:yyyyMMdd-HHmmss}" : $"{repairOf}-r1");
-            Directory.CreateDirectory(settings.StateDir);
-            using var alive = RunLiveness.Hold(settings.RunDir(runId)); // a newer run for the same change checks this before it takes the branch
-            if (settings.Repos is { Count: > 1 } named)
-            {
-                Directory.CreateDirectory(settings.RunDir(runId));
-                await File.WriteAllTextAsync(settings.ReposPath(runId), System.Text.Json.JsonSerializer.Serialize(named));
-            }
-
-            // result.json in the run folder says how this attempt ended and why, whatever the exit path.
-            // An attempt that ended without reaching Finalize (crash, Ctrl+C, workflow error) is ended in the registry too.
-            async Task EndedAsync(RunOutcome o)
-            {
-                using var endLedger = ProgressLedger(settings);
-                await Factory.Harness.Registry.RunAttempt.EndAsync(endLedger, runId, o.Status, o.Reason, CancellationToken.None);
-                if (RunOutcome.NeedsExplaining(o.Status)) Console.WriteLine(ExplainCommand.Hint(runId, Required(opts, "repo")));
-            }
-            try { return await RunOutcomeFile.RecordAsync(settings.RunDir(runId), runId, async () =>
-            {
-            using var cts = new CancellationTokenSource();
-            using var control = RunControlHost.Start(settings.RunDir(runId), runId, cts, holdsRun: alive != null); // Ctrl+C, SIGTERM, SIGHUP and `factory-s2 stop`
-
-            // A change handover builds from the registry commit a person approved on the PR host, read from a worktree at that commit.
-            var handoverArg = Required(opts, "handover");
-            ApprovedRegistry? approvedRegistry = null;
-            if (Directory.Exists(handoverArg))
-            {
-                var approvers = settings.MergePolicy?.Enforcement is Factory.Core.MergeEnforcement.Tiered tiered ? [.. tiered.approvers] : new List<string>();
-                using var startLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
-                var (approved, refusal, _) = await RegistryApproval.StartAsync(handoverArg, settings.RegistryPath, settings.RunDir(runId),
-                    PullRequestHost(opts, settings.RegistryPath) as IApprovalComments, approvers,
-                    opts.GetValueOrDefault("registry-pr"), opts.GetValueOrDefault("registry-commit"), cts.Token,
-                    startLedger, runId);
-                if (refusal is not null)
-                {
-                    await Console.Error.WriteLineAsync("refused: " + refusal);
-                    return new RunOutcome("refused", refusal.ToString(), 4);
-                }
-                if (approved is not null)
-                {
-                    var inCommit = RegistryApproval.InWorktree(handoverArg, approved.Worktree);
-                    if (inCommit is null)
-                    {
-                        var missing = $"registry_handover_missing: {Path.GetFileName(Path.TrimEndingDirectorySeparator(handoverArg))} is not in the registry at {approved.Commit}; freeze and send the change again";
-                        await Console.Error.WriteLineAsync("refused: " + missing);
-                        return new RunOutcome("refused", missing, 4);
-                    }
-                    Console.WriteLine($"registry PR {approved.Pr} is approved at {approved.Commit}; reading the handover from it");
-                    await startLedger.AppendAsync(new LedgerEvent(runId, "S2", "registry_approved", LedgerKinds.RegistryApproved,
-                        Outcome: "approved", Payload: System.Text.Json.JsonSerializer.Serialize(new { change = approved.Change, pr = approved.Pr, commit = approved.Commit })), cts.Token);
-                    settings = settings with { ApprovedRegistry = approved.Worktree };
-                    approvedRegistry = approved;
-                    handoverArg = inCommit;
-                }
-            }
-            var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(handoverArg, settings.StateDir, cts.Token));
-            var parsed = Core.ParseHandover(await File.ReadAllTextAsync(handoverPath, cts.Token));
-            // A resume under a new approved head (S2) builds from S2's handover; units already built are not rebuilt.
-            if (approvedRegistry?.ReapprovedFrom is { } reapprovedFrom && File.Exists(settings.HandoverCopyPath(runId)))
-            {
-                File.Copy(handoverPath, settings.HandoverCopyPath(runId), overwrite: true);
-                Console.WriteLine($"registry PR {approvedRegistry.Pr} is approved at a new head {approvedRegistry.Commit} (was {reapprovedFrom}); re-reading the handover from it");
-            }
-            RequireNewestHandover(Required(opts, "handover"), settings.RegistryPath, opts.ContainsKey(Factory.Harness.Registry.StaleHandover.Flag),
-                resuming: File.Exists(settings.HandoverCopyPath(runId)), Console.Error);
-            settings = settings with { References = RequireReferences(parsed, args, settings.RepoPath, settings.RegistryPath, Console.Error) };
-            var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                .ToDictionary(e => (string)e.Key, e => (string?)e.Value ?? "");
-            // Traces leave the process only when OTEL_EXPORTER_OTLP_ENDPOINT is set (Langfuse or any
-            // OTLP collector); disposing the provider at the end of the run flushes them.
-            using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-            var localCodePrs = CodePrs.IsLocal();
-            if (CodePrs.StartLine(opts, localCodePrs) is { } localLine) Console.WriteLine(localLine);
-            using var services = Services(settings, runId, env, CodePrs.Host(opts, settings.RepoPath, localCodePrs) as IPullRequests
-                ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)),
-                // One PR host per named repo, bound to that repo's path; a dry run writes each repo's PR body in its own folder.
-                (name, path) => CodePrs.Host(opts, path, localCodePrs) as IPullRequests
-                    ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId, name)));
-            // A change run completes its registry PR after the code PR: that PR lives on the registry's host.
-            if (approvedRegistry is not null) services.RegistryHost = PullRequestHost(opts, settings.RegistryPath) as IApprovalComments;
-
-            RequireContracts(parsed, Environment.GetEnvironmentVariable("FACTORY_CONTRACTS"), Console.Error);
-            RequireUiContract(parsed, Console.Error);
-            RequireUiRoutes(parsed);
-            WarnUiClient(parsed, Environment.GetEnvironmentVariable("FACTORY_CODEGEN"), Console.Error);
-            // A criterion with a case that has no check of its own proves nothing: refused before any model call, like the budget gate (exit 4).
-            // A run that already has its plan has spent that call; it is not refused again on resume.
-            if (!File.Exists(settings.PlanPath(runId)))
-            {
-                if (Core.UnprovenCriteriaRefusal(parsed) is { } unprovenText)
-                {
-                    await Console.Error.WriteLineAsync("refused: " + unprovenText);
-                    return new RunOutcome("refused", unprovenText, 4);
-                }
-                if (HandoverChecks.ChecksUnknown(parsed) is { } unknownChecks) await Console.Error.WriteLineAsync("note: " + unknownChecks.Message);
-            }
-            // A handover that binds UI pages needs the browser: start it once in the runner image, the way task checks do, before any model call.
-            if (!parsed.Ui.IsEmpty && staleImageProblem is { } uiStale)
-            {
-                await Console.Error.WriteLineAsync(uiStale.ToString());
-                return new RunOutcome("refused", uiStale.ToString(), 2);
-            }
-            if (staleImageProblem is { } otherStale) await Console.Error.WriteLineAsync("warning: " + otherStale + " (this handover binds no UI pages, so the run goes on)");
-            if (!parsed.Ui.IsEmpty && FallbackSandboxFactory.Parse(Environment.GetEnvironmentVariable("FACTORY_SANDBOX")) is var uiSandboxes && uiSandboxes.Contains("docker") && !uiSandboxes.Contains("local")
-                && await SandboxProbe.BrowserProblemAsync(ContainerEngine.Name, ContainerEngine.Image(Environment.GetEnvironmentVariable),
-                    Environment.GetEnvironmentVariable("FACTORY_CONTAINER_USER") is { Length: > 0 } cu ? cu : null, cts.Token) is { } noBrowser)
-            {
-                await Console.Error.WriteLineAsync(noBrowser.ToString());
-                return new RunOutcome("refused", noBrowser.ToString(), 2);
-            }
-
-            // A new run for an item already over its token budget is refused (a resume of a started run is not new;
-            // started means the workflow copied the handover, so a refused attempt's result.json does not count).
-            if (!File.Exists(settings.HandoverCopyPath(runId)) && File.Exists(handoverPath))
-            {
-                using var handoverDoc = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(handoverPath, cts.Token));
-                if (handoverDoc.RootElement.TryGetProperty("workItem", out var wi) && wi.GetString() is { Length: > 0 } workItem)
-                {
-                    using var budgetLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
-                    var refusal = await Factory.Harness.Registry.ItemBudgetReport.GateAsync(
-                        settings.StateDir, budgetLedger,
-                        Factory.Harness.Policy.BudgetPolicyFile.Load(settings.RepoPath), workItem,
-                        opts.GetValueOrDefault("registry"), DateTimeOffset.UtcNow, cts.Token);
-                    refusal ??= await Factory.Harness.Spending.BudgetStateReader.RefusalAsync(
-                        settings.StateDir, budgetLedger,
-                        Factory.Harness.Policy.CostBudgetPolicyFile.Load(settings.RepoPath), workItem, DateTimeOffset.UtcNow, cts.Token);
-                    if (refusal is not null)
-                    {
-                        await Console.Error.WriteLineAsync("refused: " + refusal);
-                        return new RunOutcome("refused", refusal, 4);
-                    }
-                }
-            }
-
-            if (repairOf is not null && !File.Exists(settings.RepairPath(runId)))
-            {
-                var maxRounds = int.TryParse(Environment.GetEnvironmentVariable("FACTORY_MAX_FIX_ROUNDS"), out var mr) && mr > 0 ? mr : 2;
-                if (Repair.RoundsRefusal(settings, repairOf, maxRounds) is { } tooMany)
-                {
-                    await Console.Error.WriteLineAsync("refused: " + tooMany);
-                    return new RunOutcome("refused", tooMany, 1);
-                }
-                var repair = await Repair.FromFailedRunAsync(services, repairOf, cts.Token);
-                if (repair is null)
-                {
-                    var nothing = $"run {repairOf} recorded no acceptance, token-lint or CI failure that names a task: nothing to repair";
-                    await Console.Error.WriteLineAsync(nothing);
-                    return new RunOutcome("refused", nothing, 1);
-                }
-                if (opts.ContainsKey("diagnose"))
-                {
-                    // A read-only agent explains each blamed task's failure from its trace (a paid call, so opt-in).
-                    await using var checkout = await services.Git.BaselineCheckoutAsync(runId, cts.Token, GitWorkspace.IntegrationBranch(repairOf));
-                    repair = await Factory.S2.Quality.InvestigationRunner.DiagnoseAsync(services, repair, checkout.Path, cts.Token);
-                }
-                Directory.CreateDirectory(settings.RunDir(runId));
-                await File.WriteAllTextAsync(settings.RepairPath(runId), System.Text.Json.JsonSerializer.Serialize(repair), cts.Token);
-                Console.WriteLine($"repairing {repairOf}: re-running {string.Join(", ", repair.Feedback.Keys)}");
-            }
-
-            // A change run (new or resumed): registry main moved on? new approved head? Park as a checkpoint before building anything more.
-            if (approvedRegistry is not null && File.Exists(settings.HandoverCopyPath(runId)) && File.Exists(settings.PlanPath(runId))
-                && await Checkpoint.ResumeGateAsync(services, runId, approvedRegistry, cts.Token) is { } checkpoint)
-            {
-                Console.WriteLine(RunReport.Line(checkpoint));
-                return new RunOutcome(checkpoint.Status, checkpoint.Detail, 3);
-            }
-
-            // The code PR already merged on an earlier attempt: only the registry PR is left; nothing is rebuilt.
-            if (approvedRegistry is not null && await PairedMerge.RecoverCodeMergedAsync(services, runId, approvedRegistry.ReapprovedFrom ?? approvedRegistry.Commit, cts.Token) is { } merged)
-            {
-                var finished = await PairedMerge.FinishAsync(services, runId, approvedRegistry, merged, cts.Token);
-                Console.WriteLine(RunReport.Line(finished));
-                return new RunOutcome(finished.Status, finished.Detail, RunOutcome.ExitCodeOf(finished.Status));
-            }
-
-            Console.WriteLine($"run {runId}: re-run with --run-id {runId} to resume");
-            var result = await WorkflowHost.RunAsync(
-                S2Workflow.Build(services),
-                new StartRun(runId, handoverPath,
-                    repairOf ?? opts.GetValueOrDefault("since"), Factory.Harness.Registry.ResumeCommand.Args(args, runId)),
-                new ConsoleHumanChannel(),
-                cts.Token);
-
-            Console.WriteLine(result is null ? "run ended without a result" : RunReport.Line(result));
-            return result is null
-                ? new RunOutcome("no_result", "run ended without a result", 1)
-                : new RunOutcome(result.Status, result.Detail, RunOutcome.ExitCodeOf(result.Status));
-            }, EndedAsync, async resets => { using var usageLedger = ServiceWiring.ProgressLedger(settings); return await UsageLimitStop.LogAsync(usageLedger, runId, resets, CancellationToken.None); }); }
-            catch (OperationCanceledException) { Console.WriteLine($"run {runId} cancelled"); return 1; } // already recorded as `cancelled` by RecordAsync
-        }
-
         case "help":
         {
             var (text, code) = CliHelp.Run(args.Skip(1).FirstOrDefault());
