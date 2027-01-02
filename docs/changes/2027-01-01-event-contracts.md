@@ -14,3 +14,8 @@ already get TypeScript contracts, `generated/contracts/events/ts/<pack>/<event>.
 - Constraints (min, max, pattern) are dropped by designc's `Domain.read`, so generated types do not enforce them.
 - Before pointing a generated event at a real queue, compare a real message as a fixture in the round-trip test.
 - Without `events:` the handover behaves as before. Transport, topics and envelopes are out of scope.
+- The generated record and its round-trip test are built and run in a real temporary xunit project (`RealCompileTests`, offline, reusing the
+  machine's restored packages; skipped with the reason when `dotnet` or those packages are missing). A second test removes a JSON name from the
+  generated record and shows the round-trip test then fails. The round-trip test checks only the event's own top-level JSON names; the names inside
+  value objects (e.g. `rate_on_line`) are read back equal but their spelling is not asserted.
+

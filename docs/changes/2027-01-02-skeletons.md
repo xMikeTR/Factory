@@ -24,5 +24,9 @@ only the bodies open. C# only. No model is called.
   criteria ids of the element's units and criteria; the task brief lists them.
 - Reported reasons (not created, and why) are in `skeletons.json` in the run folder and the `skeletons` ledger row.
 - The planner runs before the seed, so its brief does not list the gap files; task briefs do.
-- Not proved here: real NSwag output. The interface parser is tested on NSwag-shaped text and the gap file is compiled against it with
-  the C# compiler, but NSwag is not installed where these tests run.
+- Proved against real NSwag (`RealCompileTests`, later change): the pinned NSwag 14.2.0 (`FACTORY_NSWAG`, or `nswag` on PATH, or the official
+  npm package `nswag@14.2.0` installed once into a temp cache) runs with the Factory's own `Codegen.commands`; the gap file is compiled with
+  the generated partial `FaresController` and an unfilled method throws its `GAP` message. If NSwag or `dotnet` cannot be found or installed,
+  the test is reported as skipped with the reason ("could not run"), never as passed. The `skeleton_gaps` gate is also proved end to end in
+  `SkeletonSeedTests` (a scripted task leaves the gap open, verify fails as `skeleton_gaps`, passes once it is filled).
+- Still not proved: a real HTTP request through the compiled controller, and the ASP.NET host wiring (`AddGeneratedHandlers()` in `Program.cs`).
