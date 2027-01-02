@@ -9,7 +9,9 @@ namespace Factory.Harness;
 /// holding their content. The rule, for anything that later re-computes it (a `verify`):
 /// each value is serialised with System.Text.Json to a JSON tree; every object, at every nesting level,
 /// has its keys sorted ordinally (StringComparer.Ordinal); arrays keep their order; the tree is written
-/// compact (no whitespace) as UTF-8; the digest is the lowercase hex SHA-256 of those bytes.
+/// compact (no whitespace) as UTF-8, with System.Text.Json's default escaping (non-ASCII and HTML-sensitive
+/// characters such as angle brackets, ampersand, apostrophe and plus are written as \uXXXX); the digest is the lowercase hex SHA-256 of those bytes.
+/// A verifier outside .NET must reproduce that escaping, or call this helper.
 public static class CanonicalArgs
 {
     public static string Sha256(IDictionary<string, object?> args)
