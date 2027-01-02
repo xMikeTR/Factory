@@ -523,29 +523,6 @@ public sealed partial class DesigncHandoverReader : IHandoverSource
         return (contracts, uncovered);
     }
 
-    /// `property_tests` (designc PR #61): `[{element, property, operation, key?}]`, one line after `p_tests`, absent when empty. Only `idempotent` is
-    /// known; an entry for another property is ignored (a newer designc may carry more), so an old reader never fails on a new property. The element
-    /// must be one of elements.json; `key` is the request header carrying the idempotency key and is left out when the design names none.
-    private static List<PropertyTest> PropertyTests(Dictionary<string, object?> manifest, List<ElementSpec> elements, List<string> errors)
-    {
-        var tests = new List<PropertyTest>();
-        var known = elements.Select(e => e.Id.Value).ToHashSet(StringComparer.Ordinal);
-        foreach (var entry in List(manifest, "property_tests").OfType<Dictionary<object, object?>>())
-        {
-            var element = entry.GetValueOrDefault("element")?.ToString();
-            var property = entry.GetValueOrDefault("property")?.ToString();
-            var operation = entry.GetValueOrDefault("operation")?.ToString();
-            var key = entry.GetValueOrDefault("key")?.ToString();
-            if (property != "idempotent") continue;
-            if (string.IsNullOrWhiteSpace(element) || string.IsNullOrWhiteSpace(operation)) { errors.Add("handover.yaml: every property test needs element, property and operation"); continue; }
-            if (!known.Contains(element)) { errors.Add($"handover.yaml: property test element '{element}' is not an element of elements.json"); continue; }
-            if (!string.IsNullOrEmpty(key) && !Regex.IsMatch(key, "^[A-Za-z0-9-]+$")) { errors.Add($"handover.yaml: property test key '{key}' is not a header name"); continue; }
-            if (tests.Any(t => t.Element == element && t.Operation == operation)) { errors.Add($"handover.yaml: property test {property} of {element} {operation} is listed twice"); continue; }
-            tests.Add(new PropertyTest(element, property, operation, string.IsNullOrEmpty(key) ? FSharpOption<string>.None : FSharpOption<string>.Some(key)));
-        }
-        return tests;
-    }
-
     /// `pobserve` (designc docs/p-conformance.md): `[{spec, events, elements}]`, the P spec monitors the run's logs must satisfy, absent when empty.
     /// A spec name is a plain P identifier because it is put on a command line.
     private static List<PObserveSpec> PObserve(Dictionary<string, object?> manifest, List<string> errors)

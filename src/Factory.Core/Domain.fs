@@ -246,11 +246,16 @@ type ElementAllows = { Element: ElementId; Allows: ElementId list }
 /// A design property the code is asked to prove (handover.yaml `property_tests`, designc >= PR #61): the element, the property
 /// (`idempotent`), the HTTP operation it serves (OpenAPI operationId) and, for idempotent, the request header that carries the key
 /// (`key`, absent when the design names none). The Factory generates a test from it; it never authors one with a model.
+/// `retry` and `timeout` (designc Slice 3a) are about a call the element makes: `Rel` is that arrow's two ends (elements.json ids as
+/// drawn), `Retries` the declared retries after the first attempt (`retry`) and `TimeoutMs` the declared timeout in ms (`timeout`).
 type PropertyTest =
     { Element: string
       Property: string
       Operation: string
-      Key: string option }
+      Key: string option
+      Rel: (string * string) option
+      Retries: int option
+      TimeoutMs: int option }
 
 /// One unit of a change handover (handover.yaml `units`): a requirement or a work item, built in `Order`. `Elements` are the
 /// design elements the unit is about, `InScope` the ones it may build, `Touches` the nodes it edits (from its landing changes).

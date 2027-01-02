@@ -135,10 +135,10 @@ module PropertyTests =
         (results |> List.choose (function Ok p -> Some p | Error _ -> None)),
         (results |> List.choose (function Error e -> Some e | Ok _ -> None))
 
-    let private rowsLiteral (rows: string list) =
+    let rowsLiteral (rows: string list) =
         "ScenarioRuntime.Rows(" + (rows |> List.map ApiScenarios.csString |> String.concat ", ") + ")"
 
-    let private dictLiteral (kv: (string * string) list) =
+    let dictLiteral (kv: (string * string) list) =
         if kv.IsEmpty then "new Dictionary<string, string>()"
         else "new Dictionary<string, string> { " + (kv |> List.map (fun (k, v) -> $"[{ApiScenarios.csString k}] = {ApiScenarios.csString v}") |> String.concat ", ") + " }"
 

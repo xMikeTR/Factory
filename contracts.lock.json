@@ -1,5 +1,5 @@
 {
-  "designc_commit": "8113c3fdba13828402e89c3ff2058cabede1a4a3",
+  "designc_commit": "e31ac649e13aa08ae9411f3c21b824452fd53375",
   "files": [
     {
       "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/ledger_schema.json",
@@ -96,6 +96,14 @@
     {
       "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/handover-acceptance-checks.json",
       "source": "docs/handover-acceptance-checks.example.json"
+    },
+    {
+      "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/handover-property-tests.schema.json",
+      "source": "docs/handover-property-tests.schema.json"
+    },
+    {
+      "fixture": "tests/Factory.Integration.Tests/Fixtures/designc/handover-property-tests.json",
+      "source": "docs/handover-property-tests.example.json"
     }
   ]
 }

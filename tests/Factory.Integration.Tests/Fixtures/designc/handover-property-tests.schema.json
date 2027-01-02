@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "designc.handover.property-tests/1",
+  "title": "Handover property tests",
+  "description": "The `property_tests` line of handover.yaml (a JSON array): design properties the Factory proves in generated code. Three properties exist. `idempotent` (an element declares d.idempotent: yes and serves an HTTP operation): the same request twice, same key, same answer. `retry` and `timeout` (Slice 3a, an arrow that names d.exercised.by, the id of an API scenario whose operation its source element serves, and declares d.retry or d.timeout): `element` is the arrow's source, `rel` the arrow as elements.json ids, `operation` the scenario's operation. `retries` counts retries after the first attempt (`d.retry none` is 0; fixed or backoff need a whole d.retry.max, else no entry); `timeout_ms` is d.timeout. Without d.exercised.by nothing is generated and the badge stays declared. A reader that does not know a property ignores the entry. The Factory proves the number of attempts and the time to give up only; backoff shape and jitter are not checked. Proof is recorded as a `check` event with proof: code and, for an arrow, `rel`. designc owns this contract; docs/handover-property-tests.example.json is the shared fixture.",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "oneOf": [
+      {
+        "type": "object",
+        "required": ["element", "property", "operation"],
+        "additionalProperties": false,
+        "properties": {
+          "element": { "type": "string", "description": "An elements.json id." },
+          "property": { "const": "idempotent" },
+          "operation": { "type": "string" },
+          "key": { "type": "string", "description": "The request header carrying the idempotency key; left out when none is declared." }
+        }
+      },
+      {
+        "type": "object",
+        "required": ["element", "property", "operation", "rel", "retries"],
+        "additionalProperties": false,
+        "properties": {
+          "element": { "type": "string", "description": "The arrow's source, an elements.json id." },
+          "property": { "const": "retry" },
+          "operation": { "type": "string", "description": "The operation of the scenario named by d.exercised.by." },
+          "rel": { "$ref": "#/$defs/rel" },
+          "retries": { "type": "integer", "minimum": 0, "description": "Retries after the first attempt." }
+        }
+      },
+      {
+        "type": "object",
+        "required": ["element", "property", "operation", "rel", "timeout_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "element": { "type": "string", "description": "The arrow's source, an elements.json id." },
+          "property": { "const": "timeout" },
+          "operation": { "type": "string", "description": "The operation of the scenario named by d.exercised.by." },
+          "rel": { "$ref": "#/$defs/rel" },
+          "timeout_ms": { "type": "integer", "minimum": 1, "description": "d.timeout in milliseconds; the Factory skips a value above 30000 with a reason." }
+        }
+      }
+    ]
+  },
+  "$defs": {
+    "rel": {
+      "type": "object",
+      "required": ["from", "to"],
+      "additionalProperties": false,
+      "properties": { "from": { "type": "string" }, "to": { "type": "string" } }
+    }
+  }
+}
