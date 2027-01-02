@@ -162,7 +162,15 @@ public sealed class FactoryServices(
 
     public ValueTask LogAsync(string runId, string stage, string kind, string? outcome = null, string? payload = null,
         string? teamId = null, string? taskId = null, CancellationToken ct = default) =>
-        Ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, kind, TaskId: taskId, TeamId: teamId, Outcome: outcome, Payload: payload), ct);
+        Ledger.LogAsync(runId, stage, kind, outcome, payload, teamId, taskId, ct);
+}
+
+public static class LedgerLogging
+{
+    /// One S2 ledger row; what `FactoryServices.LogAsync` wraps, so a module holding only the ledger can log the same way.
+    public static ValueTask LogAsync(this ILedger ledger, string runId, string stage, string kind, string? outcome = null, string? payload = null,
+        string? teamId = null, string? taskId = null, CancellationToken ct = default) =>
+        ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, kind, TaskId: taskId, TeamId: teamId, Outcome: outcome, Payload: payload), ct);
 }
 
 /// regeneration.json. `Reasons` says why each task re-runs; a file without it (an earlier Factory's) still loads, with none.

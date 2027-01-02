@@ -26,17 +26,17 @@ public static class SkeletonSeed
     public static SkeletonsFile? Load(string runDir) =>
         System.IO.File.Exists(PathOf(runDir)) ? JsonSerializer.Deserialize<SkeletonsFile>(System.IO.File.ReadAllText(PathOf(runDir))) : null;
 
-    public static async Task SeedAsync(FactoryServices svc, string runId, Handover handover, CancellationToken ct)
+    public static async Task SeedAsync(CodegenSettings codegen, WorkspaceSettings workspace, GitWorkspace primaryGit, IReadOnlyDictionary<string, GitWorkspace> repoGits, ILedger ledger, string runId, Handover handover, CancellationToken ct)
     {
-        var runDir = svc.Settings.Workspace.RunDir(runId);
-        if (!svc.Settings.Codegen.CodegenSkeletons || !svc.Settings.Codegen.CodegenOn || System.IO.File.Exists(PathOf(runDir))) return;
+        var runDir = workspace.RunDir(runId);
+        if (!codegen.CodegenSkeletons || !codegen.CodegenOn || System.IO.File.Exists(PathOf(runDir))) return;
         if (!System.IO.File.Exists(Path.Combine(CodegenPhase.WorkDir(runDir), "manifest.json"))) return; // nothing was generated, so there is no interface to implement
         var repos = handover.Elements.Select(e => e.Repo is { } r ? r.Value : ".").Distinct().Order(StringComparer.Ordinal).ToList();
 
         var planned = new List<(string Repo, string Integration, GitWorkspace Git, Skeletons.Plan Plan)>();
         foreach (var repo in repos)
         {
-            var git = repo != "." && svc.RepoGits.TryGetValue(repo, out var g) ? g : svc.Git;
+            var git = CodegenPhase.GitFor(primaryGit, repoGits, repo);
             var integration = git.IntegrationPath(runId);
             var files = await git.RepoFilesAsync(integration, ct);
             var tree = new Skeletons.Tree(ListModule.OfSeq(files), FuncConvert.FromFunc<string, FSharpOption<string>>(p => Read(integration, p)), Read(integration, Skeletons.templatePath));
@@ -46,7 +46,7 @@ public static class SkeletonSeed
         var problems = planned.SelectMany(p => p.Plan.Problems.Select(x => $"{p.Repo}: {x}")).ToArray();
         if (problems.Length > 0)
         {
-            await svc.LogAsync(runId, "skeletons", LedgerKinds.Codegen, "blocked", JsonSerializer.Serialize(new { problems }), ct: ct);
+            await ledger.LogAsync(runId, "skeletons", LedgerKinds.Codegen, "blocked", JsonSerializer.Serialize(new { problems }), ct: ct);
             throw new FactoryRejectedException("skeleton handlers cannot be set up (codegen.skeletons is on)", problems);
         }
 
@@ -61,7 +61,7 @@ public static class SkeletonSeed
         }
         var reported = planned.SelectMany(p => p.Plan.Reported.Select(r => new SkeletonReport($"{p.Repo}: {r.Subject}", r.Reason))).ToList();
         await System.IO.File.WriteAllTextAsync(PathOf(runDir), JsonSerializer.Serialize(new SkeletonsFile(rows, reported)), ct);
-        await svc.LogAsync(runId, "skeletons", LedgerKinds.Codegen, rows.Count > 0 ? "seeded" : "none",
+        await ledger.LogAsync(runId, "skeletons", LedgerKinds.Codegen, rows.Count > 0 ? "seeded" : "none",
             JsonSerializer.Serialize(new { files = rows.Select(r => r.path), reported }), ct: ct);
     }
 

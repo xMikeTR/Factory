@@ -37,7 +37,7 @@ public sealed class EventCodegenTests
         var gen = new FakeCodeGenerator();
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: gen,
             shapeHandover: b => b.WithEvents(Events(Element)));
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         Assert.Equal(0, gen.Calls);
         var record = await File.ReadAllTextAsync(Out(h, Csharp));
         Assert.Contains("JsonPropertyName(\"rate_on_line\")", record);
@@ -56,7 +56,7 @@ public sealed class EventCodegenTests
         async Task<(string Manifest, string Record, string Test)> RunAsync()
         {
             using var h = await HarnessAsync();
-            await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+            await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
             var manifest = await File.ReadAllTextAsync(Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile));
             return (manifest, await File.ReadAllTextAsync(Out(h, Csharp)), await File.ReadAllTextAsync(Out(h, RoundTrip)));
         }
@@ -67,7 +67,7 @@ public sealed class EventCodegenTests
     public async Task A_type_with_no_generated_form_ends_the_run_and_names_the_field()
     {
         using var h = await HarnessAsync(fieldType: "blob");
-        var finished = await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        var finished = await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         Assert.Equal("codegen_failed", finished?.Status);
         Assert.Contains("amount", finished!.Detail);
         Assert.Contains("blob", finished.Detail);
@@ -78,7 +78,7 @@ public sealed class EventCodegenTests
     {
         var types = MapModule.OfSeq(new[] { Tuple.Create("id", "Guid"), Tuple.Create("money", "string") });
         using var h = await HarnessAsync(settings: s => s with { Codegen = s.Codegen with { CodegenEventTypes = types } });
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         Assert.Contains("Guid OrderId", await File.ReadAllTextAsync(Out(h, Csharp)));
     }
 
@@ -86,21 +86,21 @@ public sealed class EventCodegenTests
     public async Task Seeding_puts_the_files_in_the_generated_area_and_drift_is_reported()
     {
         using var h = await HarnessAsync();
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-        await CodegenPhase.SeedAsync(h.Services, TeamHarness.RunId, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().SeedAsync(TeamHarness.RunId, default);
         var integration = h.Services.Git.IntegrationPath(TeamHarness.RunId);
         Assert.True(File.Exists(Path.Combine(integration, Csharp)));
         Assert.True(File.Exists(Path.Combine(integration, RoundTrip)));
-        Assert.Empty(CodegenPhase.Drift(h.Services, TeamHarness.RunId));
+        Assert.Empty(h.Services.DriftOf(TeamHarness.RunId));
         File.AppendAllText(Path.Combine(integration, Csharp), "// edit\n");
-        Assert.Equal([$"modified: {Csharp}"], Assert.Single(CodegenPhase.Drift(h.Services, TeamHarness.RunId)).Drift.ToArray());
+        Assert.Equal([$"modified: {Csharp}"], Assert.Single(h.Services.DriftOf(TeamHarness.RunId)).Drift.ToArray());
     }
 
     [Fact]
     public async Task The_manifest_lists_the_events_for_the_boundary_check_and_a_hand_written_type_of_that_name_is_a_finding()
     {
         using var h = await HarnessAsync();
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         var events = CodegenPhase.BoundaryEvents(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId), ".");
         Assert.Equal([("orders", "OrderPlaced", "cs")], events.ToArray());
         var added = ListModule.OfSeq(new[] { Tuple.Create("src/Own.cs", ListModule.OfSeq(new[] { Tuple.Create(3, "public record OrderPlaced(string Id);") })) });
@@ -115,7 +115,7 @@ public sealed class EventCodegenTests
     public async Task The_generated_files_are_named_in_the_task_and_planner_briefs_and_a_handover_without_events_is_unchanged()
     {
         using var h = await HarnessAsync();
-        await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default);
         var files = CodegenPhase.GeneratedFiles(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
         var task = Plans.Task("T-001", Plans.Auto("x", "true"));
         var brief = Factory.S2.Teams.Briefs.Task(h.Handover, task, [], null, null, null, generated: files).Text;
