@@ -62,7 +62,7 @@ public sealed class RealCompileTests
     {
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: new FakeCodeGenerator(),
             shapeHandover: b => b.WithEvents(Events));
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
         var work = Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)), "out", ".", "generated", "contracts");
         var dir = Temp("events");
         try
@@ -107,9 +107,9 @@ public sealed class RealCompileTests
         var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: new RealNswagGenerator(),
             shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, Openapi),
             shapeSettings: s => s with { Codegen = s.Codegen with { CodegenSkeletons = true } });
-        Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
-        await CodegenPhase.SeedAsync(h.Services, TeamHarness.RunId, default);
-        await SkeletonSeed.SeedAsync(h.Services, TeamHarness.RunId, h.Handover, default);
+        Assert.Null(await h.Services.CodegenOf().GenerateAsync(TeamHarness.RunId, h.Handover, default));
+        await h.Services.CodegenOf().SeedAsync(TeamHarness.RunId, default);
+        await h.Services.SeedSkeletonsAsync(TeamHarness.RunId, h.Handover, default);
         return (h, h.Services.Git.IntegrationPath(TeamHarness.RunId));
     }
 
