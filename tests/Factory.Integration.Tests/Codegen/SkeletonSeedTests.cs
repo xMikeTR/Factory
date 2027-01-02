@@ -8,17 +8,19 @@ using Factory.S2;
 using Factory.S2.Teams;
 using Microsoft.FSharp.Collections;
 using Xunit;
+using static Factory.Integration.Tests.Support.ScriptedChatClient;
 
 namespace Factory.Integration.Tests.Generation;
 
 /// Skeletons with marked gaps: the gap file is made once, before any model call, compiles against the generated interface, is left alone
 /// when an implementation exists, and a task that leaves a gap throwing fails by name. The generator here writes NSwag's interface shape
-/// (NSwag itself is not installed where these run); the compile test proves the gap file against that shape with a real C# compiler.
+/// (always runs); RealCompileTests runs the real pinned NSwag when it can be found.
 public sealed class SkeletonSeedTests
 {
     private const string Path1 = "contracts/openapi/fare-quotes.yaml";
     private const string Server = "generated/contracts/csharp/FareQuotes/FareQuotes.Server.g.cs";
     private const string Gap = "src/Fares.Portal/FareQuotesHandler.cs";
+    private const string Marker = "src/Fares.Portal/Marker.txt";
 
     private const string Interface = """
         namespace Contracts.FareQuotes
@@ -142,9 +144,9 @@ public sealed class SkeletonSeedTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 
-    private static PlannedTask Task(string id, string element, string write) =>
+    private static PlannedTask Task(string id, string element, string write, params VerifyEntry[] verify) =>
         new(TaskId.NewTaskId(id), "t", "i", ListModule.OfSeq([ElementId.NewElementId(element)]), ListModule.OfSeq([Plans.Pattern(write)]),
-            FSharpList<PathPattern>.Empty, FSharpList<TaskId>.Empty, FSharpList<DecisionId>.Empty, FSharpList<VerifyEntry>.Empty, Microsoft.FSharp.Core.FSharpOption<string>.None);
+            FSharpList<PathPattern>.Empty, FSharpList<TaskId>.Empty, FSharpList<DecisionId>.Empty, ListModule.OfSeq(verify), Microsoft.FSharp.Core.FSharpOption<string>.None);
 
     private static SkeletonsFile Rows() => new([new SkeletonRow(".", Gap, "E1", "IFareQuotesController", [new SkeletonGap("op", "REQ-1"), new SkeletonGap("listThings", "")], null)], []);
 
@@ -161,6 +163,30 @@ public sealed class SkeletonSeedTests
         Assert.Null(SkeletonGate.Failure(Rows(), plan, "T-2", ".", _ => "a => 1;")); // filled
         Assert.Null(SkeletonGate.Failure(Rows(), plan, "T-2", "Other", _ => text)); // another repo
         Assert.Contains("is missing", SkeletonGate.Failure(Rows(), plan, "T-2", ".", _ => null)); // moved or deleted: not a way out
+    }
+
+    private static readonly IReadOnlyDictionary<string, DecisionAnswer> NoAnswers = new Dictionary<string, DecisionAnswer>();
+
+    [Fact]
+    public async Task A_task_that_leaves_the_gap_throwing_fails_verify_as_skeleton_gaps_and_passes_once_it_fills_it_in()
+    {
+        var filled = "namespace Handlers.FareQuotes;\npublic sealed class FareQuotesHandler { }\n";
+        var model = new ScriptedChatClient(
+            Say("Approach: fill the gap"),
+            Call("write_file", new { path = Marker, content = "x\n" }), Call("declare_done", new { summary = "left the gap open" }), Say("done"),
+            Call("write_file", new { path = Gap, content = filled }), Call("declare_done", new { summary = "filled" }), Say("done"));
+        using var run = await TeamHarness.CreateAsync(model, new Limits(8, 3), codegen: new NswagShape(), shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "openapi: 3.0.0\n"),
+            shapeSettings: s => s with { Codegen = s.Codegen with { CodegenSkeletons = true } });
+        await SeededAsync(run);
+        var task = Task("T-001", run.Handover.Elements.Head.Id.Value, "src/Fares.Portal/**", Plans.Auto("marker exists", $"test -f {Marker}"));
+
+        var result = await new TeamRunner(run.Services, run.Handover, TeamHarness.RunId).RunAsync(TeamHarness.TeamOf(task), NoAnswers, default);
+
+        Assert.True(result.Status == TeamStatus.Passed, string.Join("\n", run.Rows(LedgerKinds.Verify).Select(r => $"{r.Stage} {r.Outcome} {r.Payload}")));
+        Assert.Equal(0, model.Remaining);
+        Assert.Single(run.Rows(LedgerKinds.Verify), e => e.Stage == "skeleton_gaps" && e.Outcome == "blocked");
+        Assert.Contains("GAP op", string.Join("\n", model.Requests.SelectMany(r => r).Select(m => m.Text))); // the agent is told which gap is open
+        Assert.Contains(run.Rows(LedgerKinds.Verify), e => e.Stage == "skeleton_gaps" && e.Outcome == "clean");
     }
 
     [Theory]
