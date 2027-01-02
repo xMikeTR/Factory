@@ -18,7 +18,10 @@ public sealed class RunCommandTests : IDisposable
     private readonly string _dir = Directory.CreateTempSubdirectory("factory-run-cmd-").FullName;
     private readonly Dictionary<string, string?> _savedEnv;
 
-    private static readonly string[] OtherEnv = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OTEL_EXPORTER_OTLP_ENDPOINT"];
+    private static readonly string[] OtherEnv = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "LANGFUSE_HOST", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", // FactoryTelemetry derives an OTLP endpoint from these
+        "FACTORY_STATE_DIR", "FACTORY_SANDBOX", "FACTORY_GATEWAY_KEY", "FACTORY_GATEWAY_URL", "FACTORY_REVIEWER_SAME_FAMILY",
+        "FACTORY_MAX_PLANNER_ATTEMPTS", "FACTORY_MAX_FIX_ROUNDS"];
     private static readonly string[] NoFlags = [];
 
     public RunCommandTests()

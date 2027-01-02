@@ -103,7 +103,7 @@ public static class RunCommand
     /// One attempt, under its own cancellation (Ctrl+C, SIGTERM, SIGHUP and `factory-s2 stop`).
     private static async Task<RunOutcome> AttemptAsync(RunArgs run, FactorySettings settings, bool holdsRun)
     {
-        using var cts = new CancellationTokenSource();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(run.I.Ct);
         using var control = RunControlHost.Start(settings.RunDir(run.RunId), run.RunId, cts, holdsRun: holdsRun);
         var start = await StartFromRegistryAsync(settings, run.Opts, run.RunId, () => PullRequestHost(run.Opts, settings.RegistryPath) as IApprovalComments,
             run.Out, run.Error, cts.Token);
