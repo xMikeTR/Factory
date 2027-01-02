@@ -8,11 +8,15 @@ using Factory.Harness.Policy;
 namespace Factory.S2;
 
 /// Catalog routing for one run: routes every (task, role) pair, records the ladders and prices turns. Stateful (which run it
-/// routed, the imported prices), so the services hold one instance; copies from `ForRepo` share it.
+/// routed, the imported prices), so the services hold one instance; a `ForRepo` copy gets its own, seeded by `Copy`.
 public sealed class RunRouting(FactoryServices svc)
 {
 
     private string? _routedRun;
+
+    /// A copy with what this one knows so far (the routed run, the prices read); each then loads and routes on its own. RunRouting
+    /// reads only what every ForRepo copy of the services shares (settings, ledger, agents, routing setup), so the copy keeps `svc`.
+    internal RunRouting Copy() => (RunRouting)MemberwiseClone();
 
     /// Routes every (task, role) pair of the run once, hands the ladders to the agents, and (when `logRows`) writes one
     /// `route` ledger row per pair. Throws FactoryRejectedException, listing the reasons, when a pair has no eligible

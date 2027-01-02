@@ -195,8 +195,8 @@ public sealed class FactoryServices(
     public FactoryServices ForRepo(string? repo)
     {
         if (repo is null || !RepoGits.TryGetValue(repo, out var git)) return this;
-        _ = Router; // built before the clone, so the copy shares this instance (and its routed run and prices)
         var copy = (FactoryServices)MemberwiseClone();
+        copy._router = _router?.Copy(); // the copy keeps what this one knew so far (routed run, prices) and then goes its own way, as before the move
         copy.Git = git;
         return copy;
     }
@@ -230,7 +230,7 @@ public sealed class FactoryServices(
     public RoutingSetup? Routing { get; } = routing;
 
     private RunRouting? _router;
-    /// Routes the run's (task, role) pairs and prices turns; one instance, shared by the copies ForRepo returns.
+    /// Routes the run's (task, role) pairs and prices turns. Each copy ForRepo returns has its own, seeded from this one at the copy.
     public RunRouting Router => _router ??= new RunRouting(this);
 
     /// The run entered a stage: Build's Runs shows the latest. `index` of `total` counts steps inside the stage (task 3 of 7).
