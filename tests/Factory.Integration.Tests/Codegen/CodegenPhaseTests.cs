@@ -20,9 +20,8 @@ public sealed class CodegenPhaseTests
             shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, yaml));
 
     /// The module from its groups and two fakes: no FactoryServices, no harness, no git repo.
-    private static async Task<(CodegenPhase Phase, MemoryLedger Ledger, WorkspaceSettings Workspace, Handover Handover, FakeCodeGenerator Gen)> StandaloneAsync(bool on, string yaml = "openapi: 3.0.0\n")
+    private static async Task<(CodegenPhase Phase, MemoryLedger Ledger, WorkspaceSettings Workspace, Handover Handover, FakeCodeGenerator Gen)> StandaloneAsync(string dir, bool on, string yaml = "openapi: 3.0.0\n")
     {
-        var dir = Directory.CreateTempSubdirectory("codegen-standalone-").FullName;
         var handover = await new DesigncHandoverReader().LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "handover"), S2Config.Default, CancellationToken.None);
         handover = handover.WithContract(handover.Elements.Head.Id.Value, Path1, yaml);
         var workspace = new WorkspaceSettings(RepoPath: dir, StateDir: Path.Combine(dir, "state"));
@@ -35,20 +34,30 @@ public sealed class CodegenPhaseTests
     [Fact]
     public async Task The_module_generates_from_its_groups_and_adapters_alone()
     {
-        var (phase, ledger, workspace, handover, gen) = await StandaloneAsync(on: true);
-        Assert.Null(await phase.GenerateAsync(TeamHarness.RunId, handover, default));
-        Assert.Equal("generated", Assert.Single(ledger.Events, e => e.Kind == LedgerKinds.Codegen).Outcome);
-        Assert.Equal(1, gen.Calls);
-        Assert.True(File.Exists(Path.Combine(CodegenPhase.WorkDir(workspace.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile)));
+        var dir = Directory.CreateTempSubdirectory("codegen-standalone-").FullName;
+        try
+        {
+            var (phase, ledger, workspace, handover, gen) = await StandaloneAsync(dir, on: true);
+            Assert.Null(await phase.GenerateAsync(TeamHarness.RunId, handover, default));
+            Assert.Equal("generated", Assert.Single(ledger.Events, e => e.Kind == LedgerKinds.Codegen).Outcome);
+            Assert.Equal(1, gen.Calls);
+            Assert.True(File.Exists(Path.Combine(CodegenPhase.WorkDir(workspace.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile)));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     [Fact]
     public async Task The_module_with_codegen_off_logs_off_and_never_calls_the_generator()
     {
-        var (phase, ledger, _, handover, gen) = await StandaloneAsync(on: false);
-        Assert.Null(await phase.GenerateAsync(TeamHarness.RunId, handover, default));
-        Assert.Equal("off", Assert.Single(ledger.Events, e => e.Kind == LedgerKinds.Codegen).Outcome);
-        Assert.Equal(0, gen.Calls);
+        var dir = Directory.CreateTempSubdirectory("codegen-standalone-").FullName;
+        try
+        {
+            var (phase, ledger, _, handover, gen) = await StandaloneAsync(dir, on: false);
+            Assert.Null(await phase.GenerateAsync(TeamHarness.RunId, handover, default));
+            Assert.Equal("off", Assert.Single(ledger.Events, e => e.Kind == LedgerKinds.Codegen).Outcome);
+            Assert.Equal(0, gen.Calls);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     [Fact]
