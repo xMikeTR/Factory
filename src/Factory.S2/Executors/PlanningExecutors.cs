@@ -115,7 +115,8 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
         var runId = msg.RunId;
         if (msg.Since is not { } since || File.Exists(svc.Settings.PlanPath(runId))) return;
         var earlier = await File.ReadAllTextAsync(svc.Settings.PlanPath(since), ct);
-        var reasons = Core.RedraftReasons(svc.LoadHandover(since), handover, earlier);
+        // A repair keeps its blamed-task selection: it never redrafts here.
+        var reasons = File.Exists(svc.Settings.RepairPath(runId)) ? [] : Core.RedraftReasons(svc.LoadHandover(since), handover, earlier);
         if (reasons.Length > 0)
         {
             foreach (var reason in reasons) await Console.Error.WriteLineAsync($"redraft: {reason}");

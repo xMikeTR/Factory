@@ -243,7 +243,7 @@ module DesignChanges =
 
     let private observeChanges els (b: Handover) (a: Handover) =
         diffBy (fun (p: PObserveSpec) -> p.Spec) b.PObserve a.PObserve
-        |> List.map (fun (k, x, y) -> change "p spec" k (resolveAll els ((x @ y) |> List.collect (fun p -> p.Elements))))
+        |> List.map (fun (k, x, y) -> change "p spec" k (match (x @ y) |> List.collect (fun p -> p.Elements) with [] -> None | named -> resolveAll els named))
 
     let private uncheckedChanges els (b: Handover) (a: Handover) =
         oneSided b.UiUnchecked a.UiUnchecked |> List.map (fun k -> change "ui unchecked" k (resolve els k))
