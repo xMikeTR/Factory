@@ -56,7 +56,7 @@ public static class PullRequestBody
         MergeVerdict verdict, IReadOnlyList<string> deferred, int lines, string? mergeOrderNote, CancellationToken ct)
     {
         var rows = new List<LedgerEvent>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct)) rows.Add(e);
+        await foreach (var e in svc.Ledger.ReadAsync(runId, ct)) if (Used(e)) rows.Add(e); // tool calls and task history are not kept
         var sections = new PrBodySections(
             Unit: UnitSection(handover, rows),
             Review: Review(svc.Reviewer.Independence.IsSameFamily, rows),
@@ -125,6 +125,11 @@ public static class PullRequestBody
         if (review.Accepted.Count > 0) { sb.AppendLine().AppendLine("Accepted by a designer with these findings open:"); foreach (var a in review.Accepted) sb.AppendLine($"- {a}"); }
         return sb.ToString();
     }
+
+    /// The rows some section reads; the rest of the run's history is dropped as it streams.
+    private static bool Used(LedgerEvent e) =>
+        e.Kind is LedgerKinds.UnitGate or LedgerKinds.Review or LedgerKinds.UiSkipped
+        || e.Stage is "restore" or "quality" or "mutation" or "depth" or FlakeRerun.Stage;
 
     private static string Prefixed(string? section) => section is null ? "" : "\n" + section;
 
