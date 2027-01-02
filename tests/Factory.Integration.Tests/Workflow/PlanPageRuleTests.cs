@@ -38,7 +38,7 @@ public sealed class PlanPageRuleTests
         var ui = UiHandoverDir.Create();
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), ui, seed: MovePlacementsToChild);
         using var _ = s.Harness;
-        var missing = await s.Harness.Services.PagesMissingPlacementsAsync(s.Handover, TeamHarness.RunId, default);
+        var missing = await Factory.S2.UiPlacements.PagesMissingPlacementsAsync(s.Harness.Services, s.Handover, TeamHarness.RunId, default);
         Assert.Empty(missing);
     }
 
@@ -48,7 +48,7 @@ public sealed class PlanPageRuleTests
         var ui = UiHandoverDir.Create();
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), ui, seed: repo => File.Delete(Path.Combine(repo, Page)));
         using var _ = s.Harness;
-        var missing = await s.Harness.Services.PagesMissingPlacementsAsync(s.Handover, TeamHarness.RunId, default);
+        var missing = await Factory.S2.UiPlacements.PagesMissingPlacementsAsync(s.Harness.Services, s.Handover, TeamHarness.RunId, default);
         Assert.Equal(Placements(ui).OrderBy(x => x), missing[Page].OrderBy(x => x));
     }
 
@@ -67,7 +67,7 @@ public sealed class PlanPageRuleTests
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), ui, seed: repo => File.Delete(Path.Combine(repo, Page)),
             shapeSettings: st => st with { Repos = new Dictionary<string, string> { ["Ui"] = other } });
         using var _ = s.Harness;
-        var missing = await s.Harness.Services.PagesMissingPlacementsAsync(s.Handover, TeamHarness.RunId, default);
+        var missing = await Factory.S2.UiPlacements.PagesMissingPlacementsAsync(s.Harness.Services, s.Handover, TeamHarness.RunId, default);
         Assert.Empty(missing);
     }
 }

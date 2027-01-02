@@ -42,7 +42,7 @@ public sealed class PlanPopupFilesTests
     {
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), UiHandoverDir.Create());
         using var _ = s.Harness;
-        var files = await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, Place, null), TeamHarness.RunId, default);
+        var files = await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, null), TeamHarness.RunId, default);
         var f = Assert.Single(files);
         Assert.Equal(Place, f.File);
         Assert.Equal(["renew-dialog"], f.Popups.ToArray());
@@ -58,8 +58,8 @@ public sealed class PlanPopupFilesTests
     {
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), UiHandoverDir.Create(), seed: BuiltPopup);
         using var _ = s.Harness;
-        Assert.Empty(await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, Place, null), TeamHarness.RunId, default));
-        var moving = await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, Place, "src/old/RenewDialog.tsx"), TeamHarness.RunId, default);
+        Assert.Empty(await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, null), TeamHarness.RunId, default));
+        var moving = await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, "src/old/RenewDialog.tsx"), TeamHarness.RunId, default);
         Assert.Equal("src/old/RenewDialog.tsx", Assert.Single(moving).MovedFrom!.Value);
         Assert.Contains("src/old/RenewDialog.tsx", Factory.S2.UiGeneratedTestsBrief.PopupFilesSection(moving)!);
     }
@@ -69,7 +69,7 @@ public sealed class PlanPopupFilesTests
     {
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), UiHandoverDir.Create());
         using var _ = s.Harness;
-        Assert.Empty(await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, "outside-every-area/RenewDialog.tsx", null), TeamHarness.RunId, default));
+        Assert.Empty(await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, "outside-every-area/RenewDialog.tsx", null), TeamHarness.RunId, default));
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public sealed class PlanPopupFilesTests
     {
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), UiHandoverDir.Create());
         using var _ = s.Harness;
-        Assert.Empty(await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, Place, null, layout: false), TeamHarness.RunId, default));
+        Assert.Empty(await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, null, layout: false), TeamHarness.RunId, default));
         Assert.Null(Factory.S2.UiGeneratedTestsBrief.PopupFilesSection([]));
     }
 
@@ -93,8 +93,8 @@ public sealed class PlanPopupFilesTests
         var s = await UiWorkflowSetup.CreateAsync(new ScriptedChatClient(), UiHandoverDir.Create(),
             shapeSettings: st => st with { Repos = new Dictionary<string, string> { ["Ui"] = other } });
         using var _ = s.Harness;
-        Assert.Empty(await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, Place, null), TeamHarness.RunId, default));
-        var moved = await s.Harness.Services.PopupFilesToBuildAsync(WithPopup(s.Handover, Place, "src/old/RenewDialog.tsx"), TeamHarness.RunId, default);
+        Assert.Empty(await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, null), TeamHarness.RunId, default));
+        var moved = await Factory.S2.UiPlacements.PopupFilesToBuildAsync(s.Harness.Services, WithPopup(s.Handover, Place, "src/old/RenewDialog.tsx"), TeamHarness.RunId, default);
         Assert.Equal("Ui", Assert.Single(moved).Repo!.Value);
     }
 }

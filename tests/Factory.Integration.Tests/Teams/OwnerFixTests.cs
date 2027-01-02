@@ -118,7 +118,7 @@ public sealed class OwnerFixTests
             tasks = new[] { Task("T-002", "src/Fares.Portal/components/**", [], PopupFile), Task("T-004", "src/Fares.Portal/OrdersGrid*", ["T-002"], PageFile) },
         });
         File.WriteAllText(h.Services.Settings.PlanPath(TeamHarness.RunId), plan);
-        var teams = h.Services.LoadDispatch(TeamHarness.RunId).Waves.SelectMany(w => w.Teams).ToList();
+        var teams = RunFiles.Dispatch(h.Services.Settings, TeamHarness.RunId).Waves.SelectMany(w => w.Teams).ToList();
         Assert.Equal(2, teams.Count);
         return (teams.Single(t => t.Tasks.Any(x => x.Id.Value == "T-002")), teams.Single(t => t.Tasks.Any(x => x.Id.Value == "T-004")));
     }

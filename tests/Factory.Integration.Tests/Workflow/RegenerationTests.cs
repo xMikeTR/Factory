@@ -199,7 +199,7 @@ public class RegenerationTests
         Assert.StartsWith("redraft:", redraft.Outcome);
         Assert.Contains("element Fares Platform/New Thing was added", redraft.Payload);
         Assert.False(File.Exists(h.Services.Settings.SincePath(TeamHarness.RunId)), "no earlier plan is carried");
-        Assert.Null(h.Services.LoadRerun(TeamHarness.RunId));
+        Assert.Null(RunFiles.Rerun(h.Services.Settings, TeamHarness.RunId));
     }
 
     [Fact]

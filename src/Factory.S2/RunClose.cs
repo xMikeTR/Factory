@@ -104,7 +104,7 @@ public static class RunClose
         var outcomes = new List<VerifyOutcome>();
         if (SuiteDiscovery.Plan(s.IntegrationTestCommand, checkout.Path) is SuitePlan.Command suite)
             outcomes.Add(await svc.Verify.RunCommandAsync(runId, "integration tests", suite.Item, checkout.Path, timeout, ct, stage: "close", suite: true));
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         outcomes.AddRange(await PObserveRun.RunAsync(svc, runId, handover, checkout.Path, timeout, ct, stage: "close"));
         if (!handover.AcceptanceSpecs.IsEmpty)
             outcomes.Add((await svc.Verify.AcceptanceAsync(runId, s.AcceptanceCommand, checkout.Path,

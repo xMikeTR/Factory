@@ -30,7 +30,7 @@ public sealed class TeamRunner(FactoryServices svc, Handover handover, string ru
     {
         var teamId = team.Id.Value;
         // Regeneration: a task no changed decision touches is carried; its work is already on base.
-        var rerun = svc.LoadRerun(runId);
+        var rerun = RunFiles.Rerun(svc.Settings, runId);
         var carried = team.Tasks.Where(t => rerun is not null && !rerun.Contains(t.Id.Value)).ToList();
         foreach (var task in carried)
             if (!await LoggedAsync(task.Id.Value, "carried", ct))
@@ -589,7 +589,7 @@ internal sealed partial class TaskLoop(
 
     /// The whole plan's tasks; a run with no stored plan (a bare team) has only its own team's.
     private List<PlannedTask> PlanTasks() => _planTasks ??=
-        File.Exists(svc.Settings.PlanPath(runId)) ? svc.LoadValidatedPlan(runId).Plan.Tasks.ToList() : team.Tasks.ToList();
+        File.Exists(svc.Settings.PlanPath(runId)) ? RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks.ToList() : team.Tasks.ToList();
     private List<PlannedTask>? _planTasks;
 
     private static readonly FSharpList<DecisionOption> UiOptions = Core.ToList(new[]
@@ -973,7 +973,7 @@ internal sealed partial class TaskLoop(
         if (TurnUsage.Touched(usage)) _warmRoles.Add(role);
         return svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, LedgerKinds.Turn,
             TaskId: _taskId, TeamId: _teamId, Model: tier.ToString(),
-            TokensIn: usage?.InputTokenCount, TokensOut: usage?.OutputTokenCount, Cost: svc.CostOf(modelId, usage),
+            TokensIn: usage?.InputTokenCount, TokensOut: usage?.OutputTokenCount, Cost: svc.Router.CostOf(modelId, usage),
             Payload: payload.ToJsonString()), ct);
     }
 

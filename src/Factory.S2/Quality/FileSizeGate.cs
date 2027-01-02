@@ -1,3 +1,4 @@
+using Factory.Harness.Policy;
 using Factory.Core;
 using Factory.S2.Git;
 using Microsoft.FSharp.Collections;
@@ -63,4 +64,10 @@ public static class FileSizeGate
         return "File size: these files are over the limit and the task may not leave them so.\n"
             + string.Join("\n", violations.Select(v => FileSizeModule.message(CanSplitBeside(v.File.Path, w), v)));
     }
+
+    /// Existing files at or near the file-size limit, for the plan check (null when the rule does not block).
+    public static async Task<IReadOnlyDictionary<string, int>?> NearLimitFilesAsync(FactoryServices svc, string runId, CancellationToken ct) =>
+        svc.Settings.FileSizeRule.Mode == QualityMode.Block
+            ? await NearLimitAsync(svc.RepoGits.Values.Append(svc.Git), runId, svc.Settings.BaseBranch, svc.Settings.FileSizeRule.MaxLines, ct)
+            : null;
 }
