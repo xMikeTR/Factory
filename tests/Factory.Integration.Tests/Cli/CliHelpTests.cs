@@ -50,6 +50,13 @@ public class CliHelpTests
     }
 
     [Fact]
+    public void Only_the_commands_that_share_run_state_are_left_in_the_switch()
+    {
+        Assert.Equal(["close", "jira-mirror", "run", "ux-review"], SwitchCases());
+        Assert.Equal(["close", "jira-mirror", "run", "ux-review"], CliHelp.All.Where(c => c.Run is null).Select(c => c.Name).Order().ToArray());
+    }
+
+    [Fact]
     public void The_commands_that_read_the_config_file_themselves_and_the_sandbox_commands_declare_it()
     {
         // setup, config and doctor read factory.json themselves (to say where each value comes from); everything else gets it applied first.
