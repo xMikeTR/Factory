@@ -102,10 +102,10 @@ public sealed class EventCodegenTests
         using var h = await HarnessAsync();
         await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
         var events = CodegenPhase.BoundaryEvents(h.Services.Settings.RunDir(TeamHarness.RunId), ".");
-        Assert.Equal([("orders", "OrderPlaced")], events.ToArray());
+        Assert.Equal([("orders", "OrderPlaced", "cs")], events.ToArray());
         var added = ListModule.OfSeq(new[] { Tuple.Create("src/Own.cs", ListModule.OfSeq(new[] { Tuple.Create(3, "public record OrderPlaced(string Id);") })) });
         var found = GeneratedBoundary.allFindings(FSharpList<GeneratedBoundary.Op>.Empty, FSharpList<Tuple<string, string>>.Empty,
-            ListModule.OfSeq(events.Select(e => Tuple.Create(e.Pack, e.Name))), added);
+            ListModule.OfSeq(events.Select(e => Tuple.Create(e.Pack, e.Name, e.Lang))), added);
         var f = Assert.Single(found);
         Assert.Equal("event", f.Kind);
         Assert.Contains(Csharp, f.Hint);

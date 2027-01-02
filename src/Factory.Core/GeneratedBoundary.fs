@@ -110,17 +110,18 @@ module GeneratedBoundary =
             | 0 -> compare a.Line b.Line
             | c -> c)
 
-    /// Hand-written types named like a generated event (`events` are (pack, name) of the events generated for the repo): the generated record
+    /// Hand-written types named like a generated event (`events` are (pack, name, "cs" or "ts") of the events generated for the repo): the generated record
     /// is the one definition, so a second one is a finding. Same judged files and declaration forms as a DTO.
-    let eventFindings (events: (string * string) list) (added: (string * (int * string) list) list) : Finding list =
-        let byName = events |> List.map (fun (pack, name) -> name, pack) |> Map.ofList
+    let eventFindings (events: (string * string * string) list) (added: (string * (int * string) list) list) : Finding list =
+        let byName lang = events |> List.filter (fun (_, _, l) -> l = lang) |> List.map (fun (pack, name, _) -> name, pack) |> Map.ofList
+        let csEvents, tsEvents = byName "cs", byName "ts"
         [ for file, lines in added do
               if judged file then
                   let cs = isCs file
                   for n, text in lines do
                       let decl = (if cs then csDecl else tsDecl).Match text
                       if decl.Success then
-                          match Map.tryFind decl.Groups.[1].Value byName with
+                          match Map.tryFind decl.Groups.[1].Value (if cs then csEvents else tsEvents) with
                           | Some pack ->
                               let name = decl.Groups.[1].Value
                               let c = { Pack = pack; EventName = name; EventVersion = ""; Publishers = []; Consumers = []; EventFields = []; Definitions = [] }
@@ -131,7 +132,7 @@ module GeneratedBoundary =
                           | None -> () ]
 
     /// `findings` and `eventFindings` together, sorted by file, then line.
-    let allFindings (ops: Op list) (dtos: (string * string) list) (events: (string * string) list) (added: (string * (int * string) list) list) : Finding list =
+    let allFindings (ops: Op list) (dtos: (string * string) list) (events: (string * string * string) list) (added: (string * (int * string) list) list) : Finding list =
         findings ops dtos added @ eventFindings events added
         |> List.sortWith (fun a b ->
             match System.String.CompareOrdinal(a.File, b.File) with

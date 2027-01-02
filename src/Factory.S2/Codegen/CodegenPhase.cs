@@ -56,15 +56,9 @@ public static class CodegenPhase
         var tsTargets = Codegen.tsTargets(handover, Opt(tsNames), SetModule.OfSeq(nodeRepos));
         if (tsTargets.IsError) throw new FactoryRejectedException("contracts cannot be generated", [.. tsTargets.ErrorValue]);
         var list = targets.ResultValue.Concat(tsTargets.ResultValue).ToList();
-        var events = EventCodegen.Build(handover, names, tsTargets.ResultValue.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal),
-            nodeRepos.ToHashSet(StringComparer.Ordinal), svc.Settings.CodegenEventTypes);
-        if (events.Errors.Count > 0)
-        {
-            var detail = string.Join("; ", events.Errors);
-            await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "failed", payload: JsonSerializer.Serialize(new { detail }), ct: ct);
-            return new RunFinished(runId, "codegen_failed", detail);
-        }
-        if (list.Count == 0 && events.Files.Count == 0)
+        var (events, eventsFailed) = await BuildEventsAsync(svc, runId, handover, names, tsTargets.ResultValue, nodeRepos, ct);
+        if (eventsFailed is not null) return eventsFailed;
+        if (NothingToGenerate(list, events))
         {
             await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "none", ct: ct);
             return null;
@@ -84,7 +78,7 @@ public static class CodegenPhase
             errors.Add($"contracts_api '{t.Source}' has no frozen text in the handover");
         if (errors.Count > 0) throw new FactoryRejectedException("contracts cannot be generated", [.. errors]);
 
-        var run = list.Count == 0 ? new CodegenRun("generated", "", []) : await svc.CodeGenerator.GenerateAsync(list, work, ct);
+        var run = await RunGeneratorAsync(svc, list, work, ct);
         if (run.Outcome == "generated")
         {
             // The Factory's own thin client: a pure function of the pinned operations, written next to the tool's schema.
@@ -109,22 +103,9 @@ public static class CodegenPhase
             var generatedRepos = list.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal);
             // E2: the property tests (idempotent) are rendered the same way, from the handover's `property_tests` and the scenario rows.
             var generated = api.ResultValue.Select(f => (f.Item1, f.Item2, f.Item3)).Concat(PropertyTests.files(handover).Select(f => (f.Item1, f.Item2, f.Item3)));
-            foreach (var (repo, rel, text) in generated.Where(f => generatedRepos.Contains(f.Item1)))
-            {
-                var path = Path.Combine(work, Codegen.outPath(repo, rel));
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                await File.WriteAllTextAsync(path, text, ct);
-                apiFiles.Add((repo, rel, text));
-            }
+            await WriteFilesAsync(work, generated.Where(f => generatedRepos.Contains(f.Item1)), apiFiles, ct);
+            await WriteFilesAsync(work, events.Files, apiFiles, ct);
         }
-        if (run.Outcome == "generated")
-            foreach (var (repo, rel, text) in events.Files)
-            {
-                var path = Path.Combine(work, Codegen.outPath(repo, rel));
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                await File.WriteAllTextAsync(path, text, ct);
-                apiFiles.Add((repo, rel, text));
-            }
         if (run.Outcome == "generated")
             foreach (var f in list.SelectMany(t => t.Files.Select(f => (t, f))).Where(x => !File.Exists(Path.Combine(work, Codegen.outPath(x.t.Repo, x.f)))))
                 run = new CodegenRun("failed", $"the generator reported success but did not write {Codegen.outPath(f.t.Repo, f.f)}", run.Commands);
@@ -141,9 +122,36 @@ public static class CodegenPhase
         return null;
     }
 
+    /// The event contracts (designc events.json) as files, or the RunFinished that says one cannot be generated.
+    private static async Task<(EventCodegen.Generated Events, RunFinished? Failed)> BuildEventsAsync(FactoryServices svc, string runId, Handover handover, IReadOnlyList<string>? names, IEnumerable<Codegen.Target> tsTargets, List<string> nodeRepos, CancellationToken ct)
+    {
+        var events = EventCodegen.Build(handover, names, tsTargets.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal), nodeRepos.ToHashSet(StringComparer.Ordinal), svc.Settings.CodegenEventTypes);
+        if (events.Errors.Count == 0) return (events, null);
+        var detail = string.Join("; ", events.Errors);
+        await svc.LogAsync(runId, "codegen", LedgerKinds.Codegen, outcome: "failed", payload: JsonSerializer.Serialize(new { detail }), ct: ct);
+        return (events, new RunFinished(runId, "codegen_failed", detail));
+    }
+
+    private static bool NothingToGenerate(List<Codegen.Target> list, EventCodegen.Generated events) => list.Count == 0 && events.Files.Count == 0;
+
+    /// The external generator, or nothing when only the Factory's own files (event contracts) are wanted.
+    private static Task<CodegenRun> RunGeneratorAsync(FactoryServices svc, List<Codegen.Target> list, string work, CancellationToken ct) =>
+        list.Count == 0 ? Task.FromResult(new CodegenRun("generated", "", [])) : svc.CodeGenerator.GenerateAsync(list, work, ct);
+
+    private static async Task WriteFilesAsync(string work, IEnumerable<(string Repo, string Path, string Text)> files, List<(string Repo, string Path, string Text)> apiFiles, CancellationToken ct)
+    {
+        foreach (var (repo, rel, text) in files)
+        {
+            var path = Path.Combine(work, Codegen.outPath(repo, rel));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, text, ct);
+            apiFiles.Add((repo, rel, text));
+        }
+    }
+
     /// Manifest v2: `{tools:[{name,version}], files:[{repo,path,sha256,source,source_sha256}], sources:[{path,sha256,operations,schemas}]}`,
     /// sorted: the same inputs give the same bytes.
-    private static string Manifest(List<Codegen.Target> targets, string work, Handover handover, List<(string Repo, string Path, string Text)> apiFiles, IReadOnlyList<(string Repo, string Pack, string Name)> events)
+    private static string Manifest(List<Codegen.Target> targets, string work, Handover handover, List<(string Repo, string Path, string Text)> apiFiles, IReadOnlyList<(string Repo, string Pack, string Name, string Lang)> events)
     {
         var texts = handover.ApiContractTexts.ToDictionary(t => t.Path, t => t, StringComparer.Ordinal);
         var tools = new[] { (name: "nswag", version: Codegen.nswagVersion, on: targets.Any(t => t.Language.IsCSharp)),
@@ -181,23 +189,23 @@ public static class CodegenPhase
                 };
             }).ToList();
         var eventRows = events.OrderBy(e => e.Repo, StringComparer.Ordinal).ThenBy(e => e.Pack, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal)
-            .Select(e => new { repo = e.Repo, pack = e.Pack, name = e.Name }).ToList();
+            .Select(e => new { repo = e.Repo, pack = e.Pack, name = e.Name, lang = e.Lang }).ToList();
         return eventRows.Count == 0 ? JsonSerializer.Serialize(new { tools, files, sources }) : JsonSerializer.Serialize(new { tools, files, sources, events = eventRows });
     }
 
     private sealed record ManifestFileRow(string repo, string path, string? source = null);
     private sealed record ManifestOp(string? id, string method, string path);
     private sealed record ManifestSource(string path, List<ManifestOp>? operations = null, List<string>? schemas = null);
-    private sealed record ManifestEvent(string repo, string pack, string name);
+    private sealed record ManifestEvent(string repo, string pack, string name, string? lang = null);
     private sealed record ManifestDoc(List<ManifestFileRow> files, List<ManifestSource>? sources = null, List<ManifestEvent>? events = null);
 
-    /// The generated events of `repo` as (pack, event name): what the hand-written boundary check compares added types with.
-    public static IReadOnlyList<(string Pack, string Name)> BoundaryEvents(string runDir, string repo)
+    /// The generated events of `repo` as (pack, event name, language cs or ts): what the hand-written boundary check compares added types with.
+    public static IReadOnlyList<(string Pack, string Name, string Lang)> BoundaryEvents(string runDir, string repo)
     {
         var path = Path.Combine(WorkDir(runDir), ManifestFile);
         if (!File.Exists(path)) return [];
         var doc = JsonSerializer.Deserialize<ManifestDoc>(File.ReadAllText(path));
-        return doc?.events?.Where(e => e.repo == repo).Select(e => (e.pack, e.name)).ToList() ?? [];
+        return doc?.events?.Where(e => e.repo == repo).Select(e => (e.pack, e.name, e.lang ?? "")).ToList() ?? [];
     }
 
     /// What the hand-written boundary check compares added code with, for one repo: the operations of the contracts the repo has generated code for,

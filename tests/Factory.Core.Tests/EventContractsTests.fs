@@ -57,6 +57,30 @@ let tests: (string * (unit -> unit)) list =
           equal [] (EventContracts.checkOverrides (Map.ofList [ "id", "Guid"; "money", "string"; "int", "long" ])) "allowed"
           check ((EventContracts.checkOverrides (Map.ofList [ "id", "Uri" ])).Length = 1) "a CLR type outside the list"
           check ((EventContracts.checkOverrides (Map.ofList [ "date", "string" ])).Length = 1) "a key that cannot be re-mapped"
+      "event contracts: nested types are written out in full, in the record and in its round-trip test", fun () ->
+          match csharp Map.empty placed with
+          | Ok [ r; t ] ->
+              check (r.Text.Contains "OrderPlaced.Money Total,") "the event's own parameter list"
+              check (r.Text.Contains "OrderPlaced.StatusValue Status,") "the event's own enum"
+              check (r.Text.Contains "OrderPlaced.Money Price,") "a value object inside a value object"
+              check (r.Text.Contains "OrderPlaced.Money.CurrencyValue Currency)") "an enum inside a value object"
+              check (t.Text.Contains "new OrderPlaced.Money(") "the sample builds the nested record"
+              check (t.Text.Contains "OrderPlaced.StatusValue.New") "the sample names the enum in full"
+              check (t.Text.Contains "OrderPlaced.Money.CurrencyValue.GBP") "the sample names a nested enum in full"
+          | other -> failwithf "%A" other
+      "event contracts: an event with no payload still compiles, and its test names the empty property list as strings", fun () ->
+          match csharp Map.empty { placed with EventName = "Pinged"; EventFields = []; Definitions = [] } with
+          | Ok [ r; t ] ->
+              check (r.Text.Contains "public sealed record Pinged()") "no parameters"
+              check (t.Text.Contains "new Pinged()") "built without arguments"
+              check (t.Text.Contains "new string[] {  }") "a typed, empty array"
+          | other -> failwithf "%A" other
+      "event contracts: a hand-written type is a finding only in the language the event was generated for", fun () ->
+          let added (file: string) = [ file, [ 1, (if file.EndsWith ".cs" then "public record Pinged(string X);" else "export interface Pinged { x: string }") ] ]
+          let kinds ev file = GeneratedBoundary.eventFindings ev (added file) |> List.length
+          equal 1 (kinds [ "orders", "Pinged", "cs" ] "src/A.cs") "C# generated, C# declaration"
+          equal 0 (kinds [ "orders", "Pinged", "ts" ] "src/A.cs") "only TS generated: a C# declaration is its own"
+          equal 1 (kinds [ "orders", "Pinged", "ts" ] "src/a.ts") "TS generated, TS declaration"
       "event contracts: an unknown type fails and names the field", fun () ->
           let es = errors Map.empty { placed with EventFields = [ prim "orderId" "id"; prim "blob" "bytes" ] }
           check (es |> List.exists (fun e -> e.StartsWith "orders/OrderPlaced.blob:")) $"names the field, got {es}"

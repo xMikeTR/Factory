@@ -76,7 +76,7 @@ public class DesigncHandoverEventsContractTests
     {
         var events = (await LoadAsync(Dir())).EventContracts;
         Assert.Equal(["OrderPlaced", "Pinged"], events.Select(e => e.EventName));
-        var placed = events.First();
+        var placed = events[0];
         Assert.Equal(["Shop/Api"], placed.Publishers);
         Assert.Equal(["Shop/Audit", "Shop/Mail"], placed.Consumers);
         Assert.Equal(["orderId", "total", "lines", "status", "customer"], placed.EventFields.Select(f => f.FieldName));

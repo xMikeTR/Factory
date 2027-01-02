@@ -131,10 +131,11 @@ module EventContracts =
           for d in nested do
               if List.contains d (props |> List.map snd) then yield $"{where}: the value object '{d}' and a property of the same name cannot both be members of one type" ]
 
-    let private clrField (types: Map<string, string>) (where: string) (f: EventField) : Result<string, string> =
+    /// Nested types are written out in full (Event.Money, Event.Money.StatusValue): a record's parameter list does not see its own members by their bare names.
+    let private clrField (types: Map<string, string>) (evType: string) (path: string) (where: string) (f: EventField) : Result<string, string> =
         match f.Kind with
-        | OneOf _ -> Ok(pascal f.FieldName + "Value")
-        | Object n -> Ok(pascal n)
+        | OneOf _ -> Ok(path + "." + pascal f.FieldName + "Value")
+        | Object n -> Ok(evType + "." + pascal n)
         | _ -> scalar types where f
 
     let private enumBlock (where: string) (indent: string) (f: EventField) : Result<string list, string> =
@@ -168,8 +169,8 @@ module EventContracts =
                          yield $"{indent}}}" ]
         | _ -> Ok []
 
-    let private recordBlock (types: Map<string, string>) (where: string) (indent: string) (name: string) (fields: EventField list) (body: string list) : Result<string list, string list> =
-        let parts = fields |> List.map (fun f -> clrField types where f |> Result.map (fun t -> f, t))
+    let private recordBlock (types: Map<string, string>) (evType: string) (path: string) (where: string) (indent: string) (name: string) (fields: EventField list) (body: string list) : Result<string list, string list> =
+        let parts = fields |> List.map (fun f -> clrField types evType path where f |> Result.map (fun t -> f, t))
         let enums = fields |> List.map (enumBlock where (indent + "    "))
         match collect (parts |> List.map id), collect enums with
         | Ok ps, Ok es ->
@@ -184,14 +185,14 @@ module EventContracts =
         | a, b -> Error((match a with Error e -> e | _ -> []) @ (match b with Error e -> e | _ -> []))
 
     /// A value for each field, the same every time: the round-trip test builds and reads back this.
-    let rec private sample (defs: Map<string, EventDefinition>) (types: Map<string, string>) (f: EventField) : string =
+    let rec private sample (defs: Map<string, EventDefinition>) (types: Map<string, string>) (evType: string) (path: string) (f: EventField) : string =
         match f.Kind with
-        | OneOf(v :: _) -> pascal f.FieldName + "Value." + pascal v
+        | OneOf(v :: _) -> path + "." + pascal f.FieldName + "Value." + pascal v
         | OneOf [] -> "default"
         | Object n ->
             let d = defs.[n]
-            let args = String.Join(", ", d.DefinitionFields |> List.map (sample defs types))
-            $"new {pascal n}({args})"
+            let args = String.Join(", ", d.DefinitionFields |> List.map (sample defs types evType (evType + "." + pascal n)))
+            $"new {evType}.{pascal n}({args})"
         | _ ->
             match clr types (primitiveName f) with
             | Some "string" -> quote ("sample-" + f.FieldName)
@@ -225,7 +226,7 @@ module EventContracts =
         | [], Ok defs ->
             let nested =
                 c.Definitions
-                |> List.map (fun d -> recordBlock types $"{where}.{d.DefinitionName}" "    " (pascal d.DefinitionName) d.DefinitionFields [])
+                |> List.map (fun d -> recordBlock types evType (evType + "." + pascal d.DefinitionName) $"{where}.{d.DefinitionName}" "    " (pascal d.DefinitionName) d.DefinitionFields [])
             let constants =
                 [ $"    public const string EventName = {quote c.EventName};"
                   $"    public const string PackId = {quote c.Pack};"
@@ -236,13 +237,13 @@ module EventContracts =
             | [] ->
                 let blocks = nested |> List.choose (function Ok ls -> Some ls | Error _ -> None)
                 let body = constants @ (blocks |> List.collect (fun b -> "" :: b))
-                match recordBlock types where "" evType c.EventFields body with
+                match recordBlock types evType evType where "" evType c.EventFields body with
                 | Error es -> Error es
                 | Ok lines ->
                     let ns = nsOf c.Pack
                     let rec' =
                         String.Join("\n", header @ [ "using System;"; "using System.Text.Json;"; "using System.Text.Json.Serialization;"; ""; $"namespace {ns};"; "" ] @ lines) + "\n"
-                    let sampleArgs = String.Join(", ", c.EventFields |> List.map (sample defs types))
+                    let sampleArgs = String.Join(", ", c.EventFields |> List.map (sample defs types evType evType))
                     let names = c.EventFields |> List.map (fun f -> quote f.FieldName)
                     let test =
                         String.Join("\n",
@@ -265,7 +266,7 @@ module EventContracts =
                               yield $"        var back = JsonSerializer.Deserialize<{evType}>(json);"
                               yield "        Assert.Equal(sent, back);"
                               yield "        using var doc = JsonDocument.Parse(json);"
-                              yield $"        Assert.Equal(new[] {{ {joined names} }}, doc.RootElement.EnumerateObject().Select(p => p.Name).ToArray());"
+                              yield $"        Assert.Equal(new string[] {{ {joined names} }}, doc.RootElement.EnumerateObject().Select(p => p.Name).ToArray());"
                               yield "    }"
                               yield "}" ]) + "\n"
                     Ok [ { Path = $"{csharpRoot}/{folder c.Pack}/{c.EventName}.g.cs"; Text = rec' }
