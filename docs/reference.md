@@ -20,6 +20,7 @@ Tests: `dotnet run --project tests/Factory.Core.Tests` (Core) and `dotnet test t
 | Jira mirror (one-way, drift flagged not overwritten; REST and snapshot) | `Core/JiraMirror.fs`, `JiraMirrorReport`, `JiraRestClient` | Built; stub-tested only. `--comment` (with `--apply`) posts gate evidence as a Cloud v3 comment; Jira Cloud only, no Data Center variant |
 | Router task spec: risk and data class from the handover requirement (`requirement_risk`, `requirement_data_class`), else element max and config | `Core/Router.fs`, `Json.parseHandover`, `DesigncHandoverReader` | Built; designc writes the keys, and a handover without them falls back to the old behaviour |
 | C# contract codegen (R5a): NSwag DTOs, server interface and client from the pinned OpenAPI, before the planner | `Core/Codegen.fs`, `S2/Codegen/`, `CodegenPolicyFile` | Built, tested with a fake generator; the real NSwag runs in the opt-in `CodegenDocker` case (needs the runner image rebuilt) |
+| Skeleton handlers with marked gaps (slice 4b, `codegen.skeletons: on`): gap file per served-operation file and consumed event, `AddGeneratedHandlers()`, `skeleton_gaps` check | `Core/Skeletons.fs`, `S2/Codegen/SkeletonSeed.cs`, `S2/Teams/SkeletonGate.cs` | Built and tested (interface shape from NSwag output; real NSwag not run in CI) |
 | Factory evals | `docs/evals/` | Reference copies only; the suite lives on the work VM |
 
 S2 conforms to Designc's published

@@ -896,7 +896,7 @@ internal sealed partial class TaskLoop(
         if (_repair is not null) failures = $"{_repair}\n\n{failures}".TrimEnd();
         if (_handoff is not null) failures = $"{_handoff}\n\n{failures}".TrimEnd();
         return Briefs.Task(handover, task, writable, _approachNote, failures, _resolvedDecision, context, _bundle, _generated ??= CodegenPhase.GeneratedFiles(svc.Settings.RunDir(runId)),
-            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks(), FileLimit, _nearLimit, _legacyDebt) with { Images = _repairImages };
+            HandoverInput.RunMapsFolder(svc.Settings.RunDir(runId)), PlanTasks(), FileLimit, _nearLimit, _legacyDebt, SkeletonSection()) with { Images = _repairImages };
     }
 
     private bool InScope(string path, IEnumerable<PathPattern> writable) =>
