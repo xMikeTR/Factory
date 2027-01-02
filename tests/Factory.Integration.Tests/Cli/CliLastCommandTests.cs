@@ -32,7 +32,7 @@ public sealed class CliLastCommandTests : IDisposable
     }
 
     private static readonly string[] JiraEnv = ["JIRA_URL", "JIRA_TOKEN", "JIRA_USER"];
-    private static readonly string[] GatewayEnv = ["FACTORY_GATEWAY_KEY", "FACTORY_REVIEWER_SAME_FAMILY"];
+    private static readonly string[] CloseEnv = ["FACTORY_GATEWAY_KEY", "FACTORY_REVIEWER_SAME_FAMILY", "FACTORY_STATE_DIR"];
     private static readonly string[] ScreenshotEnv = ["FACTORY_SCREENSHOT_CMD"];
 
     private sealed class StubHost(string? url) : IMergedPullRequests
@@ -76,6 +76,15 @@ public sealed class CliLastCommandTests : IDisposable
 
     [Fact]
     public void The_pass_mark_defaults_to_three_and_a_half_and_the_line_names_the_verdict()
+    {
+        // The CLI reads and prints numbers in the current culture; pin it so the test holds on a decimal-comma machine too.
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        try { PassMarkAndLine(); }
+        finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
+    }
+
+    private static void PassMarkAndLine()
     {
         Assert.Equal(3.5, UxReviewCommand.Threshold([]));
         Assert.Equal(4.25, UxReviewCommand.Threshold(new() { ["threshold"] = "4.25" }));
@@ -135,8 +144,9 @@ public sealed class CliLastCommandTests : IDisposable
     [Fact]
     public async Task Close_of_a_run_that_never_ran_records_nothing()
     {
-        var (exit, output, _) = await WithoutEnvAsync(GatewayEnv, async () =>
+        var (exit, output, _) = await WithoutEnvAsync(CloseEnv, async () =>
         {
+            Environment.SetEnvironmentVariable("FACTORY_STATE_DIR", Path.Combine(_dir, "state")); // never the caller's Factory state
             Environment.SetEnvironmentVariable("FACTORY_GATEWAY_KEY", "test-key"); // the services need a key to build; nothing calls a model
             Environment.SetEnvironmentVariable("FACTORY_REVIEWER_SAME_FAMILY", "allow");
             return await RunAsync("close", "--repo", _dir, "--run-id", "nope");
