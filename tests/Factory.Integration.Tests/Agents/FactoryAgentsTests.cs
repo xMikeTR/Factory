@@ -102,8 +102,13 @@ public class FactoryAgentsTests
         var model = new ScriptedChatClient(Call("read_file", new { path = "a.txt" }), Say("ok"));
         var agent = new FactoryAgents(_ => model, new RoleAllowListPolicy(), _ledger).Create(Scope, ModelTier.Standard, "plan", tools);
 
-        // The function-invocation layer above the middleware may turn the rethrown exception into an error result for the model.
-        try { await agent.RunAsync("go"); } catch (InvalidOperationException) { }
+        await agent.RunAsync("go");
+
+        // The function-invocation layer above the middleware turns the rethrown exception into the tool result the model
+        // sees next: the exception is there, so the middleware rethrew it rather than returning a value in its place.
+        var result = model.Requests[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Single();
+        var ex = Assert.IsType<InvalidOperationException>(result.Exception);
+        Assert.Equal("boom", ex.Message);
 
         var decision = Assert.Single(_ledger.Events, e => e.Kind == LedgerKinds.ToolDecision);
         var call = Assert.Single(_ledger.Events, e => e.Kind == LedgerKinds.ToolCall);
