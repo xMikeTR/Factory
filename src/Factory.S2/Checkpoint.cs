@@ -60,7 +60,7 @@ public static class Checkpoint
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         var integration = git.IntegrationPath(runId);
         if (!Directory.Exists(integration)) return null; // nothing built yet: the next unit is the first
-        var failed = (await Executors.IntegrationVerifyExecutor.RunFullCheckAsync(svc, runId, integration, ct)).Where(o => o.ExitCode != 0).ToList();
+        var failed = (await Verify.FullCheck.RunAsync(svc, runId, integration, ct)).Where(o => o.ExitCode != 0).ToList();
         return failed.Count == 0 ? null
             : await EndAsync(svc, runId, Status, "full_check", approved.Change, FullCheckMessage(runId, approved.Change, approved.Commit, Teams.Briefs.Failures(failed)), ct: ct);
     }

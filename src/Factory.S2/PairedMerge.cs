@@ -135,7 +135,7 @@ public static class PairedMerge
         await ProcessRunner.RunAsync("git", ["-c", "core.hooksPath=/dev/null", "fetch", "origin", baseBranch], svc.Git.RepoPath, TimeSpan.FromMinutes(5), ct: ct);
         var remote = await ProcessRunner.RunAsync("git", ["rev-parse", "--verify", "-q", $"refs/remotes/origin/{baseBranch}"], svc.Git.RepoPath, TimeSpan.FromMinutes(1), ct: ct);
         await using var checkout = await svc.Git.BaselineCheckoutAsync(runId, ct, remote.Succeeded ? $"origin/{baseBranch}" : baseBranch);
-        return (await Executors.IntegrationVerifyExecutor.RunFullCheckAsync(svc, runId, checkout.Path, ct)).Where(o => o.ExitCode != 0).ToList();
+        return (await Verify.FullCheck.RunAsync(svc, runId, checkout.Path, ct)).Where(o => o.ExitCode != 0).ToList();
     }
 
     private static async Task<bool> CheckedAsync(ILedger ledger, string runId, string commit, CancellationToken ct)
