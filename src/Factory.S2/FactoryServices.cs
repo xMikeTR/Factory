@@ -416,5 +416,10 @@ public sealed class FactoryServices(
         Ledger.AppendAsync(new LedgerEvent(runId, "S2", stage, kind, TaskId: taskId, TeamId: teamId, Outcome: outcome, Payload: payload), ct);
 }
 
-/// regeneration.json: what changed since the previous run and which tasks re-run because of it.
-public sealed record RegenerationFile(string Since, string[] Changed, string[] Rerun);
+/// regeneration.json. `Reasons` says why each task re-runs; a file without it (an earlier Factory's) still loads, with none.
+public sealed record RegenerationFile(string Since, string[] Changed, string[] Rerun, RerunReasonFile[]? Reasons = null);
+
+public sealed record RerunReasonFile(
+    [property: System.Text.Json.Serialization.JsonPropertyName("input")] string Input,
+    [property: System.Text.Json.Serialization.JsonPropertyName("id")] string Id,
+    [property: System.Text.Json.Serialization.JsonPropertyName("tasks")] string[] Tasks);
