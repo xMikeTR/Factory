@@ -28,7 +28,7 @@ public sealed class ClaudeStartTests : IDisposable
     [Fact]
     public async Task An_executable_busy_for_a_moment_is_started_once_it_is_free()
     {
-        if (OperatingSystem.IsWindows()) return; // "text file busy" is a Linux exec error
+        if (!OperatingSystem.IsLinux()) return; // "text file busy" is a Linux exec error (macOS runs a script open for writing)
         var path = Fake();
         var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
         var release = Task.Delay(120).ContinueWith(_ => writer.Dispose(), TaskScheduler.Default);
@@ -40,7 +40,7 @@ public sealed class ClaudeStartTests : IDisposable
     [Fact]
     public async Task An_executable_that_stays_busy_is_not_reported_as_missing()
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsLinux()) return;
         var path = Fake();
         using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
         var e = await Assert.ThrowsAsync<InvalidOperationException>(() => AskAsync(path));
