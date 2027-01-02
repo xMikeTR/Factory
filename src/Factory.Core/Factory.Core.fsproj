@@ -86,6 +86,8 @@
     <Compile Include="PropertyTests.fs" />
     <Compile Include="UpstreamRuntimeText.fs" />
     <Compile Include="UpstreamProofs.fs" />
+    <Compile Include="EventContractsJson.fs" />
+    <Compile Include="EventContracts.fs" />
     <Compile Include="GeneratedBoundary.fs" />
     <Compile Include="Json.fs" />
     <Compile Include="Interop.fs" />

@@ -16,7 +16,7 @@ let private handover (tests: TestMap option) : Handover =
       Uncovered = []; ApiContracts = []; RequirementRisk = None; RequirementDataClass = None; Ui = []; Tests = tests
       ScenarioTests = []; ScenarioSkipped = []; Interfaces = []; ApiContractTexts = []; Dependencies = None; ApiScenarios = []
       Entities = []
-      PropertyTests = []; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = []; AcceptanceChecks = None; Invariants = []; RelationshipDesigns = [] }
+      PropertyTests = []; Change = None; Units = []; UiUnchecked = []; UiRequired = false; PObserve = []; AcceptanceChecks = None; Invariants = []; RelationshipDesigns = []; EventContracts = [] }
 
 let private map: TestMap =
     { Elements =

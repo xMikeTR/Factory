@@ -1,4 +1,5 @@
 using Factory.Core;
+using Microsoft.FSharp.Collections;
 using YamlDotNet.Serialization;
 
 namespace Factory.Harness.Policy;
@@ -10,10 +11,12 @@ namespace Factory.Harness.Policy;
 ///     csharp: [Api, Worker]
 ///     typescript: [Ui]
 ///     handWritten: report   # off | report | block (default report)
+///     events:
+///       types: { id: Guid, money: string }   # id|ref|int|decimal|percent|money -> string|int|long|decimal|Guid
 ///
 /// An absent list means the default (C#: in a split run every repo that serves an operation, in a single-repo run "."; TypeScript:
 /// repos that call an operation and have a package.json on the base branch).
-public sealed record CodegenPolicy(IReadOnlyList<string>? Csharp, IReadOnlyList<string>? Typescript, QualityMode HandWritten)
+public sealed record CodegenPolicy(IReadOnlyList<string>? Csharp, IReadOnlyList<string>? Typescript, QualityMode HandWritten, FSharpMap<string, string>? EventTypes = null)
 {
     public static readonly CodegenPolicy Default = new(null, null, QualityMode.Report);
 }
@@ -21,7 +24,8 @@ public sealed record CodegenPolicy(IReadOnlyList<string>? Csharp, IReadOnlyList<
 public static class CodegenPolicyFile
 {
     private sealed class Doc { public Section? Codegen { get; set; } }
-    private sealed class Section { public List<string>? Csharp { get; set; } public List<string>? Typescript { get; set; } public string? HandWritten { get; set; } }
+    private sealed class Section { public List<string>? Csharp { get; set; } public List<string>? Typescript { get; set; } public string? HandWritten { get; set; } public EventsSection? Events { get; set; } }
+    private sealed class EventsSection { public Dictionary<string, string>? Types { get; set; } }
 
     private static readonly IDeserializer Yaml = new DeserializerBuilder()
         .WithNamingConvention(YamlDotNet.Serialization.NamingConventions.CamelCaseNamingConvention.Instance)
@@ -36,6 +40,7 @@ public static class CodegenPolicyFile
         var errors = new List<string>();
         Check("codegen.csharp", section.Csharp, errors);
         Check("codegen.typescript", section.Typescript, errors);
+        errors.AddRange(EventContracts.checkOverrides(EventTypes(section)));
         var mode = QualityMode.Report;
         if (section.HandWritten is { } word)
         {
@@ -48,8 +53,12 @@ public static class CodegenPolicyFile
             }
         }
         if (errors.Count > 0) throw new FactoryRejectedException($"{path} is invalid", errors.ToArray());
-        return new CodegenPolicy(Trimmed(section.Csharp), Trimmed(section.Typescript), mode);
+        return new CodegenPolicy(Trimmed(section.Csharp), Trimmed(section.Typescript), mode, EventTypes(section));
     }
+
+    /// `codegen.events.types` as the pack type to CLR type map the generator takes (an F# map, so the checks are the generator's own).
+    private static FSharpMap<string, string> EventTypes(Section s) =>
+        MapModule.OfSeq((s.Events?.Types ?? []).Select(kv => Tuple.Create(kv.Key.Trim(), kv.Value.Trim())));
 
     private static List<string>? Trimmed(List<string>? names) => names?.Select(n => n.Trim()).ToList();
 

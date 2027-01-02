@@ -25,7 +25,7 @@ module DesignChanges =
           "AcceptanceCriteria"; "LoopSpecs"; "References"; "Contracts"; "Uncovered"; "ApiContracts"; "RequirementRisk"
           "RequirementDataClass"; "Ui"; "Tests"; "ScenarioTests"; "ScenarioSkipped"; "Interfaces"; "ApiContractTexts"
           "Dependencies"; "ApiScenarios"; "Entities"; "PropertyTests"; "Change"; "Units"; "UiUnchecked"; "UiRequired"
-          "PObserve"; "AcceptanceChecks"; "Invariants"; "RelationshipDesigns" ]
+          "PObserve"; "AcceptanceChecks"; "Invariants"; "RelationshipDesigns"; "EventContracts" ]
 
     let private change input id elements = { Input = input; Id = id; Elements = elements }
 
@@ -151,6 +151,11 @@ module DesignChanges =
         |> List.map (fun (k, x, y) ->
             let named = (x @ y) |> List.collect (fun r -> [ r.From; r.To ])
             change "relationship" $"{designDetail x y} on {k}" (ends named))
+
+    /// An event's resolved payload (designc events.json): a change re-runs the tasks of every publisher and consumer, before or after.
+    let private eventChanges (b: Handover) (a: Handover) =
+        diffBy (fun (e: EventContract) -> $"{e.Pack}/{e.EventName}") b.EventContracts a.EventContracts
+        |> List.map (fun (k, x, y) -> change "event" $"{k} payload" (ends ((x @ y) |> List.collect (fun e -> e.Publishers @ e.Consumers))))
 
     let private interfaceChanges (b: Handover) (a: Handover) =
         diffBy (fun (i: ElementInterface) -> $"{i.Element}|{i.Role}|{i.Id}") b.Interfaces a.Interfaces
@@ -278,6 +283,7 @@ module DesignChanges =
         @ relationshipChanges b a
         @ relationshipDesignChanges b a
         @ interfaceChanges b a
+        @ eventChanges b a
         @ contractChanges b a
         @ dependencyChanges b a
         @ criteriaChanges els b a
