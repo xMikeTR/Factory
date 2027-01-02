@@ -125,6 +125,17 @@ let tests: (string * (unit -> unit)) list =
       "skeletons: a repo that gets no generated server file gets nothing", fun () ->
           equal Skeletons.emptyPlan (planOf one [ "src/Fares/Fares.csproj", "<Project />" ]) "empty"
 
+      "skeletons: support files a later run's code still uses are written again; a path two elements share is made once", fun () ->
+          let withCall = planOf one (baseFiles @ [ "src/Fares/Real.cs", "class R : IFaresController {}"; "src/Fares/Program.cs", "services.AddGeneratedHandlers();" ])
+          equal [] withCall.Items "existing"
+          check (withCall.Generated |> List.exists (fun (f, _) -> f.EndsWith "GeneratedHandlers.g.cs")) "registration kept"
+          let a = elem "A" [ "src/Shared/**" ]
+          let b = elem "B" [ "src/Shared/**" ]
+          let ev : EventContract = { Pack = "P"; EventName = "E"; EventVersion = "v1"; Publishers = []; Consumers = [ "A"; "B" ]; EventFields = []; Definitions = [] }
+          let p = planOf { handover [ a; b ] [] with EventContracts = [ ev ] } [ EventContracts.csharpPath ev, "public record E();"; "src/Shared/S.csproj", "<Project><Compile Include=\"../../generated/x\"/></Project>" ]
+          equal 1 p.Items.Length "one file"
+          check (p.Reported |> List.exists (fun r -> r.Reason.Contains "already the gap file")) "reported"
+
       "skeletons: a repo template is used, and one that cannot hold the class is refused", fun () ->
           let t = "// mine\n{{Usings}}\nnamespace {{Namespace}};\npublic sealed class {{Class}} : {{Interface}} {\n{{Members}}\n}\n"
           let p = Skeletons.plan one "Api" { tree baseFiles with Template = Some t }

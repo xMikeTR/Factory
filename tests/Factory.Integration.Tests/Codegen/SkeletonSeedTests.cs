@@ -160,6 +160,7 @@ public sealed class SkeletonSeedTests
         Assert.Null(SkeletonGate.Failure(Rows(), plan, "T-1", ".", _ => text)); // not the owner: not judged
         Assert.Null(SkeletonGate.Failure(Rows(), plan, "T-2", ".", _ => "a => 1;")); // filled
         Assert.Null(SkeletonGate.Failure(Rows(), plan, "T-2", "Other", _ => text)); // another repo
+        Assert.Contains("is missing", SkeletonGate.Failure(Rows(), plan, "T-2", ".", _ => null)); // moved or deleted: not a way out
     }
 
     [Theory]

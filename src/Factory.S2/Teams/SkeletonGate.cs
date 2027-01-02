@@ -20,7 +20,8 @@ public static class SkeletonGate
         var lines = new List<string>();
         foreach (var row in file.rows.Where(r => r.repo == repo && Owner(r, plan) == taskId))
         {
-            var open = read(row.path) is { } text ? Skeletons.openGaps(ListModule.OfSeq(row.gaps.Select(g => g.id)), text) : ListModule.Empty<string>();
+            if (read(row.path) is not { } text) { lines.Add($"The handler skeleton `{row.path}` is missing. Keep it where the Factory put it and fill in its gaps."); continue; }
+            var open = Skeletons.openGaps(ListModule.OfSeq(row.gaps.Select(g => g.id)), text);
             if (!open.IsEmpty) lines.Add(Skeletons.gapMessage(row.path, open));
         }
         return lines.Count == 0 ? null : string.Join("\n\n", lines);

@@ -51,7 +51,7 @@ public static class SkeletonSeed
         }
 
         var rows = new List<SkeletonRow>();
-        foreach (var (repo, integration, git, plan) in planned.Where(p => !p.Plan.Items.IsEmpty))
+        foreach (var (repo, integration, git, plan) in planned.Where(p => !p.Plan.Items.IsEmpty || !p.Plan.Generated.IsEmpty))
         {
             var written = new List<string>();
             foreach (var item in plan.Items) { if (Write(integration, item.Path, item.Text)) { written.Add(item.Path); rows.Add(Row(repo, item)); } }

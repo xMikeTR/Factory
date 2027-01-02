@@ -313,7 +313,7 @@ module Skeletons =
         match tree.Template |> Option.bind templateProblem with
         | Some why -> { emptyPlan with Problems = [ why ] }
         | None ->
-            let mine = h.Elements |> List.filter (fun e -> e.InScope && repoOf e = repo && not e.CodeAreas.IsEmpty)
+            let mine = h.Elements |> List.filter (fun e -> repoOf e = repo && not e.CodeAreas.IsEmpty)
             let byId = mine |> List.map (fun e -> e.Id.Value, e) |> Map.ofList
             let served =
                 h.Interfaces |> List.filter (fun i -> i.Kind = "operation" && i.Role = "serves" && i.File.IsSome && byId.ContainsKey i.Element)
@@ -322,21 +322,30 @@ module Skeletons =
             let http =
                 [ for (source, ifs) in served do
                       match ifs |> List.map (fun i -> i.Element) |> List.distinct with
-                      | [ one ] -> yield httpItem h tree byId.[one] source (ifs |> List.map (fun i -> i.Id) |> List.distinct)
+                      | [ one ] when byId.[one].InScope -> yield httpItem h tree byId.[one] source (ifs |> List.map (fun i -> i.Id) |> List.distinct)
+                      | [ _ ] -> ()
                       | many -> yield Skip(Some { Subject = source; Reason = $"{many.Length} elements ({commas many}) serve operations from this OpenAPI file, and one class cannot sit in two elements" }) ]
             let events =
                 [ for c in h.EventContracts |> List.sortBy (fun c -> c.Pack, c.EventName) do
                       for id in c.Consumers |> List.distinct |> List.sort do
                           match Map.tryFind id byId with
-                          | Some e -> yield eventItem h tree e c
-                          | None -> () ]
-            let all = http @ events
+                          | Some e when e.InScope -> yield eventItem h tree e c
+                          | _ -> () ]
+            let dedup (ds: Decision list) =
+                let seen = System.Collections.Generic.HashSet<string>()
+                ds |> List.map (fun d ->
+                    match d with
+                    | Make i when not (seen.Add i.Path) -> Skip(Some { Subject = $"{i.Element}: {i.Class}"; Reason = $"{i.Path} is already the gap file of another element with the same code area" })
+                    | d -> d)
+            let all = dedup (http @ events)
             let items = all |> List.choose (function Make i -> Some i | _ -> None)
+            // The seed replaces generated/contracts, so the support files of an earlier run go with it: write them again while code still uses them.
+            let uses (needle: string) =
+                tree.Files |> List.exists (fun p -> p.EndsWith(".cs", StringComparison.Ordinal) && not (p.StartsWith("generated/", StringComparison.Ordinal))
+                                                    && (match tree.Read p with Some t -> t.Contains needle | None -> false))
             let generated =
-                if items.IsEmpty then []
-                else
-                    [ if items |> List.exists (fun i -> i.Gaps |> List.exists (fun g -> g.Event.IsSome)) then yield $"{handlersRoot}/IEventHandler.g.cs", eventHandlerInterface
-                      yield $"{handlersRoot}/GeneratedHandlers.g.cs", registration (items |> List.map (fun i -> i.Register)) ]
+                [ if items |> List.exists (fun i -> i.Gaps |> List.exists (fun g -> g.Event.IsSome)) || uses "IEventHandler<" then yield $"{handlersRoot}/IEventHandler.g.cs", eventHandlerInterface
+                  if not items.IsEmpty || uses "AddGeneratedHandlers" then yield $"{handlersRoot}/GeneratedHandlers.g.cs", registration (items |> List.map (fun i -> i.Register)) ]
             { Items = items
               Generated = generated
               Reported = all |> List.choose (function Skip(Some r) -> Some r | _ -> None)
