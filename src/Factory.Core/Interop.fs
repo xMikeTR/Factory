@@ -143,6 +143,16 @@ type Core =
     static member Regenerate(before: Handover, plan: ValidatedPlan) : Regeneration =
         Regeneration.between before plan.Handover plan.Plan
 
+    /// Why a run --since cannot reuse the earlier plan (empty when it can): an element added or removed, a changed one no task covers,
+    /// another work item or scope. A plan that does not parse gives none here: the validator reports it.
+    static member RedraftReasons(before: Handover, after: Handover, planJson: string) : string[] =
+        match Json.parsePlan planJson with
+        | Ok plan -> Regeneration.redraft before after plan |> Array.ofList
+        | Error _ -> [||]
+
+    /// One line per task and reason of a regeneration, for the person.
+    static member RegenerationLines(r: Regeneration) : string[] = Regeneration.lines r |> Array.ofList
+
     static member DispatchJson(d: DispatchPlan) : string = Json.writeDispatch d
 
     static member HandoverJson(h: Handover) : string = Json.writeHandover h

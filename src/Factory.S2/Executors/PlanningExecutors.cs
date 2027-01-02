@@ -94,13 +94,7 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
 
         // Regeneration: start from the previous run's plan, stamped with this freeze. The validator
         // still decides; if the plan no longer fits the handover, the planner redrafts as usual.
-        if (msg.Since is { } since && !File.Exists(svc.Settings.PlanPath(msg.RunId)))
-        {
-            var plan = JsonNode.Parse(await File.ReadAllTextAsync(svc.Settings.PlanPath(since), cancellationToken))!;
-            plan["handover"] = new JsonObject { ["id"] = handover.Id, ["digest"] = handover.Digest };
-            await File.WriteAllTextAsync(svc.Settings.SincePath(msg.RunId), since, cancellationToken);
-            await File.WriteAllTextAsync(svc.Settings.PlanPath(msg.RunId), plan.ToJsonString(), cancellationToken);
-        }
+        await SeedFromEarlierPlanAsync(msg, handover, cancellationToken);
 
         // Resume: a stored plan that still validates is reused, not regenerated.
         if (File.Exists(svc.Settings.PlanPath(msg.RunId)))
@@ -111,6 +105,28 @@ internal sealed class PlannerExecutor(FactoryServices svc) : Executor("Planner")
 
         File.Delete(LastErrorsPath(msg.RunId)); // a fresh drafting round compares only with its own attempts
         await DraftAsync(msg.RunId, 1, previous: null, errors: null, context, cancellationToken);
+    }
+
+    /// A run --since: the earlier plan is reused unless the design changed in a way no old task describes (an element added or removed, a
+    /// changed one nobody covers, another work item or scope). Then no plan is seeded and no `since` is kept, so the planner redrafts
+    /// and every task of the new plan runs. The reasons are ledgered and printed.
+    private async Task SeedFromEarlierPlanAsync(StartRun msg, Handover handover, CancellationToken ct)
+    {
+        var runId = msg.RunId;
+        if (msg.Since is not { } since || File.Exists(svc.Settings.PlanPath(runId))) return;
+        var earlier = await File.ReadAllTextAsync(svc.Settings.PlanPath(since), ct);
+        var reasons = Core.RedraftReasons(svc.LoadHandover(since), handover, earlier);
+        if (reasons.Length > 0)
+        {
+            foreach (var reason in reasons) await Console.Error.WriteLineAsync($"redraft: {reason}");
+            await svc.LogAsync(runId, "regenerate", LedgerKinds.Plan, outcome: "redraft: the earlier plan is not reused",
+                payload: JsonSerializer.Serialize(new { since, reasons }), ct: ct);
+            return;
+        }
+        var plan = JsonNode.Parse(earlier)!;
+        plan["handover"] = new JsonObject { ["id"] = handover.Id, ["digest"] = handover.Digest };
+        await File.WriteAllTextAsync(svc.Settings.SincePath(runId), since, ct);
+        await File.WriteAllTextAsync(svc.Settings.PlanPath(runId), plan.ToJsonString(), ct);
     }
 
     private async ValueTask HandleRejectedAsync(PlanRejected msg, IWorkflowContext context, CancellationToken cancellationToken = default)
@@ -308,7 +324,9 @@ internal sealed class DispatchExecutor(FactoryServices svc) : Executor("Dispatch
         }
         var r = Core.Regenerate(svc.LoadHandover(since), plan);
         var json = JsonSerializer.Serialize(new RegenerationFile(since,
-            r.Changed.Select(d => d.Value).ToArray(), r.Rerun.Select(t => t.Value).ToArray()));
+            r.Changed.Select(d => d.Value).ToArray(), r.Rerun.Select(t => t.Value).ToArray(),
+            r.Reasons.Select(x => new RerunReasonFile(x.Input, x.Id, x.Tasks.Select(t => t.Value).ToArray())).ToArray()));
+        foreach (var line in Core.RegenerationLines(r)) await Console.Error.WriteLineAsync(line);
         await File.WriteAllTextAsync(s.RegenerationPath(runId), json, ct);
         await svc.LogAsync(runId, "regenerate", LedgerKinds.Plan,
             outcome: $"{r.Rerun.Length} of {plan.Plan.Tasks.Length} tasks re-run", payload: json, ct: ct);
