@@ -51,7 +51,7 @@ public sealed class CodegenPhaseTests
         {
             using var h = await HarnessAsync(new FakeCodeGenerator(), yaml);
             await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default);
-            return await File.ReadAllTextAsync(Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile));
+            return await File.ReadAllTextAsync(Path.Combine(CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)), CodegenPhase.ManifestFile));
         }
         var a = await RunAsync("openapi: 3.0.0\n");
         Assert.Equal(a, await RunAsync("openapi: 3.0.0\n"));
@@ -84,7 +84,7 @@ public sealed class CodegenPhaseTests
     {
         var gen = new FakeCodeGenerator();
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: gen,
-            shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "x"), shapeSettings: s => s with { CodegenOn = false });
+            shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "x"), shapeSettings: s => s with { Codegen = s.Codegen with { CodegenOn = false } });
         Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
         Assert.Equal("off", Assert.Single(h.Rows(LedgerKinds.Codegen)).Outcome);
         Assert.Equal(0, gen.Calls);
@@ -94,7 +94,7 @@ public sealed class CodegenPhaseTests
     public async Task A_policy_naming_a_repo_the_run_does_not_have_is_refused()
     {
         using var h = await TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: new FakeCodeGenerator(),
-            shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "x"), shapeSettings: s => s with { CodegenCsharp = ["Api"] });
+            shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "x"), shapeSettings: s => s with { Codegen = s.Codegen with { CodegenCsharp = ["Api"] } });
         var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
         Assert.Contains("Api", string.Join("\n", e.Errors));
     }
@@ -176,12 +176,12 @@ public sealed class CodegenPhaseTests
     private static Task<TeamHarness> TsHarnessAsync(string text = Yaml, bool packageJsonOnBase = false, Func<FactorySettings, FactorySettings>? settings = null, params (string Id, string Method, string Route)[] more) =>
         TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: new FakeCodeGenerator(),
             seedRepo: packageJsonOnBase ? r => File.WriteAllText(System.IO.Path.Combine(r, "package.json"), "{}\n") : null,
-            shapeHandover: b => TwoElements(b, text, more), shapeSettings: settings ?? (s => s with { CodegenTypescript = ["."] }));
+            shapeHandover: b => TwoElements(b, text, more), shapeSettings: settings ?? (s => s with { Codegen = s.Codegen with { CodegenTypescript = ["."] } }));
 
     private static async Task<(string Manifest, Dictionary<string, string> Files)> GenerateAsync(TeamHarness h)
     {
         Assert.Null(await CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
-        var work = CodegenPhase.WorkDir(h.Services.Settings.RunDir(TeamHarness.RunId));
+        var work = CodegenPhase.WorkDir(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
         var files = Directory.EnumerateFiles(System.IO.Path.Combine(work, "out"), "*", SearchOption.AllDirectories)
             .ToDictionary(f => System.IO.Path.GetRelativePath(work, f), File.ReadAllText);
         return (await File.ReadAllTextAsync(System.IO.Path.Combine(work, CodegenPhase.ManifestFile)), files);
@@ -234,7 +234,7 @@ public sealed class CodegenPhaseTests
     [Fact]
     public async Task Typescript_only_lists_only_openapi_typescript()
     {
-        using var h = await TsHarnessAsync(settings: s => s with { CodegenTypescript = ["."], CodegenCsharp = [] });
+        using var h = await TsHarnessAsync(settings: s => s with { Codegen = s.Codegen with { CodegenTypescript = ["."], CodegenCsharp = [] } });
         var (manifest, files) = await GenerateAsync(h);
         using var doc = JsonDocument.Parse(manifest);
         Assert.Equal<IEnumerable<string?>>(["openapi-typescript"], doc.RootElement.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
@@ -248,7 +248,7 @@ public sealed class CodegenPhaseTests
         Assert.Equal(5, (await GenerateAsync(committed)).Files.Count);
 
         using var untracked = await TsHarnessAsync(settings: s => s);
-        File.WriteAllText(System.IO.Path.Combine(untracked.Services.Settings.RepoPath, "package.json"), "{}\n");
+        File.WriteAllText(System.IO.Path.Combine(untracked.Services.Settings.Workspace.RepoPath, "package.json"), "{}\n");
         Assert.Equal(3, (await GenerateAsync(untracked)).Files.Count); // C# only: Dtos + Server + Client
     }
 
@@ -277,7 +277,7 @@ public sealed class CodegenPhaseTests
     [Fact]
     public async Task A_typescript_policy_naming_an_unknown_repo_is_refused_by_its_key()
     {
-        using var h = await TsHarnessAsync(settings: s => s with { CodegenTypescript = ["Ui"] });
+        using var h = await TsHarnessAsync(settings: s => s with { Codegen = s.Codegen with { CodegenTypescript = ["Ui"] } });
         var e = await Assert.ThrowsAsync<FactoryRejectedException>(() => CodegenPhase.GenerateAsync(h.Services, TeamHarness.RunId, h.Handover, default));
         Assert.Contains("codegen.typescript", string.Join("\n", e.Errors));
     }

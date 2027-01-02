@@ -42,7 +42,7 @@ public static class InvestigationRunner
         Func<TurnSignals, string?> result, CancellationToken ct)
     {
         var signals = new TurnSignals();
-        await using var sandbox = svc.Settings.PlaywrightCli ? await svc.Sandboxes.ForTeamAsync("investigate", worktree, ct) : null;
+        await using var sandbox = svc.Settings.Tasks.PlaywrightCli ? await svc.Sandboxes.ForTeamAsync("investigate", worktree, ct) : null;
         var workspace = new ScopedWorkspace(worktree, [], [], [], signals, sandbox);
         var tools = role == Roles.Repro ? workspace.ReproTools() : workspace.DiagnosisTools();
         var agent = svc.Agents.Create(new AgentScope(runId, role, "investigate", taskId), ModelTier.Standard,

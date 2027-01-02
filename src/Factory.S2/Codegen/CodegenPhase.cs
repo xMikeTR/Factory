@@ -23,10 +23,10 @@ public static class CodegenPhase
     public static async Task<RunFinished?> GenerateAsync(FactoryServices svc, string runId, Handover handover, CancellationToken ct)
     {
         const string Stage = "codegen";
-        var work = WorkDir(svc.Settings.RunDir(runId));
+        var work = WorkDir(svc.Settings.Workspace.RunDir(runId));
         var manifestPath = Path.Combine(work, ManifestFile);
 
-        if (!svc.Settings.CodegenOn)
+        if (!svc.Settings.Codegen.CodegenOn)
         {
             await svc.LogAsync(runId, Stage, LedgerKinds.Codegen, outcome: "off", ct: ct);
             if (handover.ApiScenarios.Any(Codegen.hasGeneratedExamples))
@@ -40,11 +40,11 @@ public static class CodegenPhase
             return null;
         }
 
-        var names = svc.Settings.CodegenCsharp;
-        var tsNames = svc.Settings.CodegenTypescript;
+        var names = svc.Settings.Codegen.CodegenCsharp;
+        var tsNames = svc.Settings.Codegen.CodegenTypescript;
         var bad = new List<string>();
-        if (names is not null) bad.AddRange(CodegenPolicyFile.Unknown(names, svc.Settings.RepoNames));
-        if (tsNames is not null) bad.AddRange(CodegenPolicyFile.Unknown(tsNames, svc.Settings.RepoNames, "codegen.typescript"));
+        if (names is not null) bad.AddRange(CodegenPolicyFile.Unknown(names, svc.Settings.Workspace.RepoNames));
+        if (tsNames is not null) bad.AddRange(CodegenPolicyFile.Unknown(tsNames, svc.Settings.Workspace.RepoNames, "codegen.typescript"));
         if (bad.Count > 0) throw new FactoryRejectedException(".factory/policy.yaml codegen is invalid", [.. bad]);
         FSharpOption<FSharpList<string>> Opt(IReadOnlyList<string>? l) => l is null ? FSharpOption<FSharpList<string>>.None : FSharpOption<FSharpList<string>>.Some(ListModule.OfSeq(l));
         var targets = Codegen.targets(handover, Opt(names));
@@ -52,7 +52,7 @@ public static class CodegenPhase
         var nodeRepos = new List<string>();
         foreach (var repo in handover.Elements.Select(e => e.Repo is { } r ? r.Value : ".").Distinct().Order(StringComparer.Ordinal))
             // The base branch decides, not the working tree: an uncommitted package.json must not change what is generated.
-            if (await GitFor(svc, repo).BaseHasFileAsync(svc.Settings.BaseBranch, "package.json", ct)) nodeRepos.Add(repo);
+            if (await GitFor(svc, repo).BaseHasFileAsync(svc.Settings.Workspace.BaseBranch, "package.json", ct)) nodeRepos.Add(repo);
         var tsTargets = Codegen.tsTargets(handover, Opt(tsNames), SetModule.OfSeq(nodeRepos));
         if (tsTargets.IsError) throw new FactoryRejectedException("contracts cannot be generated", [.. tsTargets.ErrorValue]);
         var list = targets.ResultValue.Concat(tsTargets.ResultValue).ToList();
@@ -126,7 +126,7 @@ public static class CodegenPhase
     /// The event contracts (designc events.json) as files, or the RunFinished that says one cannot be generated.
     private static async Task<(EventCodegen.Generated Events, RunFinished? Failed)> BuildEventsAsync(FactoryServices svc, string runId, Handover handover, IReadOnlyList<string>? names, IEnumerable<Codegen.Target> tsTargets, List<string> nodeRepos, CancellationToken ct)
     {
-        var events = EventCodegen.Build(handover, names, tsTargets.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal), nodeRepos.ToHashSet(StringComparer.Ordinal), svc.Settings.CodegenEventTypes);
+        var events = EventCodegen.Build(handover, names, tsTargets.Select(t => t.Repo).ToHashSet(StringComparer.Ordinal), nodeRepos.ToHashSet(StringComparer.Ordinal), svc.Settings.Codegen.CodegenEventTypes);
         if (events.Errors.Count == 0) return (events, null);
         var detail = string.Join("; ", events.Errors);
         await svc.LogAsync(runId, "codegen", LedgerKinds.Codegen, outcome: "failed", payload: JsonSerializer.Serialize(new { detail }), ct: ct);
@@ -257,7 +257,7 @@ public static class CodegenPhase
     /// them as the Factory's own. A resume finds the baseline and does nothing.
     public static async Task SeedAsync(FactoryServices svc, string runId, CancellationToken ct)
     {
-        var runDir = svc.Settings.RunDir(runId);
+        var runDir = svc.Settings.Workspace.RunDir(runId);
         var manifestPath = Path.Combine(WorkDir(runDir), ManifestFile);
         var baselinePath = Path.Combine(runDir, BaselineFile);
         if (File.Exists(baselinePath) || !File.Exists(manifestPath)) return;
@@ -310,7 +310,7 @@ public static class CodegenPhase
     /// Per repo, the lines naming each generated file that is missing, modified or added since seeding; empty when nothing moved or nothing was seeded.
     public static IReadOnlyList<(string Repo, IReadOnlyList<string> Drift)> Drift(FactoryServices svc, string runId)
     {
-        if (Baseline(svc.Settings.RunDir(runId)) is not { } baseline) return [];
+        if (Baseline(svc.Settings.Workspace.RunDir(runId)) is not { } baseline) return [];
         var found = new List<(string, IReadOnlyList<string>)>();
         foreach (var (repo, hashes) in baseline.OrderBy(r => r.Key, StringComparer.Ordinal))
         {

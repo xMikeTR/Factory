@@ -102,14 +102,14 @@ public static class RunClose
         var timeout = TimeSpan.FromMinutes(30);
         await using var checkout = await svc.Git.BaselineCheckoutAsync(runId, ct, commitish);
         var outcomes = new List<VerifyOutcome>();
-        if (SuiteDiscovery.Plan(s.IntegrationTestCommand, checkout.Path) is SuitePlan.Command suite)
+        if (SuiteDiscovery.Plan(s.Verify.IntegrationTestCommand, checkout.Path) is SuitePlan.Command suite)
             outcomes.Add(await svc.Verify.RunCommandAsync(runId, "integration tests", suite.Item, checkout.Path, timeout, ct, stage: "close", suite: true));
         var handover = RunFiles.Handover(svc.Settings, runId);
         outcomes.AddRange(await PObserveRun.RunAsync(svc, runId, handover, checkout.Path, timeout, ct, stage: "close"));
         if (!handover.AcceptanceSpecs.IsEmpty)
-            outcomes.Add((await svc.Verify.AcceptanceAsync(runId, s.AcceptanceCommand, checkout.Path,
+            outcomes.Add((await svc.Verify.AcceptanceAsync(runId, s.Verify.AcceptanceCommand, checkout.Path,
                 handover.AcceptanceSpecs.Select(a => a.Path).ToList(), ct, stage: "close")).Outcome);
-        if (s.TokenLintCommand is { } lint && Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(handover.DesignTokens))
+        if (s.Ui.TokenLintCommand is { } lint && Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(handover.DesignTokens))
             outcomes.Add((await svc.Verify.TokenLintAsync(runId, lint, checkout.Path, ct, stage: "close")).Outcome);
         var failed = outcomes.Where(o => o.ExitCode != 0).ToList();
         return new MergedCheck(await svc.Git.HeadAsync(checkout.Path, ct), failed.Count == 0 ? null : Briefs.Failures(failed));
@@ -124,8 +124,8 @@ public static class RunClose
         foreach (var repo in SplitMerge.Order(svc.RepoGits.Keys))
         {
             var git = svc.RepoGits[repo];
-            if (onHost) await git.FetchAsync(svc.Settings.BaseBranch, ct);
-            await using var checkout = await git.BaselineCheckoutAsync(runId, ct, onHost ? $"origin/{svc.Settings.BaseBranch}" : svc.Settings.BaseBranch);
+            if (onHost) await git.FetchAsync(svc.Settings.Workspace.BaseBranch, ct);
+            await using var checkout = await git.BaselineCheckoutAsync(runId, ct, onHost ? $"origin/{svc.Settings.Workspace.BaseBranch}" : svc.Settings.Workspace.BaseBranch);
             var command = Factory.Harness.Policy.IntegrationPolicyFile.TestCommand(git.RepoPath) ?? Environment.GetEnvironmentVariable("FACTORY_INTEGRATION_TEST_CMD");
             if (SuiteDiscovery.Plan(command, checkout.Path) is SuitePlan.Command suite)
                 outcomes.Add(await svc.Verify.RunCommandAsync(runId, $"integration tests ({repo})", suite.Item, checkout.Path, TimeSpan.FromMinutes(30), ct, stage: "close", suite: true));

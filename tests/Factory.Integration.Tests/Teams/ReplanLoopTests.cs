@@ -41,7 +41,7 @@ public class ReplanLoopTests
 
     /// The same services over the same ledger, repo and worktrees, but another model, limits and configurator (a restarted process).
     private static FactoryServices Restarted(TeamHarness h, ScriptedChatClient model, Limits limits, IConfigurator configurator) =>
-        new(h.Services.Settings with { TaskLimits = limits }, h.Ledger, new FactoryAgents((_, _) => model, new RoleAllowListPolicy(), h.Ledger),
+        new(h.Services.Settings with { Tasks = h.Services.Settings.Tasks with { TaskLimits = limits } }, h.Ledger, new FactoryAgents((_, _) => model, new RoleAllowListPolicy(), h.Ledger),
             configurator, h.Services.Git, h.Services.Verify, h.Services.Sandboxes, h.Services.PullRequests, h.Reviewer, h.Mutation);
 
     private static ScriptedChatClient VerifyFailsTwiceThenPlanThenPass() => Script(

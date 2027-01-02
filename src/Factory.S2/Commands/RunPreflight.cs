@@ -29,7 +29,7 @@ internal static class RunPreflight
     /// A run that already has its plan has spent that call; it is not refused again on resume.
     private static async Task<RunOutcome?> UnprovenRefusalAsync(RunCommand.RunArgs run, FactorySettings settings, Handover parsed)
     {
-        if (File.Exists(settings.PlanPath(run.RunId))) return null;
+        if (File.Exists(settings.Workspace.PlanPath(run.RunId))) return null;
         if (Core.UnprovenCriteriaRefusal(parsed) is { } unprovenText)
         {
             await run.Error.WriteLineAsync("refused: " + unprovenText);
@@ -69,17 +69,17 @@ internal static class RunPreflight
     /// started means the workflow copied the handover, so a refused attempt's result.json does not count).
     internal static async Task<RunOutcome?> BudgetGateAsync(RunCommand.RunArgs run, FactorySettings settings, string handoverPath, CancellationToken ct)
     {
-        if (File.Exists(settings.HandoverCopyPath(run.RunId)) || !File.Exists(handoverPath)) return null;
+        if (File.Exists(settings.Workspace.HandoverCopyPath(run.RunId)) || !File.Exists(handoverPath)) return null;
         using var handoverDoc = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(handoverPath, ct));
         if (!handoverDoc.RootElement.TryGetProperty("workItem", out var wi) || wi.GetString() is not { Length: > 0 } workItem) return null;
-        using var budgetLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+        using var budgetLedger = new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl"));
         var refusal = await Factory.Harness.Registry.ItemBudgetReport.GateAsync(
-            settings.StateDir, budgetLedger,
-            Factory.Harness.Policy.BudgetPolicyFile.Load(settings.RepoPath), workItem,
+            settings.Workspace.StateDir, budgetLedger,
+            Factory.Harness.Policy.BudgetPolicyFile.Load(settings.Workspace.RepoPath), workItem,
             run.Opts.GetValueOrDefault("registry"), DateTimeOffset.UtcNow, ct);
         refusal ??= await Factory.Harness.Spending.BudgetStateReader.RefusalAsync(
-            settings.StateDir, budgetLedger,
-            Factory.Harness.Policy.CostBudgetPolicyFile.Load(settings.RepoPath), workItem, DateTimeOffset.UtcNow, ct);
+            settings.Workspace.StateDir, budgetLedger,
+            Factory.Harness.Policy.CostBudgetPolicyFile.Load(settings.Workspace.RepoPath), workItem, DateTimeOffset.UtcNow, ct);
         if (refusal is null) return null;
         await run.Error.WriteLineAsync("refused: " + refusal);
         return new RunOutcome("refused", refusal, 4);
@@ -89,7 +89,7 @@ internal static class RunPreflight
     /// A repair already written (a resume) is not set up again.
     internal static async Task<RunOutcome?> RepairSetupAsync(RunCommand.RunArgs run, FactorySettings settings, FactoryServices services, CancellationToken ct)
     {
-        if (run.RepairOf is not { } repairOf || File.Exists(settings.RepairPath(run.RunId))) return null;
+        if (run.RepairOf is not { } repairOf || File.Exists(settings.Workspace.RepairPath(run.RunId))) return null;
         var maxRounds = int.TryParse(Environment.GetEnvironmentVariable("FACTORY_MAX_FIX_ROUNDS"), out var mr) && mr > 0 ? mr : 2;
         if (Repair.RoundsRefusal(settings, repairOf, maxRounds) is { } tooMany)
         {
@@ -109,8 +109,8 @@ internal static class RunPreflight
             await using var checkout = await services.Git.BaselineCheckoutAsync(run.RunId, ct, GitWorkspace.IntegrationBranch(repairOf));
             repair = await Factory.S2.Quality.InvestigationRunner.DiagnoseAsync(services, repair, checkout.Path, ct);
         }
-        Directory.CreateDirectory(settings.RunDir(run.RunId));
-        await File.WriteAllTextAsync(settings.RepairPath(run.RunId), System.Text.Json.JsonSerializer.Serialize(repair), ct);
+        Directory.CreateDirectory(settings.Workspace.RunDir(run.RunId));
+        await File.WriteAllTextAsync(settings.Workspace.RepairPath(run.RunId), System.Text.Json.JsonSerializer.Serialize(repair), ct);
         await run.Out.WriteLineAsync($"repairing {repairOf}: re-running {string.Join(", ", repair.Feedback.Keys)}");
         return null;
     }

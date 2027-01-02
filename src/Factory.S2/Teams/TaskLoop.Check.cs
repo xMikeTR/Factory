@@ -37,7 +37,7 @@ internal sealed partial class TaskLoop
 
     private async Task<string> ComputeFindingsAsync(IReadOnlyList<PathPattern> writable, EdgeReads reads, CancellationToken ct)
     {
-        var policy = Svc.Settings.QualityPolicy;
+        var policy = Svc.Settings.Verify.QualityPolicy;
         var parts = new List<FastCheck.Part>
         {
             new("scope", async c => (await Svc.Git.ChangedPathsAsync(Worktree, c)).Where(p => !InScope(p, writable)).Select(p => $"- {p} is outside your write paths; verify reverts it").ToList()),
@@ -49,9 +49,9 @@ internal sealed partial class TaskLoop
             parts.Add(new("allow_list", async c => (await AllowedAsync(reads, Repo, c)).Lines(handover).ToList()));
             if (!handover.Invariants.IsEmpty && (policy.AllowList?.ModeFor(Repo) ?? policy.Mode) != QualityMode.Off) parts.Add(new("invariants", async c => await InvariantLinesAsync(c)));
         }
-        if (Svc.Settings.FileSizeRule.Mode != QualityMode.Off)
+        if (Svc.Settings.Verify.FileSizeRule.Mode != QualityMode.Off)
             parts.Add(new("file_size", async c => await FileSizeLinesAsync(writable, c)));
-        if (Svc.Settings.CodegenHandWritten != QualityMode.Off)
+        if (Svc.Settings.Codegen.CodegenHandWritten != QualityMode.Off)
             parts.Add(new("generated_boundary", async c => (await BoundaryFindingsAsync(c) ?? []).Select(f => GeneratedBoundary.line(f)).ToList()));
         // awaited, not ContinueWith(OnlyOnRanToCompletion): that turned a fault in a part into a bare TaskCanceledException.
         var found = await FastCheck.RunAsync(parts, FastCheck.DefaultBudget, ct, reuseRestore: true);

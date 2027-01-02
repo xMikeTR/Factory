@@ -37,7 +37,7 @@ public sealed record UiWorkflowSetup(TeamHarness Harness, FakeUiSandboxes Sandbo
         await HandoverInput.CopyUiPreviewsAsync(handover, ui.Dir, HandoverInput.PreviewsFolder(json), default);
         if (holdoutInRegistry)
         {
-            var dest = Path.Combine(h.Services.Settings.RegistryPath, "ui", "holdout", "bordereaux.json");
+            var dest = Path.Combine(h.Services.Settings.Workspace.RegistryPath, "ui", "holdout", "bordereaux.json");
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             if (holdoutText is null) File.Copy(Path.Combine(UiHandoverDir.Registry, "ui", "holdout", "bordereaux.json"), dest, overwrite: true);
             else File.WriteAllText(dest, holdoutText);

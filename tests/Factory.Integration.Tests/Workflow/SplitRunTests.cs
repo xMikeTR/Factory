@@ -145,6 +145,6 @@ public sealed class SplitRunTests : IDisposable
         using var h = await Support.TeamHarness.CreateAsync(new Support.ScriptedChatClient(), new Factory.Core.Limits(8, 3));
         Assert.False(h.Services.IsSplit);
         Assert.Same(h.Services.PullRequests, h.Services.PullRequestsFor("Api"));
-        Assert.False(File.Exists(h.Services.Settings.ReposPath(Support.TeamHarness.RunId)));
+        Assert.False(File.Exists(h.Services.Settings.Workspace.ReposPath(Support.TeamHarness.RunId)));
     }
 }

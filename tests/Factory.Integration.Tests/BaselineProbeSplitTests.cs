@@ -61,14 +61,14 @@ public class BaselineProbeSplitTests
         json["tests"] = JsonNode.Parse($$"""{"elements":[{{Tm("Api", "Api", "a.spec")}},{{Tm("Portal", null, "p.spec")}},{{Tm("Ghost", null, "g.spec")}}],"unmapped":[]}""");
         var handover = Core.ParseHandover(json.ToJsonString());
 
-        var settings = new FactorySettings(api, Path.Combine(root, "registry"), "main", state, 3, new Limits(8, 3), ["ls"], "true", null, null, null);
+        var settings = new FactorySettings(new WorkspaceSettings(api, Path.Combine(root, "registry"), "main", state), new TaskSettings(new Limits(8, 3), ["ls"]), new VerifySettings(IntegrationTestCommand: "true"), new UiSettings(), new CodegenSettings(), new MergeSettings());
         var sandboxes = new LocalSandboxFactory();
         var apiGit = new GitWorkspace(api, state, "Api");
         var uiGit = new GitWorkspace(ui, state, "Ui");
         var svc = new FactoryServices(settings, h.Ledger, h.Services.Agents, new HeuristicConfigurator(), apiGit,
             new VerifyRunner(h.Ledger, sandboxes, apiGit), sandboxes, h.Services.PullRequests, h.Reviewer,
             repoGits: new Dictionary<string, GitWorkspace> { ["Api"] = apiGit, ["Ui"] = uiGit });
-        Directory.CreateDirectory(settings.RunDir(Run));
+        Directory.CreateDirectory(settings.Workspace.RunDir(Run));
 
         var before = Environment.GetEnvironmentVariable("FACTORY_PROBE");
         Environment.SetEnvironmentVariable("FACTORY_PROBE", "1");

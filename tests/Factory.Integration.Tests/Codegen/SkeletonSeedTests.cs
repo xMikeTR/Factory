@@ -52,7 +52,7 @@ public sealed class SkeletonSeedTests
     private static Task<TeamHarness> HarnessAsync(bool skeletons, Action<string>? seed = null) =>
         TeamHarness.CreateAsync(new ScriptedChatClient(), new Limits(8, 3), codegen: new NswagShape(), seedRepo: seed,
             shapeHandover: b => b.WithContract(b.Elements.Head.Id.Value, Path1, "openapi: 3.0.0\n"),
-            shapeSettings: s => s with { CodegenSkeletons = skeletons });
+            shapeSettings: s => s with { Codegen = s.Codegen with { CodegenSkeletons = skeletons } });
 
     private static void Write(string path, string text) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, text); }
 
@@ -76,7 +76,7 @@ public sealed class SkeletonSeedTests
         Assert.Contains("AddScoped<global::Contracts.FareQuotes.IFareQuotesController, global::Handlers.", await File.ReadAllTextAsync(Path.Combine(integration, "generated/contracts/handlers/GeneratedHandlers.g.cs")));
         Assert.Contains("factory: skeleton handlers", (await h.GitIn(integration, "log", "--format=%s")).Output);
         Assert.Empty(CodegenPhase.Drift(h.Services, TeamHarness.RunId));
-        var file = SkeletonSeed.Load(h.Services.Settings.RunDir(TeamHarness.RunId))!;
+        var file = SkeletonSeed.Load(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId))!;
         Assert.Equal(Gap, Assert.Single(file.rows).path);
         Assert.NotNull(Assert.Single(file.rows).note); // the element has no project yet: the first task creates one, and the brief says so
     }
@@ -87,7 +87,7 @@ public sealed class SkeletonSeedTests
         using var h = await HarnessAsync(false);
         var integration = await SeededAsync(h);
         Assert.False(File.Exists(Path.Combine(integration, Gap)));
-        Assert.False(File.Exists(SkeletonSeed.PathOf(h.Services.Settings.RunDir(TeamHarness.RunId))));
+        Assert.False(File.Exists(SkeletonSeed.PathOf(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId))));
     }
 
     [Fact]
@@ -108,7 +108,7 @@ public sealed class SkeletonSeedTests
             Write(Path.Combine(repo, "src", "Fares.Portal", "Real.cs"), "public class Real : Contracts.FareQuotes.IFareQuotesController { }\n"));
         var integration = await SeededAsync(h);
         Assert.False(File.Exists(Path.Combine(integration, Gap)));
-        var file = SkeletonSeed.Load(h.Services.Settings.RunDir(TeamHarness.RunId))!;
+        var file = SkeletonSeed.Load(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId))!;
         Assert.Empty(file.rows);
         Assert.Contains("already implements", Assert.Single(file.reported).reason);
     }

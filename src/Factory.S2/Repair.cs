@@ -96,10 +96,10 @@ public static class Repair
     public static int Rounds(FactorySettings s, string runId)
     {
         var rounds = 0;
-        for (var seen = new HashSet<string>(); seen.Add(runId) && File.Exists(s.RepairPath(runId)); rounds++)
+        for (var seen = new HashSet<string>(); seen.Add(runId) && File.Exists(s.Workspace.RepairPath(runId)); rounds++)
         {
             // An unreadable repair.json still marks a repair run; the chain behind it cannot be followed.
-            if (Read(s.RepairPath(runId)) is not { } file) return rounds + 1;
+            if (Read(s.Workspace.RepairPath(runId)) is not { } file) return rounds + 1;
             runId = file.Of;
         }
         return rounds;
@@ -117,7 +117,7 @@ public static class Repair
 
     public static string? Feedback(FactorySettings s, string runId, string taskId)
     {
-        var path = s.RepairPath(runId);
+        var path = s.Workspace.RepairPath(runId);
         if (!File.Exists(path)) return null;
         return Read(path)?.Feedback?.GetValueOrDefault(taskId);
     }
@@ -125,9 +125,9 @@ public static class Repair
     /// The pictures of a task's repair brief, read from the run dir's evidence (paths that leave it, or files that are gone, are skipped).
     public static IReadOnlyList<byte[]> Images(FactorySettings s, string runId, string taskId)
     {
-        var path = s.RepairPath(runId);
+        var path = s.Workspace.RepairPath(runId);
         if (!File.Exists(path) || Read(path) is not { Images: { } all } file || !all.TryGetValue(taskId, out var rels)) return [];
-        var from = s.RunDir(file.Of); // the pictures live in the failed run's dir, which `Of` names
+        var from = s.Workspace.RunDir(file.Of); // the pictures live in the failed run's dir, which `Of` names
         var root = Path.GetFullPath(from) + Path.DirectorySeparatorChar;
         return rels.Select(r => Path.GetFullPath(Path.Combine(from, r))).Where(f => f.StartsWith(root) && File.Exists(f)).Select(File.ReadAllBytes).ToList();
     }

@@ -20,7 +20,7 @@ internal sealed partial class TaskLoop
     /// green ones (so it is refused and reaches the next brief); report mode only writes the ledger row.
     private async Task<VerifyOutcome?> QualityOutcomeAsync(int attempt, EdgeReads reads, CancellationToken ct)
     {
-        if (Svc.Settings.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
+        if (Svc.Settings.Verify.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
         var started = DateTime.UtcNow;
         var lines = await QualityLinesAsync(policy, reads, ct);
         if (lines.Count == 0)
@@ -40,7 +40,7 @@ internal sealed partial class TaskLoop
     /// the line names the missing relationship. Pairs the baseline already crossed are debt: ledgered once as `asbuilt_edge`.
     private async Task<VerifyOutcome?> AllowListOutcomeAsync(int attempt, EdgeReads reads, CancellationToken ct)
     {
-        if (Svc.Settings.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
+        if (Svc.Settings.Verify.QualityPolicy is not { Mode: not QualityMode.Off } policy) return null;
         var started = DateTime.UtcNow;
         var repo = Repo;
         var found = await AllowedAsync(reads, repo, ct);
@@ -94,7 +94,7 @@ internal sealed partial class TaskLoop
         + (v.Baseline is { } b ? $"(was {b:0.#}; touched code must not get worse)" : $"(limit {v.Limit:0.#} for new code)");
 
     /// The file-size limit to tell the agent, or null when the rule is off.
-    private int? FileLimit => Svc.Settings.FileSizeRule is { Mode: not QualityMode.Off } r ? r.MaxLines : null;
+    private int? FileLimit => Svc.Settings.Verify.FileSizeRule is { Mode: not QualityMode.Off } r ? r.MaxLines : null;
 
     /// Files in the writable paths already near or over the limit, for the brief; refreshed before each turn's brief.
     private IReadOnlyList<string>? _nearLimit;
@@ -104,7 +104,7 @@ internal sealed partial class TaskLoop
         await EnsureLegacyDebtAsync(ct);
         _nearLimit = null;
         if (FileLimit is not { } limit) return;
-        var generated = (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.RunDir(RunId))).Select(f => f.Path).ToList();
+        var generated = (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.Workspace.RunDir(RunId))).Select(f => f.Path).ToList();
         var area = writable.ToList();
         var sizes = new List<Tuple<string, int>>();
         foreach (var path in (await Svc.Git.RepoFilesAsync(Worktree, ct)).Where(p => FileSizeModule.isMeasured(ListModule.OfSeq(generated), p) && InScope(p, area)).Take(5000))
@@ -117,8 +117,8 @@ internal sealed partial class TaskLoop
     }
 
     private async Task<IReadOnlyList<FileSizeViolation>> FileSizeViolationsAsync(CancellationToken ct) =>
-        await FileSizeGate.EvaluateAsync(Svc.Git, Worktree, RunId, Svc.Settings.FileSizeRule.MaxLines,
-            (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.RunDir(RunId))).Select(f => f.Path).ToList(), ct);
+        await FileSizeGate.EvaluateAsync(Svc.Git, Worktree, RunId, Svc.Settings.Verify.FileSizeRule.MaxLines,
+            (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.Workspace.RunDir(RunId))).Select(f => f.Path).ToList(), ct);
 
     private async Task<List<string>> FileSizeLinesAsync(IReadOnlyList<PathPattern> writable, CancellationToken ct) =>
         (await FileSizeViolationsAsync(ct)).Select(v => FileSizeModule.message(FileSizeGate.CanSplitBeside(v.File.Path, writable), v)).ToList();
@@ -128,7 +128,7 @@ internal sealed partial class TaskLoop
     private async Task<VerifyOutcome?> FileSizeOutcomeAsync(int attempt, IReadOnlyList<PathPattern> writable, CancellationToken ct, IEnumerable<PathPattern>? testWrites = null)
     {
         await DepthReportAsync(attempt, testWrites ?? [], ct); // report-only, so it never joins the outcomes: it rides this stage to keep TeamRunner.cs from growing
-        var rule = Svc.Settings.FileSizeRule;
+        var rule = Svc.Settings.Verify.FileSizeRule;
         if (rule.Mode == QualityMode.Off) return null;
         var started = DateTime.UtcNow;
         var found = await FileSizeViolationsAsync(ct);
@@ -147,10 +147,10 @@ internal sealed partial class TaskLoop
     /// branch. Report only: it writes one ledger row (the PR's quality section reads it) and never blocks. `violations` are new, `debt` was already there.
     private async Task DepthReportAsync(int attempt, IEnumerable<PathPattern> testWrites, CancellationToken ct)
     {
-        var policy = Svc.Settings.QualityPolicy;
+        var policy = Svc.Settings.Verify.QualityPolicy;
         if ((policy?.DepthMode ?? QualityMode.Report) == QualityMode.Off) return;
         var (found, error) = await DepthGate.TryEvaluateAsync(Svc.Git, Worktree, RunId, policy?.DepthLimits ?? Depth.defaults, testWrites.ToList(),
-            (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.RunDir(RunId))).Select(f => f.Path).ToList(), ct);
+            (_generated ??= CodegenPhase.GeneratedFiles(Svc.Settings.Workspace.RunDir(RunId))).Select(f => f.Path).ToList(), ct);
         if (found is null)
         {
             await Svc.LogAsync(RunId, "depth", LedgerKinds.Verify, "error", JsonSerializer.Serialize(new { attempt, error }), _teamId, _taskId, ct); // advisory: carry on with the other gates

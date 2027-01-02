@@ -106,7 +106,7 @@ public static class ArchCheck
         {
             foreach (var (alias, path) in targets)
             {
-                var (b, n, ib, inn) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.BaseBranch, explicitBase, baselinePairs, baselineInvariants?.Where(e => e.Repo == alias).Select(e => e.Finding).ToList(), notes, ct);
+                var (b, n, ib, inn) = await JudgeAsync(handover, alias, path, new GitWorkspace(path, scratch, alias), settings.Workspace.BaseBranch, explicitBase, baselinePairs, baselineInvariants?.Where(e => e.Repo == alias).Select(e => e.Finding).ToList(), notes, ct);
                 before.AddRange(b);
                 now.AddRange(n);
                 var (ibl, inl) = (Core.ToList(ib), Core.ToList(inn));
@@ -135,8 +135,8 @@ public static class ArchCheck
     /// The same handover the run would start from: the newest frozen one in the registry, else the newest already frozen into the state folder.
     private static string? LastFrozen(FactorySettings settings)
     {
-        if (StaleHandover.Newest(settings.RegistryPath) is { } dir) return dir;
-        var frozen = Path.Combine(settings.StateDir, "handovers");
+        if (StaleHandover.Newest(settings.Workspace.RegistryPath) is { } dir) return dir;
+        var frozen = Path.Combine(settings.Workspace.StateDir, "handovers");
         return Directory.Exists(frozen)
             ? Directory.EnumerateFiles(frozen, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
             : null;

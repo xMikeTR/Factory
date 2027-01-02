@@ -20,28 +20,28 @@ public static class UxReviewCommand
     public static async Task<int> RunAsync(CommandInput i)
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), i.Opts.GetValueOrDefault("registry"), i.Opts.GetValueOrDefault("base"));
-        if (settings.ScreenshotCommand is not { } shotCommand)
+        if (settings.Ui.ScreenshotCommand is not { } shotCommand)
         {
             await i.Error.WriteLineAsync(NoScreenshotCommand);
             return 1;
         }
         var runId = i.Opts.GetValueOrDefault("run-id") ?? $"ux-{DateTime.UtcNow:yyyyMMdd-HHmmss}";
-        Directory.CreateDirectory(settings.StateDir);
+        Directory.CreateDirectory(settings.Workspace.StateDir);
         using var cts = RunCommands.CancelOnCtrlC();
         var handover = await ReadHandoverAsync(i, settings, cts.Token);
         var env = RunCommands.ProcessEnvironment();
         using var tracing = FactoryTelemetry.CreateTracerProvider(env);
-        using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", runId)));
-        var result = await UxReviewRunner.RunAsync(services, handover, runId, shotCommand, settings.RepoPath, i.Opts.ContainsKey("judge"), cts.Token);
+        using var services = Services(settings, runId, env, new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", runId)));
+        var result = await UxReviewRunner.RunAsync(services, handover, runId, shotCommand, settings.Workspace.RepoPath, i.Opts.ContainsKey("judge"), cts.Token);
         await i.Out.WriteAsync(UxReviewRunner.Render(result));
         if (WantsItemJudgement(i.Opts, result))
             await i.Out.WriteLineAsync(await RecordItemJudgementAsync(i.Opts, services, settings, result, cts.Token));
-        await i.Out.WriteLineAsync($"screenshots kept in {Path.Combine(settings.RunDir(runId), "ux-screenshots")}");
+        await i.Out.WriteLineAsync($"screenshots kept in {Path.Combine(settings.Workspace.RunDir(runId), "ux-screenshots")}");
         return result.Shots.Count > 0 ? 0 : 1;
     }
 
     private static async Task<Handover> ReadHandoverAsync(CommandInput i, FactorySettings settings, CancellationToken ct) =>
-        Core.ParseHandover(await File.ReadAllTextAsync(await HandoverInput.ResolveAsync(Required(i.Opts, "handover"), settings.StateDir, ct), ct));
+        Core.ParseHandover(await File.ReadAllTextAsync(await HandoverInput.ResolveAsync(Required(i.Opts, "handover"), settings.Workspace.StateDir, ct), ct));
 
     /// --item and --registry both given, and the judge scored something.
     public static bool WantsItemJudgement(Dictionary<string, string> opts, UxReviewResult result) =>
@@ -56,7 +56,7 @@ public static class UxReviewCommand
     {
         var threshold = Threshold(opts);
         var (score, pass) = UxReview.itemJudgement(threshold, Microsoft.FSharp.Collections.ListModule.OfSeq(result.Scores.Select(x => Tuple.Create(x.Shot, x.Score)))).Value;
-        var commit = await services.Git.HeadAsync(settings.RepoPath, ct);
+        var commit = await services.Git.HeadAsync(settings.Workspace.RepoPath, ct);
         var rubricHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(UxReview.rubric)))[..16];
         var item = opts["item"];
         await Factory.Harness.Registry.ItemJudgeReport.WriteAsync(opts["registry"],

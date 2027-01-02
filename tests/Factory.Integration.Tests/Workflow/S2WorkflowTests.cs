@@ -640,7 +640,7 @@ public class S2WorkflowTests
         Assert.DoesNotContain(h.Rows(LedgerKinds.Merge), e => e.Outcome == "merged");
 
         var branch = GitWorkspace.IntegrationBranch(TeamHarness.RunId);
-        var baseBranch = h.Services.Settings.BaseBranch;
+        var baseBranch = h.Services.Settings.Workspace.BaseBranch;
         Task<string?> Merged(CancellationToken ct) => RunClose.BranchMergedAsync(h.Repo, branch, baseBranch, ct);
         Task<RunClose.MergedCheck> Green(CancellationToken ct) => RunClose.CheckMergedAsync(h.Services, TeamHarness.RunId, baseBranch, ct);
         Task<RunClose.MergedCheck> Red(CancellationToken ct) => Task.FromResult(new RunClose.MergedCheck("abc123", "integration tests: exit 1"));
@@ -666,7 +666,7 @@ public class S2WorkflowTests
         Assert.True(await RunClose.CleanUpAsync(h.Services.Ledger, h.Services.Git, TeamHarness.RunId, default));
         Assert.False(Directory.Exists(h.Services.Git.IntegrationPath(TeamHarness.RunId)));
         Assert.Equal("", (await h.GitIn(h.Repo, "branch", "--list", $"factory/{TeamHarness.RunId}/*")).Output.Trim());
-        Assert.True(Directory.Exists(h.Services.Settings.RunDir(TeamHarness.RunId)));
+        Assert.True(Directory.Exists(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)));
         Assert.True(await RunClose.CleanUpAsync(h.Services.Ledger, h.Services.Git, TeamHarness.RunId, default));   // idempotent
     }
 
@@ -690,7 +690,7 @@ public class S2WorkflowTests
     {
         var model = new ScriptedChatClient();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3));
-        Directory.CreateDirectory(h.Services.Settings.RegistryPath); // empty registry: D-0001's P check fails there
+        Directory.CreateDirectory(h.Services.Settings.Workspace.RegistryPath); // empty registry: D-0001's P check fails there
         model.Enqueue(
             SubmitPlan(PlanFor(h.Handover)), Say("submitted"),
             Say("Approach: add BookingStatus.cs"),
@@ -703,7 +703,7 @@ public class S2WorkflowTests
             new StartRun(TeamHarness.RunId, h.WriteHandoverJson()), new ApprovingHuman(), default);
 
         Assert.Equal("integration_failed", result?.Status);
-        var ledger = Path.Combine(h.Services.Settings.RegistryPath, "ledger");
+        var ledger = Path.Combine(h.Services.Settings.Workspace.RegistryPath, "ledger");
         var pipeline = await File.ReadAllLinesAsync(Path.Combine(ledger, "pipeline.jsonl"));
         var checks = await File.ReadAllLinesAsync(Path.Combine(ledger, "checks.jsonl"));
         Assert.All(pipeline.Concat(checks), l => Assert.True(DesigncSchema.KeptByGate(l), l));
@@ -721,7 +721,7 @@ public class S2WorkflowTests
     {
         var model = new ScriptedChatClient();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3));
-        var registry = h.Services.Settings.RegistryPath;
+        var registry = h.Services.Settings.Workspace.RegistryPath;
         Directory.CreateDirectory(registry);
         model.Enqueue(
             SubmitPlan(PlanFor(h.Handover)), Say("submitted"),
@@ -789,7 +789,7 @@ public class S2WorkflowTests
     {
         var model = new ScriptedChatClient();
         using var h = await TeamHarness.CreateAsync(model, new Limits(8, 3));
-        var registry = h.Services.Settings.RegistryPath;
+        var registry = h.Services.Settings.Workspace.RegistryPath;
         Directory.CreateDirectory(registry);
         h.Reviewer.ThenMalformed("the reviewer never called submit_review").ThenMalformed("still no submit_review");
         model.Enqueue(

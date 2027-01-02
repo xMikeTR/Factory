@@ -15,7 +15,7 @@ public static class BaselineProbe
 {
     public static bool On => Environment.GetEnvironmentVariable("FACTORY_PROBE") == "1";
 
-    public static string PathOf(FactorySettings s, string runId) => Path.Combine(s.RunDir(runId), "probe.json");
+    public static string PathOf(FactorySettings s, string runId) => Path.Combine(s.Workspace.RunDir(runId), "probe.json");
 
     private static TimeSpan Timeout =>
         TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable("FACTORY_PROBE_TIMEOUT_MIN"), out var m) && m > 0 ? m : 10);
@@ -43,7 +43,7 @@ public static class BaselineProbe
         unrouted.AddRange(routed.Where(r => r.Route.Item1 is null).Select(r => r.Route.Item2));
         foreach (var (repo, git) in workspaces)
         {
-            await using var checkout = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
+            await using var checkout = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.Workspace.BaseBranch);
             commits[repo] = await git.HeadAsync(checkout.Path, ct);
             foreach (var (check, route) in routed.Where(r => r.Route.Item1 == repo))
             {

@@ -36,15 +36,15 @@ public static class RunCommand
         await CreateRepoAsync(i.Opts, repairOf, o);
         var settings = ResolveSettings(i.Opts, i.Repos, repairOf);
         var run = new RunArgs(i, o, e, repairOf, RunIdOf(i.Opts, repairOf));
-        Directory.CreateDirectory(settings.StateDir);
-        using var alive = RunLiveness.Hold(settings.RunDir(run.RunId)); // a newer run for the same change checks this before it takes the branch
+        Directory.CreateDirectory(settings.Workspace.StateDir);
+        using var alive = RunLiveness.Hold(settings.Workspace.RunDir(run.RunId)); // a newer run for the same change checks this before it takes the branch
         await SaveReposAsync(settings, run.RunId);
 
         // result.json in the run folder says how this attempt ended and why, whatever the exit path.
         // An attempt that ended without reaching Finalize (crash, Ctrl+C, workflow error) is ended in the registry too.
         try
         {
-            return await RunOutcomeFile.RecordAsync(settings.RunDir(run.RunId), run.RunId, () => AttemptAsync(run, settings, holdsRun: alive != null),
+            return await RunOutcomeFile.RecordAsync(settings.Workspace.RunDir(run.RunId), run.RunId, () => AttemptAsync(run, settings, holdsRun: alive != null),
                 outcome => EndedAsync(run, settings, outcome), resets => UsageLimitAsync(settings, run.RunId, resets));
         }
         catch (OperationCanceledException) { await o.WriteLineAsync($"run {run.RunId} cancelled"); return 1; } // already recorded as `cancelled` by RecordAsync
@@ -67,12 +67,12 @@ public static class RunCommand
         if (repairOf is not null)
         {
             var stored = FactorySettings.FromEnvironment(Required(opts, "repo"), opts.GetValueOrDefault("registry"), null);
-            GitWorkspace.ChangeOf = id => ServiceWiring.ChangeNameOf(stored.HandoverCopyPath(id));
+            GitWorkspace.ChangeOf = id => ServiceWiring.ChangeNameOf(stored.Workspace.HandoverCopyPath(id));
         }
         var settings = FactorySettings.FromEnvironment(
             Required(opts, "repo"), opts.GetValueOrDefault("registry"),
             repairOf is null ? opts.GetValueOrDefault("base") : GitWorkspace.IntegrationBranch(repairOf));
-        return settings with { Repos = repos.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)) };
+        return settings with { Workspace = settings.Workspace with { Repos = repos.Named.ToDictionary(r => r.Key, r => Path.GetFullPath(r.Value)) } };
     }
 
     /// --run-id, else a timestamp; a repair is the failed run's id with `-r1`.
@@ -82,9 +82,9 @@ public static class RunCommand
     /// A split run's repos are saved in the run folder, for the commands that act on the run later.
     private static async Task SaveReposAsync(FactorySettings settings, string runId)
     {
-        if (settings.Repos is not { Count: > 1 } named) return;
-        Directory.CreateDirectory(settings.RunDir(runId));
-        await File.WriteAllTextAsync(settings.ReposPath(runId), System.Text.Json.JsonSerializer.Serialize(named));
+        if (settings.Workspace.Repos is not { Count: > 1 } named) return;
+        Directory.CreateDirectory(settings.Workspace.RunDir(runId));
+        await File.WriteAllTextAsync(settings.Workspace.ReposPath(runId), System.Text.Json.JsonSerializer.Serialize(named));
     }
 
     private static async Task EndedAsync(RunArgs run, FactorySettings settings, RunOutcome o)
@@ -104,8 +104,8 @@ public static class RunCommand
     private static async Task<RunOutcome> AttemptAsync(RunArgs run, FactorySettings settings, bool holdsRun)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(run.I.Ct);
-        using var control = RunControlHost.Start(settings.RunDir(run.RunId), run.RunId, cts, holdsRun: holdsRun);
-        var start = await StartFromRegistryAsync(settings, run.Opts, run.RunId, () => PullRequestHost(run.Opts, settings.RegistryPath) as IApprovalComments,
+        using var control = RunControlHost.Start(settings.Workspace.RunDir(run.RunId), run.RunId, cts, holdsRun: holdsRun);
+        var start = await StartFromRegistryAsync(settings, run.Opts, run.RunId, () => PullRequestHost(run.Opts, settings.Workspace.RegistryPath) as IApprovalComments,
             run.Out, run.Error, cts.Token);
         if (start.Refusal is { } refused) return refused;
         var (handover, parsed, withReferences) = await ReadHandoverAsync(run, start, cts.Token);
@@ -130,9 +130,9 @@ public static class RunCommand
     {
         var handoverArg = Required(opts, "handover");
         if (!Directory.Exists(handoverArg)) return new(settings, handoverArg, null, null);
-        var approvers = settings.MergePolicy?.Enforcement is Factory.Core.MergeEnforcement.Tiered tiered ? [.. tiered.approvers] : new List<string>();
-        using var startLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
-        var (approved, refusal, _) = await RegistryApproval.StartAsync(handoverArg, settings.RegistryPath, settings.RunDir(runId),
+        var approvers = settings.Merge.MergePolicy?.Enforcement is Factory.Core.MergeEnforcement.Tiered tiered ? [.. tiered.approvers] : new List<string>();
+        using var startLedger = new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl"));
+        var (approved, refusal, _) = await RegistryApproval.StartAsync(handoverArg, settings.Workspace.RegistryPath, settings.Workspace.RunDir(runId),
             host(), approvers, opts.GetValueOrDefault("registry-pr"), opts.GetValueOrDefault("registry-commit"), ct,
             startLedger, runId);
         if (refusal is not null)
@@ -151,24 +151,24 @@ public static class RunCommand
         await o.WriteLineAsync($"registry PR {approved.Pr} is approved at {approved.Commit}; reading the handover from it");
         await startLedger.AppendAsync(new LedgerEvent(runId, "S2", "registry_approved", LedgerKinds.RegistryApproved,
             Outcome: "approved", Payload: System.Text.Json.JsonSerializer.Serialize(new { change = approved.Change, pr = approved.Pr, commit = approved.Commit })), ct);
-        return new(settings with { ApprovedRegistry = approved.Worktree }, inCommit, approved, null);
+        return new(settings with { Workspace = settings.Workspace with { ApprovedRegistry = approved.Worktree } }, inCommit, approved, null);
     }
 
     /// The handover JSON the run builds from, parsed, and the settings with its read-only references bound. Refuses a stale handover.
     private static async Task<(string Path, Handover Parsed, FactorySettings Settings)> ReadHandoverAsync(RunArgs run, RegistryStart start, CancellationToken ct)
     {
         var settings = start.Settings;
-        var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(start.HandoverArg, settings.StateDir, ct));
+        var handoverPath = Path.GetFullPath(await HandoverInput.ResolveAsync(start.HandoverArg, settings.Workspace.StateDir, ct));
         var parsed = Core.ParseHandover(await File.ReadAllTextAsync(handoverPath, ct));
         // A resume under a new approved head (S2) builds from S2's handover; units already built are not rebuilt.
-        if (start.Approved?.ReapprovedFrom is { } reapprovedFrom && File.Exists(settings.HandoverCopyPath(run.RunId)))
+        if (start.Approved?.ReapprovedFrom is { } reapprovedFrom && File.Exists(settings.Workspace.HandoverCopyPath(run.RunId)))
         {
-            File.Copy(handoverPath, settings.HandoverCopyPath(run.RunId), overwrite: true);
+            File.Copy(handoverPath, settings.Workspace.HandoverCopyPath(run.RunId), overwrite: true);
             await run.Out.WriteLineAsync($"registry PR {start.Approved.Pr} is approved at a new head {start.Approved.Commit} (was {reapprovedFrom}); re-reading the handover from it");
         }
-        RequireNewestHandover(Required(run.Opts, "handover"), settings.RegistryPath, run.Opts.ContainsKey(Factory.Harness.Registry.StaleHandover.Flag),
-            resuming: File.Exists(settings.HandoverCopyPath(run.RunId)), run.Error);
-        return (handoverPath, parsed, settings with { References = RequireReferences(parsed, run.AllArgs, settings.RepoPath, settings.RegistryPath, run.Error) });
+        RequireNewestHandover(Required(run.Opts, "handover"), settings.Workspace.RegistryPath, run.Opts.ContainsKey(Factory.Harness.Registry.StaleHandover.Flag),
+            resuming: File.Exists(settings.Workspace.HandoverCopyPath(run.RunId)), run.Error);
+        return (handoverPath, parsed, settings with { Workspace = settings.Workspace with { References = RequireReferences(parsed, run.AllArgs, settings.Workspace.RepoPath, settings.Workspace.RegistryPath, run.Error) } });
     }
 
     /// The run's services, with one PR host per named repo; a change run completes its registry PR on the registry's host.
@@ -176,19 +176,19 @@ public static class RunCommand
     {
         var localCodePrs = CodePrs.IsLocal();
         if (CodePrs.StartLine(run.Opts, localCodePrs) is { } localLine) await run.Out.WriteLineAsync(localLine);
-        var services = Services(settings, run.RunId, env, CodePrs.Host(run.Opts, settings.RepoPath, localCodePrs) as IPullRequests
-            ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", run.RunId)),
+        var services = Services(settings, run.RunId, env, CodePrs.Host(run.Opts, settings.Workspace.RepoPath, localCodePrs) as IPullRequests
+            ?? new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", run.RunId)),
             // One PR host per named repo, bound to that repo's path; a dry run writes each repo's PR body in its own folder.
             (name, path) => CodePrs.Host(run.Opts, path, localCodePrs) as IPullRequests
-                ?? new DryRunPullRequests(Path.Combine(settings.StateDir, "runs", run.RunId, name)));
-        if (approved is not null) services.RegistryHost = PullRequestHost(run.Opts, settings.RegistryPath) as IApprovalComments;
+                ?? new DryRunPullRequests(Path.Combine(settings.Workspace.StateDir, "runs", run.RunId, name)));
+        if (approved is not null) services.RegistryHost = PullRequestHost(run.Opts, settings.Workspace.RegistryPath) as IApprovalComments;
         return services;
     }
 
     /// A change run (new or resumed): registry main moved on? new approved head? Park as a checkpoint before building anything more.
     private static async Task<RunOutcome?> CheckpointAsync(RunArgs run, FactorySettings settings, FactoryServices services, ApprovedRegistry? approved, CancellationToken ct)
     {
-        if (approved is null || !File.Exists(settings.HandoverCopyPath(run.RunId)) || !File.Exists(settings.PlanPath(run.RunId))
+        if (approved is null || !File.Exists(settings.Workspace.HandoverCopyPath(run.RunId)) || !File.Exists(settings.Workspace.PlanPath(run.RunId))
             || await Checkpoint.ResumeGateAsync(services, run.RunId, approved, ct) is not { } checkpoint)
             return null;
         await run.Out.WriteLineAsync(RunReport.Line(checkpoint));

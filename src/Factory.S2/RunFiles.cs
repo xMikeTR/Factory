@@ -12,14 +12,14 @@ public static class RunFiles
     /// in messages: messages stay small and serialisable for checkpoints, and a resumed run
     /// re-checks its inputs instead of trusting them.
     public static Handover Handover(FactorySettings settings, string runId) =>
-        UiContractSeed.WithLayoutPlaces(UiContractSeed.WithMachineFiles(Core.ParseHandover(File.ReadAllText(settings.HandoverCopyPath(runId))), settings.RunDir(runId)), settings.RunDir(runId));
+        UiContractSeed.WithLayoutPlaces(UiContractSeed.WithMachineFiles(Core.ParseHandover(File.ReadAllText(settings.Workspace.HandoverCopyPath(runId))), settings.Workspace.RunDir(runId)), settings.Workspace.RunDir(runId));
 
 
     /// Re-reads the stored plan at every step, so it does not apply the page rule: that is checked once, when the plan is made (the base
     /// branch lacks the half-built work of a resumed run, and a resumed run must not be refused for it).
     public static ValidatedPlan ValidatedPlan(FactorySettings settings, string runId)
     {
-        var validation = Core.ValidatePlan(Handover(settings, runId), File.ReadAllText(settings.PlanPath(runId)), settings.RepoNames);
+        var validation = Core.ValidatePlan(Handover(settings, runId), File.ReadAllText(settings.Workspace.PlanPath(runId)), settings.Workspace.RepoNames);
         return validation.IsValid
             ? validation.Plan
             : throw new FactoryRejectedException("stored plan no longer validates", validation.Errors);
@@ -29,8 +29,8 @@ public static class RunFiles
 
     /// The task ids a regeneration run re-runs; null when every task runs (not a regeneration).
     public static IReadOnlySet<string>? Rerun(FactorySettings settings, string runId) =>
-        File.Exists(settings.RegenerationPath(runId))
-            ? JsonSerializer.Deserialize<RegenerationFile>(File.ReadAllText(settings.RegenerationPath(runId)))!.Rerun.ToHashSet()
+        File.Exists(settings.Workspace.RegenerationPath(runId))
+            ? JsonSerializer.Deserialize<RegenerationFile>(File.ReadAllText(settings.Workspace.RegenerationPath(runId)))!.Rerun.ToHashSet()
             : null;
 
 }

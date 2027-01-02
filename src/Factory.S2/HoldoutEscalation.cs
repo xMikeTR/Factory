@@ -47,11 +47,11 @@ public static class HoldoutEscalation
         if (mine.Count == 0) return null;
 
         var counts = mine.Select(f => f.Key).Distinct().ToDictionary(k => k, _ => 1);
-        var runs = Path.Combine(svc.Settings.StateDir, "runs");
+        var runs = Path.Combine(svc.Settings.Workspace.StateDir, "runs");
         if (Directory.Exists(runs))
             foreach (var dir in Directory.GetDirectories(runs).Select(Path.GetFileName).OfType<string>().Where(n => n != runId))
             {
-                var copy = svc.Settings.HandoverCopyPath(dir);
+                var copy = svc.Settings.Workspace.HandoverCopyPath(dir);
                 if (!File.Exists(copy)) continue;
                 Handover other;
                 try { other = Core.ParseHandover(await File.ReadAllTextAsync(copy, ct)); } catch (Exception e) when (e is JsonException or InvalidOperationException) { continue; }
@@ -63,11 +63,11 @@ public static class HoldoutEscalation
         foreach (var f in mine)
         {
             var n = counts[f.Key];
-            if (!HoldoutCap.exceeded(svc.Settings.HoldoutRetries, n)) continue;
+            if (!HoldoutCap.exceeded(svc.Settings.Ui.HoldoutRetries, n)) continue;
             var question = $"holdout {f.Screen}{(f.Criterion is null ? "" : "/" + f.Criterion)}/{f.State} failed {n} times";
             var raised = (await RowsAsync(svc.Ledger, runId, ct)).Where(e => e.Kind == LedgerKinds.NeedsDecision && e.Payload is not null)
                 .Select(e => JsonDocument.Parse(e.Payload!).RootElement.TryGetProperty("id", out var i) ? i.GetString() : null).OfType<string>().ToList();
-            var id = await new RegistryNeedsDecisions(svc.Settings.RegistryPath).NextIdAsync(raised, ct);
+            var id = await new RegistryNeedsDecisions(svc.Settings.Workspace.RegistryPath).NextIdAsync(raised, ct);
             await svc.LogAsync(runId, "integration_verify", LedgerKinds.NeedsDecision, outcome: "raised", taskId: f.TaskId,
                 payload: JsonSerializer.Serialize(new
                 {

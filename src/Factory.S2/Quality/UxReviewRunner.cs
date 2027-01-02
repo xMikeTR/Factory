@@ -21,7 +21,7 @@ public static class UxReviewRunner
     public static async Task<UxReviewResult> RunAsync(
         FactoryServices svc, Handover handover, string runId, string command, string worktree, bool judge, CancellationToken ct)
     {
-        var keep = Path.Combine(svc.Settings.RunDir(runId), "ux-screenshots");
+        var keep = Path.Combine(svc.Settings.Workspace.RunDir(runId), "ux-screenshots");
         var (outcome, shots) = await svc.Verify.ScreenshotsAsync(runId, command, worktree, keep, ct);
         await svc.LogAsync(runId, "ux_review", LedgerKinds.UxScreenshots, outcome: outcome.ExitCode == 0 ? "taken" : "command_failed",
             payload: JsonSerializer.Serialize(new

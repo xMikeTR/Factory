@@ -52,7 +52,7 @@ public static class RegistryCommands
     public static async Task<int> CompareBrowserAsync(CommandInput i)
     {
         var settings = FactorySettings.FromEnvironment(Required(i.Opts, "repo"), null, null);
-        using var ledger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+        using var ledger = new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl"));
         var stats = await BrowserToolComparison.CompareAsync(ledger, Required(i.Opts, "runs").Split(',', StringSplitOptions.RemoveEmptyEntries), i.Ct);
         await i.Out.WriteAsync(BrowserToolComparison.Render(stats));
         return 0;
@@ -86,7 +86,7 @@ public static class RegistryCommands
     public static async Task<int> GateShadowAsync(CommandInput i)
     {
         var settings = FactorySettings.FromEnvironment(i.Opts.GetValueOrDefault("repo") ?? ".", null, null);
-        using var shadowLedger = new JsonlLedger(Path.Combine(settings.StateDir, "ledger.jsonl"));
+        using var shadowLedger = new JsonlLedger(Path.Combine(settings.Workspace.StateDir, "ledger.jsonl"));
         var gate = new JiraTransitionGate(AcsToolPolicy.Load(Environment.GetEnvironmentVariable("FACTORY_POLICY_DIR") ?? AcsToolPolicy.DefaultDirectory),
             shadowLedger, enforce: false);
         var rows = await GateShadow.RunAsync(gate, "gate-shadow-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture),

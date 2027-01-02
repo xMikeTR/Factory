@@ -164,14 +164,14 @@ public class UsageLimitWaveTests
     });
 
     private static string[] PipelineLines(Fixture f) =>
-        File.Exists(Path.Combine(f.H.Services.Settings.RegistryPath, "ledger", "pipeline.jsonl"))
-            ? File.ReadAllLines(Path.Combine(f.H.Services.Settings.RegistryPath, "ledger", "pipeline.jsonl")) : [];
+        File.Exists(Path.Combine(f.H.Services.Settings.Workspace.RegistryPath, "ledger", "pipeline.jsonl"))
+            ? File.ReadAllLines(Path.Combine(f.H.Services.Settings.Workspace.RegistryPath, "ledger", "pipeline.jsonl")) : [];
 
     [Fact]
     public async Task Team_A_needs_a_decision_and_team_B_hits_the_limit_the_decision_is_raised_once_and_survives_the_resume()
     {
         using var f = await Fixture.CreateAsync();
-        Directory.CreateDirectory(f.H.Services.Settings.RegistryPath);
+        Directory.CreateDirectory(f.H.Services.Settings.Workspace.RegistryPath);
         f.Model.ForTask("T-001", Say("Approach: do it"), AsksForADecision(), Say("blocked")).ForTask("T-002", Say("Approach: do it"), Limit);
 
         var parked = await f.RunAsync();
@@ -197,8 +197,8 @@ public class UsageLimitWaveTests
         Assert.Single(PipelineLines(f), l => l.Contains("\"kind\":\"needs_decision\""));
 
         // designc answers; A goes on from its answer and the unit closes once
-        Directory.CreateDirectory(Path.Combine(f.H.Services.Settings.RegistryPath, "ledger"));
-        await File.WriteAllTextAsync(Path.Combine(f.H.Services.Settings.RegistryPath, "ledger", "designc.jsonl"),
+        Directory.CreateDirectory(Path.Combine(f.H.Services.Settings.Workspace.RegistryPath, "ledger"));
+        await File.WriteAllTextAsync(Path.Combine(f.H.Services.Settings.Workspace.RegistryPath, "ledger", "designc.jsonl"),
             """{"kind":"needs_decision_resolved","id":"ND-0001","by":"designer","schema_version":1,"event_id":"e-1","ts":1791500000000,"payload":{"option":"A","note":"one is enough"}}""" + "\n");
         f.Model.ForTask("T-001", Call("declare_done", new { summary = "tests" }), Say("done"),
             Call("write_file", new { path = One, content = "// 1\n" }), Call("declare_done", new { summary = "done" }), Say("done"));

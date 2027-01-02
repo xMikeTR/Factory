@@ -58,8 +58,8 @@ public class PairedMergeTests
         reg.PolicyOk = true;
         h.Services.RegistryHost = reg;
         // What the start-of-run check records for a change run.
-        Directory.CreateDirectory(h.Services.Settings.RunDir(runId));
-        File.WriteAllText(RegistryApproval.RecordPath(h.Services.Settings.RunDir(runId)),
+        Directory.CreateDirectory(h.Services.Settings.Workspace.RunDir(runId));
+        File.WriteAllText(RegistryApproval.RecordPath(h.Services.Settings.Workspace.RunDir(runId)),
             JsonSerializer.Serialize(new ApprovedRegistry("c1", RegPr, S, "")));
         return (h, code, reg, log, model);
     }
@@ -144,7 +144,7 @@ public class PairedMergeTests
 
         // Re-run with the same run id (what Program does): only the registry PR is completed, nothing rebuilt or re-merged.
         reg.RefuseMerge = null;
-        var runDir = h.Services.Settings.RunDir(TeamHarness.RunId);
+        var runDir = h.Services.Settings.Workspace.RunDir(TeamHarness.RunId);
         var recorded = RegistryApproval.Recorded(runDir)!;
         var codeMerged = await PairedMerge.CodeMergedAsync(h.Ledger, TeamHarness.RunId, default);
         Assert.NotNull(codeMerged);
@@ -180,7 +180,7 @@ public class PairedMergeTests
     {
         var (h, code, reg, log, model) = await StartAsync();
         using var _h = h;
-        var registry = h.Services.Settings.RegistryPath;
+        var registry = h.Services.Settings.Workspace.RegistryPath;
         var root = Path.GetDirectoryName(registry)!;
         var origin = Path.Combine(root, "origin.git");
         var s = "";
@@ -203,7 +203,7 @@ public class PairedMergeTests
                 s = Git(registry, "rev-parse", "HEAD");
                 var sNow = s;
                 reg.Head = () => Task.FromResult(sNow);
-                File.WriteAllText(RegistryApproval.RecordPath(h.Services.Settings.RunDir(TeamHarness.RunId)),
+                File.WriteAllText(RegistryApproval.RecordPath(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId)),
                     JsonSerializer.Serialize(new ApprovedRegistry("c1", RegPr, s, "")));
             }
             return await baseHead();
@@ -258,7 +258,7 @@ public class PairedMergeTests
         Assert.Equal(CodePr, recovered!.Pr);
         Assert.Equal(head, recovered.Head); // the head the host reports
         Assert.Single(h.Rows(LedgerKinds.Merge), e => e.Outcome == PairedMerge.CodeMergedOutcome);
-        var done = await PairedMerge.FinishAsync(h.Services, TeamHarness.RunId, RegistryApproval.Recorded(h.Services.Settings.RunDir(TeamHarness.RunId))!, recovered, default);
+        var done = await PairedMerge.FinishAsync(h.Services, TeamHarness.RunId, RegistryApproval.Recorded(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId))!, recovered, default);
         Assert.Equal("merged", done.Status);
         Assert.Equal([$"registry:{RegPr}@{S}"], log); // only the registry PR merged
         Assert.Equal(recovered.Head, (await PairedMerge.RecoverCodeMergedAsync(h.Services, TeamHarness.RunId, S, default))!.Head); // idempotent
@@ -267,7 +267,7 @@ public class PairedMergeTests
 
     private static async Task<RunFinished> RepinnedAsync(TeamHarness h, FakeAzdo code, FakeAzdo reg)
     {
-        File.Copy(h.WriteHandoverJson(), h.Services.Settings.HandoverCopyPath(TeamHarness.RunId), overwrite: true);
+        File.Copy(h.WriteHandoverJson(), h.Services.Settings.Workspace.HandoverCopyPath(TeamHarness.RunId), overwrite: true);
         var head = await code.Head();
         await PairedMerge.RecordCodeMergedAsync(h.Services, TeamHarness.RunId, new CodeMerge(CodePr, head, ["azure devops policy"], false, S), default);
         var codeMerged = (await PairedMerge.CodeMergedAsync(h.Ledger, TeamHarness.RunId, default))!;

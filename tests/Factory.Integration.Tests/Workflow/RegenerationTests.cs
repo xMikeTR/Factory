@@ -112,8 +112,8 @@ public class RegenerationTests
         Assert.Equal(["T-001"], repair.Feedback.Keys);
         Assert.Contains("tests/acceptance/bookings.spec.ts", repair.Feedback["T-001"]);
         Assert.Contains("expected Draft", repair.Feedback["T-001"]);
-        Directory.CreateDirectory(h.Services.Settings.RunDir(TeamHarness.RunId));
-        await File.WriteAllTextAsync(h.Services.Settings.RepairPath(TeamHarness.RunId), JsonSerializer.Serialize(repair));
+        Directory.CreateDirectory(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
+        await File.WriteAllTextAsync(h.Services.Settings.Workspace.RepairPath(TeamHarness.RunId), JsonSerializer.Serialize(repair));
 
         model.Enqueue(
             Say("Approach: add BookingStatus.cs"),
@@ -198,7 +198,7 @@ public class RegenerationTests
         var redraft = Assert.Single(h.Rows(LedgerKinds.Plan), e => e.Stage == "regenerate");
         Assert.StartsWith("redraft:", redraft.Outcome);
         Assert.Contains("element Fares Platform/New Thing was added", redraft.Payload);
-        Assert.False(File.Exists(h.Services.Settings.SincePath(TeamHarness.RunId)), "no earlier plan is carried");
+        Assert.False(File.Exists(h.Services.Settings.Workspace.SincePath(TeamHarness.RunId)), "no earlier plan is carried");
         Assert.Null(RunFiles.Rerun(h.Services.Settings, TeamHarness.RunId));
     }
 

@@ -104,8 +104,8 @@ public sealed class OwnerFixTests
     /// The run's plan and handover on disk, as a resumed run finds them, and the dispatch the plan gives (disjoint writes: one team each).
     private static (Team Popup, Team Page) StoreRun(TeamHarness h)
     {
-        Directory.CreateDirectory(h.Services.Settings.RunDir(TeamHarness.RunId));
-        File.WriteAllText(h.Services.Settings.HandoverCopyPath(TeamHarness.RunId), Core.HandoverJson(h.Handover));
+        Directory.CreateDirectory(h.Services.Settings.Workspace.RunDir(TeamHarness.RunId));
+        File.WriteAllText(h.Services.Settings.Workspace.HandoverCopyPath(TeamHarness.RunId), Core.HandoverJson(h.Handover));
         object Task(string id, string write, string[] after, string file) => new
         {
             id, title = "Build " + id, instructions = "Build " + file, elements = id == "T-002" ? new[] { "Fares Platform/Fares Portal", "Fares Platform/Bookings DB" } : new[] { "Fares Platform/Fares Portal" }, writes = new[] { write },
@@ -117,7 +117,7 @@ public sealed class OwnerFixTests
             handover = new { id = h.Handover.Id, digest = h.Handover.Digest },
             tasks = new[] { Task("T-002", "src/Fares.Portal/components/**", [], PopupFile), Task("T-004", "src/Fares.Portal/OrdersGrid*", ["T-002"], PageFile) },
         });
-        File.WriteAllText(h.Services.Settings.PlanPath(TeamHarness.RunId), plan);
+        File.WriteAllText(h.Services.Settings.Workspace.PlanPath(TeamHarness.RunId), plan);
         var teams = RunFiles.Dispatch(h.Services.Settings, TeamHarness.RunId).Waves.SelectMany(w => w.Teams).ToList();
         Assert.Equal(2, teams.Count);
         return (teams.Single(t => t.Tasks.Any(x => x.Id.Value == "T-002")), teams.Single(t => t.Tasks.Any(x => x.Id.Value == "T-004")));
@@ -157,7 +157,7 @@ public sealed class OwnerFixTests
         await runner.RunAsync(popupTeam, NoAnswers, default);
 
         // the previous process wrote the reason row and the event, then died
-        var limits = h.Services.Settings.TaskLimits;
+        var limits = h.Services.Settings.Tasks.TaskLimits;
         var payloads = h.Rows(LedgerKinds.TaskEvent).Where(e => e.TaskId == "T-002").Select(e => e.Payload!).ToList();
         var ev = TaskEvent.NewReopened("fix the popup: inline-style in " + PopupFile);
         var next = Core.Transition(limits, Core.Replay(limits, payloads), ev);

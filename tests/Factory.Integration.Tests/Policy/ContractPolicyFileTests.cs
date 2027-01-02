@@ -19,7 +19,7 @@ public class ContractPolicyFileTests
     public void No_contract_section_means_no_contract_gate()
     {
         Assert.Null(ContractPolicyFile.Load(RepoWith(null)));
-        Assert.Null(FactorySettings.FromEnvironment(RepoWith("verify:\n  command: x\n"), null, null).Contract);
+        Assert.Null(FactorySettings.FromEnvironment(RepoWith("verify:\n  command: x\n"), null, null).Verify.Contract);
     }
 
     [Fact]
@@ -27,7 +27,7 @@ public class ContractPolicyFileTests
     {
         var repo = RepoWith("contract:\n  breakingChangeCommand: oasdiff breaking a b\n  clientCompileCommand: npm run gen && npm run build\n");
 
-        var c = FactorySettings.FromEnvironment(repo, null, null).Contract!;
+        var c = FactorySettings.FromEnvironment(repo, null, null).Verify.Contract!;
 
         Assert.Equal("oasdiff breaking a b", c.BreakingChangeCommand);
         Assert.Equal("npm run gen && npm run build", c.ClientCompileCommand);

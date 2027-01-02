@@ -25,7 +25,7 @@ public static class AcceptanceBaseline
     public sealed record StoredTest(string File, string Title, string Status);
     public sealed record Stored(bool Known, string? Reason, long Ms, List<StoredTest> Tests);
 
-    public static string PathOf(FactorySettings s, string runId) => Path.Combine(s.RunDir(runId), "acceptance-baseline.json");
+    public static string PathOf(FactorySettings s, string runId) => Path.Combine(s.Workspace.RunDir(runId), "acceptance-baseline.json");
 
     /// Starts the baseline run in the background, once per run. Returns at once; `CompleteAsync` waits for it.
     public static void Start(FactoryServices svc, string runId, Handover handover, CancellationToken ct)
@@ -66,14 +66,14 @@ public static class AcceptanceBaseline
         try
         {
             var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-            await using var checkout = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.BaseBranch);
+            await using var checkout = await git.BaselineCheckoutAsync(runId, ct, svc.Settings.Workspace.BaseBranch);
             var paths = handover.AcceptanceSpecs.Select(a => a.Path).ToList();
-            foreach (var path in paths) Seed(HandoverInput.RunSpecsFolder(svc.Settings.RunDir(runId)), checkout.Path, path);
+            foreach (var path in paths) Seed(HandoverInput.RunSpecsFolder(svc.Settings.Workspace.RunDir(runId)), checkout.Path, path);
             var tests = new List<PlaywrightReport.TestResult>();
             using var cap = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cap.CancelAfter(Cap);
             // ledgerRow: false: a red base is the normal case and must not read as a failed check
-            await svc.Verify.AcceptanceAsync(runId, svc.Settings.AcceptanceCommand, checkout.Path, paths, cap.Token,
+            await svc.Verify.AcceptanceAsync(runId, svc.Settings.Verify.AcceptanceCommand, checkout.Path, paths, cap.Token,
                 stage: "acceptance_baseline", logTail: false, tests: tests, ledgerRow: false);
             result = tests.Count > 0
                 ? new Stored(true, null, clock.ElapsedMilliseconds, [.. tests.Select(t => new StoredTest(t.File, t.Title, t.Status))])

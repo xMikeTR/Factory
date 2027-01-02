@@ -30,7 +30,7 @@ public class IntegrationPolicyFileTests
 
         Assert.Equal("dotnet test src/Game.Tests && dotnet test tools/Pipeline.Tests", IntegrationPolicyFile.TestCommand(repo));
         Assert.Equal("dotnet test src/Game.Tests && dotnet test tools/Pipeline.Tests",
-            FactorySettings.FromEnvironment(repo, null, null).IntegrationTestCommand);
+            FactorySettings.FromEnvironment(repo, null, null).Verify.IntegrationTestCommand);
     }
 
     [Fact]

@@ -37,7 +37,7 @@ internal static class OwnerFix
     /// The team of the plan that holds `taskId`: the page's own team first, then the dispatch.
     public static Team? TeamOf(FactoryServices svc, string runId, Team own, string taskId) =>
         own.Tasks.Any(t => t.Id.Value == taskId) ? own
-            : File.Exists(svc.Settings.PlanPath(runId)) ? RunFiles.Dispatch(svc.Settings, runId).Waves.SelectMany(w => w.Teams).FirstOrDefault(t => t.Tasks.Any(x => x.Id.Value == taskId)) : null;
+            : File.Exists(svc.Settings.Workspace.PlanPath(runId)) ? RunFiles.Dispatch(svc.Settings, runId).Waves.SelectMany(w => w.Teams).FirstOrDefault(t => t.Tasks.Any(x => x.Id.Value == taskId)) : null;
 
     private static string AsideKey(string runId, string teamId) => $"{runId}/{teamId}-aside";
 
@@ -51,7 +51,7 @@ internal static class OwnerFix
         var sameTeam = ownerTeam.Id.Value == team.Id.Value;
         if (fix.Reopen) await ReopenAsync(svc, runId, page, owner, ownerTeam, fix, ct);
 
-        var state = Core.Replay(svc.Settings.TaskLimits, await PayloadsAsync(svc, runId, owner.Id.Value, ct));
+        var state = Core.Replay(svc.Settings.Tasks.TaskLimits, await PayloadsAsync(svc, runId, owner.Id.Value, ct));
         if (!state.IsPassed)
         {
             var ownerWorktree = sameTeam ? worktree : await svc.Git.EnsureTeamAsync(runId, ownerTeam.Id.Value, ct);
@@ -72,7 +72,7 @@ internal static class OwnerFix
             payload: JsonSerializer.Serialize(new { owner = owner.Id.Value, page = page.Id.Value, file = fix.File, rule = fix.Rule, feedback = fix.Feedback }),
             teamId: ownerTeam.Id.Value, taskId: owner.Id.Value, ct: ct);
         var ev = TaskEvent.NewReopened(fix.Feedback);
-        var next = Core.Transition(svc.Settings.TaskLimits, Core.Replay(svc.Settings.TaskLimits, await PayloadsAsync(svc, runId, owner.Id.Value, ct)), ev);
+        var next = Core.Transition(svc.Settings.Tasks.TaskLimits, Core.Replay(svc.Settings.Tasks.TaskLimits, await PayloadsAsync(svc, runId, owner.Id.Value, ct)), ev);
         await svc.Ledger.AppendAsync(new LedgerEvent(runId, "S2", "task", LedgerKinds.TaskEvent, TaskId: owner.Id.Value, TeamId: ownerTeam.Id.Value,
             Element: owner.Elements.Select(e => e.Value).FirstOrDefault(), Outcome: next.GetType().Name, Payload: Core.EncodeEvent(ev)), ct);
     }

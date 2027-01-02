@@ -87,13 +87,13 @@ public sealed class UiAcceptanceHoldoutTests : IDisposable
         Assert.DoesNotContain(CaseMarker, JsonSerializer.Serialize(brief));
         Assert.Contains("(acceptance AC-UI-1)", JsonSerializer.Serialize(brief));
         var read = 0;
-        foreach (var file in new[] { svc.Settings.StateDir, svc.Settings.RegistryPath }.SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)))
+        foreach (var file in new[] { svc.Settings.Workspace.StateDir, svc.Settings.Workspace.RegistryPath }.SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories)))
         {
             read++;
             Assert.False(File.ReadAllText(file).Contains(CaseMarker), $"{file} holds the acceptance holdout case");
         }
         Assert.True(read > 20, $"only {read} files were read");
-        Assert.True(string.IsNullOrWhiteSpace((await s.Harness.GitIn(svc.Settings.RepoPath, "log", "--all", "-S" + CaseMarker, "--oneline")).Output));
+        Assert.True(string.IsNullOrWhiteSpace((await s.Harness.GitIn(svc.Settings.Workspace.RepoPath, "log", "--all", "-S" + CaseMarker, "--oneline")).Output));
     }
 
     [Fact]

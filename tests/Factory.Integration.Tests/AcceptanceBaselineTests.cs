@@ -53,11 +53,11 @@ public class AcceptanceBaselineTests
         var handover = Core.ParseHandover(json.ToJsonString());
 
         var state = Path.Combine(root, "state");
-        var settings = new FactorySettings(repo, Path.Combine(root, "registry"), baseBranch, state, 3, new Limits(8, 3), ["ls"], "true", null, null, null) with { AcceptanceCommand = command };
+        var settings = new FactorySettings(new WorkspaceSettings(repo, Path.Combine(root, "registry"), baseBranch, state), new TaskSettings(new Limits(8, 3), ["ls"]), new VerifySettings(IntegrationTestCommand: "true", AcceptanceCommand: command), new UiSettings(), new CodegenSettings(), new MergeSettings());
         var sandboxes = new LocalSandboxFactory();
         var git = new GitWorkspace(repo, state);
         var svc = new FactoryServices(settings, h.Ledger, h.Services.Agents, new HeuristicConfigurator(), git, new VerifyRunner(h.Ledger, sandboxes, git), sandboxes, h.Services.PullRequests, h.Reviewer);
-        var specFile = Path.Combine(HandoverInput.RunSpecsFolder(settings.RunDir(Run)), Spec);
+        var specFile = Path.Combine(HandoverInput.RunSpecsFolder(settings.Workspace.RunDir(Run)), Spec);
         Directory.CreateDirectory(Path.GetDirectoryName(specFile)!);
         await File.WriteAllTextAsync(specFile, "// frozen");
         return new Rig(h, svc, handover, root);
@@ -201,7 +201,7 @@ public class AcceptanceBaselineTests
         await Task.Delay(TimeSpan.FromSeconds(1));
         Assert.False(File.Exists(AcceptanceBaseline.PathOf(rig.Svc.Settings, Run)), "a stopped baseline records nothing");
         Assert.Empty(rig.H.Rows(LedgerKinds.AcceptanceBaseline));
-        Assert.Empty(Directory.GetDirectories(Path.Combine(rig.Svc.Settings.StateDir, "worktrees", Run), "baseline-*")); // the throwaway checkout is gone
+        Assert.Empty(Directory.GetDirectories(Path.Combine(rig.Svc.Settings.Workspace.StateDir, "worktrees", Run), "baseline-*")); // the throwaway checkout is gone
         await AcceptanceBaseline.AbandonAsync(Run); // again: nothing left, no throw
         await AcceptanceBaseline.CompleteAsync(Run);
     }
