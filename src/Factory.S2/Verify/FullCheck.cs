@@ -51,19 +51,19 @@ public sealed class FullCheck(FactoryServices svc)
             await svc.LogAsync(runId, "integration_verify", LedgerKinds.Verify, outcome: "no_suite",
                 payload: JsonSerializer.Serialize(new { reason = "no integration.testCommand and no test project in the repo" }), ct: ct);
 
-        outcomes.AddRange(await PObserveRun.RunAsync(svc, runId, svc.LoadHandover(runId), integration, timeout, ct));
+        outcomes.AddRange(await PObserveRun.RunAsync(svc, runId, RunFiles.Handover(svc.Settings, runId), integration, timeout, ct));
 
-        if (!svc.LoadHandover(runId).AcceptanceSpecs.IsEmpty)
+        if (!RunFiles.Handover(svc.Settings, runId).AcceptanceSpecs.IsEmpty)
             outcomes.Add(await AcceptanceAsync(runId, integration, ct));
 
         uiOutcomes = await UiChecksAsync(runId, integration, timeout, ct);
         outcomes.AddRange(uiOutcomes);
 
         // The generated API tests judge the serving repos after their own suites; nothing to do when none were seeded.
-        if (!svc.LoadHandover(runId).ApiScenarios.IsEmpty)
-            outcomes.AddRange(await new ApiScenarioCheck(svc).RunAsync(runId, svc.LoadHandover(runId), svc.LoadValidatedPlan(runId).Plan.Tasks, ct));
+        if (!RunFiles.Handover(svc.Settings, runId).ApiScenarios.IsEmpty)
+            outcomes.AddRange(await new ApiScenarioCheck(svc).RunAsync(runId, RunFiles.Handover(svc.Settings, runId), RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks, ct));
 
-        if (s.TokenLintCommand is not null && FSharpOption<string>.get_IsSome(svc.LoadHandover(runId).DesignTokens))
+        if (s.TokenLintCommand is not null && FSharpOption<string>.get_IsSome(RunFiles.Handover(svc.Settings, runId).DesignTokens))
             outcomes.Add(await TokenLintAsync(runId, integration, ct));
 
         await DecisionChecksAsync(runId, outcomes, timeout, ct);
@@ -80,12 +80,12 @@ public sealed class FullCheck(FactoryServices svc)
     private async Task<List<VerifyOutcome>> UnitGatesAsync(string runId, string integration, CancellationToken ct)
     {
         var outcomes = new List<VerifyOutcome>();
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         if (handover.Units.IsEmpty) return outcomes;
         var built = new List<LedgerEvent>();
         await foreach (var e in svc.Ledger.ReadAsync(runId, ct)) built.Add(e);
         var gates = UnitReport.Gates(built);
-        foreach (var task in svc.LoadValidatedPlan(runId).Plan.Tasks.Where(t => t.Unit is { } u && gates.ContainsKey(u.Value)))
+        foreach (var task in RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks.Where(t => t.Unit is { } u && gates.ContainsKey(u.Value)))
             outcomes.AddRange(await svc.Verify.RunTaskAsync(runId, "integration", task, 1, integration, ct, stage: "unit_regate"));
         return outcomes;
     }
@@ -120,16 +120,16 @@ public sealed class FullCheck(FactoryServices svc)
 
     private async Task<List<VerifyOutcome>> UiChecksAsync(string runId, string integration, TimeSpan timeout, CancellationToken ct)
     {
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         if (handover.Ui.IsEmpty) return [];
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         return await new UiPageCheck(svc.Ledger, svc.Sandboxes, svc.Settings.UiCommand, writesResult: false, runDir: svc.Settings.RunDir(runId), registry: svc.Settings.RegistryRead)
-            .RunAsync(runId, handover, svc.LoadValidatedPlan(runId).Plan.Tasks, git, integration, timeout, ct);
+            .RunAsync(runId, handover, RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks, git, integration, timeout, ct);
     }
 
     internal async Task UiMutantsAsync(string runId, TimeSpan timeout, CancellationToken ct)
     {
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         if (handover.Ui.IsEmpty) return;
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         try { await new UiMutantCheck(svc.Ledger, svc.Sandboxes, UiPageCheck.JsonOnly(svc.Settings.UiCommand), svc.Settings.UiMutantsMax).RunAsync(runId, handover, handover.DesignTokens, git, timeout, ct); }
@@ -142,10 +142,10 @@ public sealed class FullCheck(FactoryServices svc)
 
     internal async Task<HoldoutRun> HoldoutAsync(string runId, string integration, TimeSpan timeout, CancellationToken ct)
     {
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         if (handover.Ui.IsEmpty) return new HoldoutRun([], []);
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
-        var tasks = svc.LoadValidatedPlan(runId).Plan.Tasks;
+        var tasks = RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks;
         var page = await new UiHoldoutCheck(svc.Ledger, svc.Sandboxes, svc.Settings.RegistryRead, svc.Settings.UiHoldoutCommand)
             .RunAsync(runId, handover, tasks, git, timeout, ct);
         // The acceptance cases marked holdout: generated by designc, judged in their own scratch copy.
@@ -163,7 +163,7 @@ public sealed class FullCheck(FactoryServices svc)
     /// pass only when ui: and the holdout (or no holdout was frozen) both passed. A holdout that did not run (other checks failed first) adds nothing.
     internal async Task WriteUiResultsAsync(string runId, string integration, List<VerifyOutcome> uiOutcomes, HoldoutRun? holdout, CancellationToken ct)
     {
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         if (handover.Ui.IsEmpty) return;
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         var commit = await git.HeadAsync(integration, ct);
@@ -187,7 +187,7 @@ public sealed class FullCheck(FactoryServices svc)
             payload: JsonSerializer.Serialize(new { drift }), ct: ct);
         var git = svc.RepoGits.Count > 0 && svc.RepoGits.GetValueOrDefault("Ui") is { } ui ? ui : svc.Git;
         var commit = await git.HeadAsync(integration, ct);
-        foreach (var screen in UiOverlay.pages(svc.LoadHandover(runId).Ui))
+        foreach (var screen in UiOverlay.pages(RunFiles.Handover(svc.Settings, runId).Ui))
             await svc.LogAsync(runId, "integration_verify", LedgerKinds.UiResult, outcome: "fail",
                 payload: JsonSerializer.Serialize(new { screen = screen.Screen, commit, outcome = "fail" }), ct: ct);
         return new RunFinished(runId, "integration_failed",
@@ -213,7 +213,7 @@ public sealed class FullCheck(FactoryServices svc)
         var s = svc.Settings;
         if (Directory.Exists(s.RegistryRead))
         {
-            var decisions = svc.LoadHandover(runId).Decisions;
+            var decisions = RunFiles.Handover(svc.Settings, runId).Decisions;
             // `p check` runs a compiled model and the registry holds sources: compile each project once, in the sandbox, in its own
             // folder of a scratch copy. Any project that fails to compile fails the run; its checks then run against the registry as before.
             string? pModel = null;
@@ -254,7 +254,7 @@ public sealed class FullCheck(FactoryServices svc)
     /// tasks whose `writes` cover the file, ledgered as token_lint_violation per task.
     private async Task<VerifyOutcome> TokenLintAsync(string runId, string integration, CancellationToken ct)
     {
-        var tokens = DesignTokens.parse(svc.LoadHandover(runId).DesignTokens.Value);
+        var tokens = DesignTokens.parse(RunFiles.Handover(svc.Settings, runId).DesignTokens.Value);
         var problems = new List<string>();
         if (tokens.IsError) problems.AddRange(tokens.ErrorValue);
         else problems.AddRange(DesignTokens.belowMinimumText(tokens.ResultValue)
@@ -269,7 +269,7 @@ public sealed class FullCheck(FactoryServices svc)
         var (outcome, violations) = await svc.Verify.TokenLintAsync(runId, svc.Settings.TokenLintCommand!, integration, ct);
         if (violations.Count == 0) return outcome;
 
-        var tasks = svc.LoadValidatedPlan(runId).Plan.Tasks;
+        var tasks = RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks;
         var (errors, orphans) = TokenLint.translationErrors(tasks, ListModule.OfSeq(violations));
         var lines = new List<string>();
         foreach (var e in errors) lines.Add($"raw values in files written by task {e.Item.Value}");
@@ -287,7 +287,7 @@ public sealed class FullCheck(FactoryServices svc)
     /// (TranslationError of TaskId), ledgered as ui_acceptance_failed per task.
     private async Task<VerifyOutcome> AcceptanceAsync(string runId, string integration, CancellationToken ct)
     {
-        var handover = svc.LoadHandover(runId);
+        var handover = RunFiles.Handover(svc.Settings, runId);
         var finalTests = new List<Factory.Harness.Verify.PlaywrightReport.TestResult>();
         var (outcome, failures, _) = await svc.Verify.AcceptanceAsync(runId, svc.Settings.AcceptanceCommand, integration,
             handover.AcceptanceSpecs.Select(a => a.Path).ToList(), ct, tests: finalTests);
@@ -295,7 +295,7 @@ public sealed class FullCheck(FactoryServices svc)
         if (failures.Count == 0) return outcome;
 
         var commit = await svc.Git.HeadAsync(integration, ct);
-        var tasks = svc.LoadValidatedPlan(runId).Plan.Tasks;
+        var tasks = RunFiles.ValidatedPlan(svc.Settings, runId).Plan.Tasks;
         var lines = new List<string>();
         foreach (var f in failures)
         {

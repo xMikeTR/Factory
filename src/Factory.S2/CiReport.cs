@@ -18,7 +18,7 @@ public static class CiReport
         string? task, string? commit, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(check)) return "--check needs the name of the CI check that failed";
-        var tasks = svc.LoadDispatch(runId).Waves.SelectMany(w => w.Teams).SelectMany(t => t.Tasks).ToList();
+        var tasks = RunFiles.Dispatch(svc.Settings, runId).Waves.SelectMany(w => w.Teams).SelectMany(t => t.Tasks).ToList();
 
         List<string> blamed;
         if (task is not null)
@@ -39,7 +39,7 @@ public static class CiReport
                 Payload: JsonSerializer.Serialize(new { check, log = tail, files, commit })), ct);
         // The run has ended, so nothing else will sync it: the failure reaches designc as an `outcome` now.
         if (Directory.Exists(svc.Settings.RegistryPath))
-            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.RegistryPath, runId, HandoverRef.From(svc.LoadHandover(runId)), svc.Settings.TaskLimits, ct);
+            await RegistryProgress.SyncAsync(svc.Ledger, svc.Settings.RegistryPath, runId, HandoverRef.From(RunFiles.Handover(svc.Settings, runId)), svc.Settings.TaskLimits, ct);
         return null;
     }
 }
