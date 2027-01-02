@@ -75,7 +75,7 @@ The tasks it depends on are not replayed, so point `--base` at a branch that has
 
 ## Regeneration
 
-Regeneration drill: change a decision in Designc, re-freeze the handover, and run again
+Regeneration drill: change the design (a decision, a relationship, a contract, a criterion, anything in the handover), re-freeze it, and run again
 `--since` the run that built the previous freeze, from a base that has its merged work:
 
 ```bash
@@ -83,12 +83,33 @@ dotnet run --project src/Factory.S2 -- run --handover <re-frozen handover> --rep
 ```
 
 The run reuses the previous plan (re-stamped with the new freeze and re-validated; if it no
-longer fits, the planner redrafts). `Regeneration.between` diffs the bound decisions: a task
-re-runs if it covers a changed, added or removed decision, or touches an element one binds
-(before or after). Every other task is ledgered `carried` and not run. The `regenerate` plan row
-and `.factory/runs/<id>/regeneration.json` record the diff. Integration verify still runs the
-whole suite. Element-only changes (code areas, risk) and the dependents of a re-run task do not
-trigger a re-run.
+longer fits, the planner redrafts). `Regeneration.between` compares every handover field and
+names the tasks each change reaches:
+
+| Changed | Tasks that re-run |
+|---|---|
+| A decision | Tasks covering it, or touching an element it binds (before or after) |
+| An element (code areas, risk, why, gaps, repo, kind) | Tasks on that element |
+| A relationship design or interface | Tasks on either end |
+| Dependencies | Tasks on the element whose allow list changed |
+| API contract text | Tasks on elements with an interface in that file |
+| Acceptance criteria, specs, scenarios, tests, screens, property tests | Tasks on the element each names |
+| An invariant with a scope | Tasks on the elements in scope |
+| Anything not tied to an element (design tokens, unscoped invariants, protected paths, event vocabulary) | Every task |
+
+If a change cannot be tied to an element, every task re-runs: unsure means re-run. The same
+design frozen again re-runs nothing. Dependents of a re-run task do not re-run unless a change
+touches them.
+
+The earlier plan is not reused (the planner redrafts and every task runs) when the work item,
+change or scope differs, when an in-scope element with code areas is added or removed, or when
+one changed and no task covers it. The run prints a `redraft: <reason>` line for each.
+
+Every other task is ledgered `carried` and not run. Each re-run prints one line, for example
+`T-003 re-runs: relationship changed: timeout on Weather Feed Adapter -> Weather Vendor`. The
+`regenerate` plan row and `.factory/runs/<id>/regeneration.json` record the diff, including
+`reasons` (`input`, `id`, `tasks`); a file from an earlier Factory without `reasons` still
+loads. Integration verify still runs the whole suite.
 
 ## Criteria that prove nothing
 
