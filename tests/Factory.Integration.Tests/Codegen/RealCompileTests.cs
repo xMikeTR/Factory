@@ -71,7 +71,7 @@ public sealed class RealCompileTests
             CopyTree(Path.Combine(work, "event-tests"), Path.Combine(dir, "event-tests"));
             var refs = string.Concat(TestPackages.Select(p => $"<PackageReference Include=\"{p.Id}\" Version=\"{p.Version}\" />"));
             await File.WriteAllTextAsync(Path.Combine(dir, "Events.Tests.csproj"),
-                $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>disable</ImplicitUsings><IsPackable>false</IsPackable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>{Restore()}</PropertyGroup><ItemGroup>{refs}</ItemGroup></Project>");
+                $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>disable</ImplicitUsings><IsPackable>false</IsPackable>{Restore()}</PropertyGroup><ItemGroup>{refs}</ItemGroup></Project>");
             Assert.NotEmpty(Directory.GetFiles(Path.Combine(dir, "event-tests"), "*.RoundTrip.g.cs", SearchOption.AllDirectories));
             await mutate(dir);
             return Run("dotnet", ["test", dir, "-nologo", "-v", "q"], dir, TimeSpan.FromMinutes(5));

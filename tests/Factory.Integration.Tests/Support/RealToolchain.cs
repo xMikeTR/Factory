@@ -37,12 +37,13 @@ public static class RealToolchain
         var tried = new List<string>();
         foreach (var candidate in new[] { Environment.GetEnvironmentVariable("FACTORY_NSWAG"), "nswag" }.Where(c => !string.IsNullOrEmpty(c)))
             if (Reports(candidate!, tried)) return (candidate, null);
-        var cache = Path.Combine(Path.GetTempPath(), $"factory-nswag-{Codegen.nswagVersion}");
-        var cached = Path.Combine(cache, "node_modules", ".bin", "nswag");
+        var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", $"factory-nswag-{Codegen.nswagVersion}"); // user-owned, not shared temp
+        var shim = OperatingSystem.IsWindows() ? ".cmd" : "";
+        var cached = Path.Combine(cache, "node_modules", ".bin", "nswag" + shim);
         if (!File.Exists(cached))
         {
             Directory.CreateDirectory(cache);
-            var (code, output) = Run("npm", ["install", $"nswag@{Codegen.nswagVersion}", "--no-audit", "--no-fund", "--prefix", cache], cache, TimeSpan.FromMinutes(3));
+            var (code, output) = Run("npm" + shim, ["install", $"nswag@{Codegen.nswagVersion}", "--no-audit", "--no-fund", "--prefix", cache], cache, TimeSpan.FromMinutes(3));
             if (code != 0) tried.Add("npm install nswag@" + Codegen.nswagVersion + " failed: " + Tail(output));
         }
         if (File.Exists(cached) && Reports(cached, tried)) return (cached, null);
@@ -63,6 +64,8 @@ public static class RealToolchain
     {
         var info = new ProcessStartInfo(file) { WorkingDirectory = cwd, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args) info.ArgumentList.Add(a);
+        info.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en"; // the tests read dotnet's English summary lines
+        info.Environment["VSLANG"] = "1033";
         if (env is not null) foreach (var (k, v) in env) info.Environment[k] = v;
         try
         {
