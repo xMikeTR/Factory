@@ -6,6 +6,7 @@ using Factory.Harness;
 using Factory.Harness.Policy;
 using Factory.Harness.Registry;
 using Factory.S2.Git;
+using Factory.S2.Merge;
 using Factory.S2.Quality;
 using Factory.S2.Teams;
 using Factory.S2.Verify;
@@ -355,20 +356,21 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         var verdict = Core.DecideMerge(policy, new MergeInput(Core.ToList(teams), handover, lines, Core.ToList(files)));
         // Manual checks a person recorded with `factory-s2 verify` (done or deferred) clear their blocks in any mode.
         var manual = Core.ToList(await ManualChecks.ReadAsync(svc.Ledger, msg.RunId, cancellationToken));
-        verdict = Merge.recordManual(policy.Enforcement, manual, verdict);
+        verdict = Factory.Core.Merge.recordManual(policy.Enforcement, manual, verdict);
         var deferred = ManualChecks.Deferred(policy.Enforcement, manual);
 
         var branch = GitWorkspace.IntegrationBranch(msg.RunId);
-        var extras = await UnitSectionAsync(msg.RunId, handover, cancellationToken) + await ReviewSectionAsync(msg.RunId, cancellationToken) + await InstallScriptsSectionAsync(msg.RunId, cancellationToken) + await QualitySectionAsync(msg.RunId, cancellationToken) + await UiSkippedSectionAsync(msg.RunId, cancellationToken) + await FlakySectionAsync(msg.RunId, cancellationToken) + await AcceptanceBaseline.SectionAsync(svc, msg.RunId, cancellationToken) + await AnsweredQuestions.SectionAsync(svc, msg.RunId, cancellationToken);
         IReadOnlyList<SplitMerge.RepoPr> prs = [];
+        var order = svc.IsSplit ? SplitMerge.Order(svc.RepoGits.Keys) : null;
+        var facts = await PullRequestBody.GatherAsync(svc, msg.RunId, handover, teams, verdict, deferred, lines,
+            order is null ? null : SplitMerge.MergeOrderNote(order, msg.RunId), cancellationToken);
+        var body = PullRequestBody.Build(facts);
         string url;
-        if (svc.IsSplit)
+        if (order is not null)
         {
-            var order = SplitMerge.Order(svc.RepoGits.Keys);
-            var note = "\n" + SplitMerge.MergeOrderNote(order, msg.RunId);
             prs = await SplitMerge.OpenAsync(order, msg.RunId, s.BaseBranch, svc.PullRequestsFor,
                 repo => $"{UnitReport.Title(handover, teams.Sum(t => t.Tasks.Length))} ({repo})",
-                repo => PullRequestBody(msg.RunId, handover, teams, verdict, deferred, lines, extras + note), cancellationToken,
+                _ => body, cancellationToken,
                 push: repo => svc.PullRequestsFor(repo) is GhCliPullRequests or AzCliPullRequests ? svc.RepoGits[repo].PushAsync(branch, cancellationToken) : Task.CompletedTask);
             url = prs[0].Url;
         }
@@ -376,7 +378,7 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
         {
             if (svc.PullRequests is GhCliPullRequests or AzCliPullRequests) await svc.Git.PushAsync(branch, cancellationToken);
             url = await svc.PullRequests.EnsurePullRequestAsync(branch, s.BaseBranch,
-                UnitReport.Title(handover, teams.Sum(t => t.Tasks.Length)), PullRequestBody(msg.RunId, handover, teams, verdict, deferred, lines, extras), cancellationToken);
+                UnitReport.Title(handover, teams.Sum(t => t.Tasks.Length)), body, cancellationToken);
         }
 
         // Tiered mode on a PR host: allow-listed comments record manual checks and approvals.
@@ -564,106 +566,6 @@ internal sealed class MergeExecutor(FactoryServices svc) : Executor("Merge")
             payload: JsonSerializer.Serialize(new { msg.ApprovedBy }), ct: cancellationToken);
         await Final(context, new RunFinished(msg.RunId, msg.Merged ? "merged" : "not_merged", msg.ApprovedBy ?? ""),
             cancellationToken: cancellationToken);
-    }
-
-    /// The per-unit table (a change handover only), from the unit_gate rows each unit left at the end of its tasks.
-    private async Task<string> UnitSectionAsync(string runId, Handover handover, CancellationToken ct)
-    {
-        if (handover.Units.IsEmpty) return "";
-        return "\n" + await UnitReport.SectionAsync(svc.Ledger, runId, handover, ct);
-    }
-
-    private async Task<string> QualitySectionAsync(string runId, CancellationToken ct)
-    {
-        var rows = new List<QualityRow>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
-            if (e is { Kind: LedgerKinds.Verify, Stage: "quality" or "mutation" or "depth", TaskId: not null, Outcome: not null, Payload: not null })
-                rows.Add(new QualityRow(e.Stage, e.TaskId, e.Outcome, e.Payload));
-        return QualityReport.Section(rows) is { } section ? "\n" + section : "";
-    }
-
-    private async Task<string> FlakySectionAsync(string runId, CancellationToken ct)
-    {
-        var rows = new List<LedgerEvent>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
-            if (e.Stage == FlakeRerun.Stage) rows.Add(e);
-        return FlakeRerun.Section(rows) is { } section ? "\n" + section : "";
-    }
-
-    private async Task<string> UiSkippedSectionAsync(string runId, CancellationToken ct)
-    {
-        var rows = new List<LedgerEvent>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
-            if (e.Kind == LedgerKinds.UiSkipped) rows.Add(e);
-        return HandoverChecks.UiSkippedSection(rows) is { } section ? "\n" + section : "";
-    }
-
-    private async Task<string> InstallScriptsSectionAsync(string runId, CancellationToken ct)
-    {
-        var rows = new List<string>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
-            if (e.Stage == "restore" && e.Payload is not null) rows.Add(e.Payload);
-        return InstallScriptReport.Section(rows) is { } section ? "\n" + section : "";
-    }
-
-    /// Who reviewed (and whether they were independent of the implementer), the advice that never
-    /// blocked, and any findings a designer let through at the round limit.
-    private async Task<string> ReviewSectionAsync(string runId, CancellationToken ct)
-    {
-        var advice = new List<string>();
-        var accepted = new List<string>();
-        await foreach (var e in svc.Ledger.ReadAsync(runId, ct))
-        {
-            if (e.Kind != LedgerKinds.Review || e.Payload is null) continue;
-            var detail = JsonDocument.Parse(e.Payload).RootElement.GetProperty("detail");
-            if (e.Outcome == "passed")
-                advice.AddRange(detail.GetProperty("advisory").EnumerateArray().Select(f => Describe(e.TaskId, f)));
-            else if (e.Outcome == "accepted")
-                accepted.AddRange(detail.GetProperty("accepted").EnumerateArray().Select(f => Describe(e.TaskId, f)));
-        }
-
-        var sb = new StringBuilder("### Review\n");
-        sb.AppendLine(svc.Reviewer.Independence.IsSameFamily
-            ? "**Reviewed by the same model family as the implementer** (`independence: same-family`): not an independent check."
-            : "Reviewed by a model family independent of the implementer (`independence: independent`).");
-        if (advice.Count > 0) { sb.AppendLine().AppendLine("Advice (never blocked):"); foreach (var a in advice) sb.AppendLine($"- {a}"); }
-        if (accepted.Count > 0) { sb.AppendLine().AppendLine("Accepted by a designer with these findings open:"); foreach (var a in accepted) sb.AppendLine($"- {a}"); }
-        return sb.ToString();
-
-        static string Describe(string? task, JsonElement f) =>
-            $"{task} [{f.GetProperty("category").GetString()}] {f.GetProperty("file").GetString()}:{f.GetProperty("line").GetInt32()}: {f.GetProperty("message").GetString()}";
-    }
-
-    private static string PullRequestBody(string runId, Handover handover, List<Team> teams, MergeVerdict verdict, IReadOnlyList<string> deferred, int lines, string review)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"Generated by System 2 from handover `{handover.Id}` ({handover.Digest}), run `{runId}`.").AppendLine();
-        if (!verdict.Blocks.IsEmpty)
-        {
-            sb.AppendLine("**Merge blocked** (no merge in any mode until these are cleared)");
-            foreach (var b in verdict.Blocks) sb.AppendLine($"- {Core.DescribeBlock(b)}");
-            sb.AppendLine();
-        }
-        if (deferred.Count > 0)
-        {
-            sb.AppendLine("**Manual checks deferred** (not done; a person accepted merging without them)");
-            foreach (var d in deferred) sb.AppendLine($"- {d}");
-            sb.AppendLine();
-        }
-        sb.AppendLine($"**Merge tier: {verdict.Tier}**");
-        foreach (var r in verdict.Reasons) sb.AppendLine($"- {r}");
-        sb.AppendLine().AppendLine("### Decisions");
-        foreach (var d in handover.Decisions) sb.AppendLine($"- {d.Id.Value}: {d.Statement}");
-        sb.AppendLine().AppendLine("### Tasks");
-        foreach (var t in teams.SelectMany(t => t.Tasks))
-        {
-            sb.AppendLine($"- {t.Id.Value}: {t.Title}");
-            foreach (var v in t.Verify)
-                if (v is VerifyEntry.Manual { Item: var m }) sb.AppendLine($"  - [ ] manual: {m.Name}. {m.Instructions}");
-        }
-        sb.AppendLine().Append(review);
-        sb.AppendLine().AppendLine($"{lines} lines changed. Every task passed its verify block; integration tests, PObserve and decision checks passed.");
-        return sb.ToString();
     }
 }
 
