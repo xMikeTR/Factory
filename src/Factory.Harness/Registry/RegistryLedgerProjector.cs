@@ -683,6 +683,7 @@ public static partial class RegistryLedgerProjector
             w.WriteString("element", e.Element);
             w.WriteString("property", property);
             w.WriteString("proof", "code");
+            WriteRel(w, p);
             w.WriteString("commit", commit);
             w.WriteString("check", command);
             w.WriteString("outcome", passed ? "pass" : "fail");
@@ -694,7 +695,24 @@ public static partial class RegistryLedgerProjector
         {
             if (Prop(p, "test")?.GetString() is { Length: > 0 } test) w.WriteString("test", test);
             if (Prop(p, "operation")?.GetString() is { Length: > 0 } operation) w.WriteString("operation", operation);
+            WriteNote(w, p);
         });
+    }
+
+    /// The arrow a retry or timeout check proves (`rel: {from, to}`), absent for an element's own property.
+    private static void WriteRel(Utf8JsonWriter w, JsonElement p)
+    {
+        if (Prop(p, "rel") is not { ValueKind: JsonValueKind.Object } rel || Prop(rel, "from")?.GetString() is not { Length: > 0 } from || Prop(rel, "to")?.GetString() is not { Length: > 0 } to) return;
+        w.WriteStartObject("rel");
+        w.WriteString("from", from);
+        w.WriteString("to", to);
+        w.WriteEndObject();
+    }
+
+    /// What the proof does not claim (a retry proof counts attempts, not backoff shape), carried so the registry's reader sees it.
+    private static void WriteNote(Utf8JsonWriter w, JsonElement p)
+    {
+        if (Prop(p, "note")?.GetString() is { Length: > 0 } note) w.WriteString("note", note);
     }
 
     /// Envelope + kind fields in a fixed order, then event_id = hash of everything before it.

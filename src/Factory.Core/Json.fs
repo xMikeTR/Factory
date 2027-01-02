@@ -29,6 +29,25 @@ module Json =
         | null -> None
         | v -> (try Some(v.GetValue<string>()) with _ -> None) |> Option.filter (String.IsNullOrWhiteSpace >> not)
 
+    let private optInt (o: JsonObject) (key: string) =
+        match o.[key] with
+        | null -> None
+        | v -> (try Some(v.GetValue<int>()) with _ -> None)
+
+    /// A property test's `rel` ({from, to}): the arrow a retry or timeout test is about; absent for an idempotent test.
+    let private propertyRel (o: JsonObject) : (string * string) option =
+        match o.["rel"] with
+        | :? JsonObject as r -> (match optStr r "from", optStr r "to" with Some f, Some t -> Some(f, t) | _ -> None)
+        | _ -> None
+
+    /// The JSON fields a retry or timeout property test adds to the idempotent four; none for an idempotent test.
+    let private propertyCallFields (t: PropertyTest) : (string * JsonNode) list =
+        [ match t.Rel with
+          | Some(f, r) -> "rel", (JsonObject([ Collections.Generic.KeyValuePair<string, JsonNode>("from", JsonValue.Create f); Collections.Generic.KeyValuePair<string, JsonNode>("to", JsonValue.Create r) ]) :> JsonNode)
+          | None -> ()
+          match t.Retries with Some n -> "retries", (JsonValue.Create n :> JsonNode) | None -> ()
+          match t.TimeoutMs with Some n -> "timeoutMs", (JsonValue.Create n :> JsonNode) | None -> () ]
+
     /// A handover frozen before item handovers has no `inScope`: every element is in scope.
     let private inScope (o: JsonObject) =
         match o.["inScope"] with
@@ -292,7 +311,10 @@ module Json =
                     { Element = str p po "element"
                       Property = str p po "property"
                       Operation = str p po "operation"
-                      Key = optStr po "key" })
+                      Key = optStr po "key"
+                      Rel = propertyRel po
+                      Retries = optInt po "retries"
+                      TimeoutMs = optInt po "timeoutMs" })
               Change = optStr o "change"
               Units =
                 collect (arr "$" o "units") (fun p n ->
@@ -598,7 +620,8 @@ module Json =
                            node [ "element", JsonValue.Create t.Element
                                   "property", JsonValue.Create t.Property
                                   "operation", JsonValue.Create t.Operation
-                                  match t.Key with Some k -> "key", JsonValue.Create k | None -> () ]
+                                  match t.Key with Some k -> "key", JsonValue.Create k | None -> ()
+                                  yield! propertyCallFields t ]
                        "propertyTests", JsonArray(h.PropertyTests |> List.map test |> Array.ofList)
                    if h.Change.IsSome then "change", JsonValue.Create h.Change.Value
                    if not h.Units.IsEmpty then
