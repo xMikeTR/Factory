@@ -1,0 +1,5 @@
+[
+  { "element": "Fares Platform/Pricing", "property": "idempotent", "operation": "createQuote", "key": "Idempotency-Key" },
+  { "element": "Fares Platform/Pricing", "property": "retry", "operation": "createQuote", "rel": { "from": "Fares Platform/Pricing", "to": "Rates" }, "retries": 3 },
+  { "element": "Fares Platform/Pricing", "property": "timeout", "operation": "createQuote", "rel": { "from": "Fares Platform/Pricing", "to": "Rates" }, "timeout_ms": 2000 }
+]

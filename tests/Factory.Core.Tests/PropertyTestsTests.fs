@@ -35,7 +35,7 @@ let private scenario : ApiScenario =
             Then = [ "bookings/Booking", [ """{"id":1,"status":"Confirmed"}""" ] ]
             Request = Some { Body = Some """{"booking":1}""" ; Path = [ "route", "a b" ]; Query = [ "dryRun", "false" ] } } ] }
 
-let private test : PropertyTest = { Element = "Fares Platform/Api"; Property = "idempotent"; Operation = "createBooking"; Key = Some "Idempotency-Key" }
+let private test : PropertyTest = { Element = "Fares Platform/Api"; Property = "idempotent"; Operation = "createBooking"; Key = Some "Idempotency-Key"; Rel = None; Retries = None; TimeoutMs = None }
 
 let private handover =
     { baseHandover with
